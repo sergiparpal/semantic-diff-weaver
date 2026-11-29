@@ -63,6 +63,16 @@
     those two findings join. `LabelError` joins `_hand_labels`, in claim-ledger's push 22f0904.
     `Refused` joins `prepare`, the first of its seven raisers, in push 6c00f52. The analyses hold
     97 findings where they held 99, and 104 obligations where they held 106.
+- **Tests:** `hermes-current` loads the plugin in the dependency environment Hermes committed.
+  - **The failure.** On 2026-11-28 the job failed on `main` too. Hermes v0.23.4 left three
+    generations of that environment in a fresh home, where the check required one. Once, it
+    refused the enable with a message saying to retry.
+  - **What the check does now.** `scripts/verify_hermes_install.py` reads the generation Hermes
+    recorded as committed in the install's `facts.json`. On a refusal Hermes says to retry, it runs
+    `hermes plugins enable` once more. It prints each Hermes command's whole output, folded, in the
+    job's log.
+
+  See `docs/decisions.md`, 2026-11-28, several dependency environments after one install.
 
 ## 0.27.0 - 2026-11-26
 

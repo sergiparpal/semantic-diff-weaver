@@ -17,9 +17,13 @@ user takes. On current releases that path does three things 0.19.0 did not (0.22
   cannot enable the plugin, for instance because resolving that environment fails, it says why
   and still exits 0, with the plugin installed but disabled. So this check reads Hermes's plugin
   listing after the install and, unless it shows the plugin enabled, fails with the end of the
-  install's output.
-- It loads the plugin in that environment. This check loads it there with Hermes's own plugin
-  manager, requires both tools, and runs one analysis on Hermes's versions of Pydantic and PyYAML.
+  install's output. It retries one refusal, as a user would: when something Hermes read changed
+  before it could publish the enable, Hermes says to retry, and this check runs
+  `hermes plugins enable` once more.
+- It loads the plugin in that environment. One install can leave several generations of it
+  behind, so this check takes the one Hermes recorded as committed, loads the plugin there with
+  Hermes's own plugin manager, requires both tools, and runs one analysis on Hermes's versions of
+  Pydantic and PyYAML.
 
 Run it from a checkout, with the Python of a Hermes environment that this project's wheel has not
 been installed into:
@@ -29,13 +33,17 @@ been installed into:
 CI's `hermes-current` job builds that environment from the current release's Git tag. The
 checkout's committed HEAD is installed into a temporary Hermes home; the real home and the checkout
 are left untouched. Hermes internals are read only here, never by the plugin: its scanner, its
-plugin manager, and where it keeps the dependency environment.
+plugin manager, where it keeps the dependency environment, and its record of the generation it
+committed. Each Hermes command's whole output is printed, folded in CI's log, so the cause of a
+failure is there whatever it was.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -56,6 +64,14 @@ UNACCEPTABLE_SEVERITIES = frozenset({"critical", "high"})
 # A user's non-interactive install: enable it at once, consent to the Python dependencies, and
 # accept a caution verdict, which this check then judges. No flag accepts a dangerous one.
 INSTALL_FLAGS = ("--enable", "--yes-deps", "--force")
+# Hermes refuses an enable when something it read changed before it could publish, and says to
+# retry: "Enable 'semantic-diff-weaver' refused: Plugin configuration changed since this selection
+# was read; retry." (v0.23.4, `pm/publication.py`). Read with whitespace collapsed, since Hermes's
+# console wraps its lines.
+ENABLE_CONFLICT = re.compile(
+    rf"Enable '{re.escape(PLUGIN_NAME)}' refused: (?P<reason>[^.;]*changed (?:since|while) [^.;]*; "
+    r"retry)"
+)
 ALLOWED_ROOTS_ENV = "SEMANTIC_DIFF_WEAVER_ALLOWED_ROOTS"
 # Installing resolves and downloads the plugin's dependencies; every other step is local.
 INSTALL_TIMEOUT_SECONDS = 900
@@ -159,21 +175,88 @@ def enable_problem(listing: str) -> str | None:
     return None
 
 
+def enable_conflict(output: str) -> str | None:
+    """Hermes's reason when it refused the enable because something it read changed before it could
+    publish, a refusal its message says to retry; None for any other outcome.
+
+    Every other refusal, such as a dependency conflict or a failed download, still fails the check,
+    with the output where Hermes says why.
+    """
+    match = ENABLE_CONFLICT.search(" ".join(output.split()))
+    return match["reason"] if match else None
+
+
+def dependency_environments(home: Path) -> list[Path]:
+    """Every generation of the dependency environment in `home`, committed or not."""
+    return sorted(home.glob("installs/*/environments/*/venv"))
+
+
+def committed_environment(record: Path) -> Path | None:
+    """The generation Hermes's install record names as committed; None when it names none.
+
+    Hermes reads `packages.venv.environment` from `installs/<install>/facts.json` to choose the
+    environment it starts with, and refuses a record of another shape, a path outside that
+    install's generations, and one without a `pyvenv.cfg`. So does this.
+    """
+    try:
+        data = json.loads(record.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise VerificationError(f"Hermes's install record {record} does not read: {exc}") from exc
+    try:
+        value = data.get("packages", {}).get("venv", {}).get("environment")
+    except AttributeError as exc:
+        raise VerificationError(
+            f"Hermes's install record {record} is not shaped as it reads it"
+        ) from exc
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise VerificationError(
+            f"Hermes's install record {record} names {value!r} as its environment"
+        )
+    environment = Path(value).resolve()
+    generations = (record.parent / "environments").resolve()
+    if not environment.is_relative_to(generations) or not (environment / "pyvenv.cfg").is_file():
+        raise VerificationError(
+            f"Hermes's install record {record} names an environment that is not one of its "
+            f"generations: {environment}"
+        )
+    return environment
+
+
 def dependency_python(home: Path) -> Path:
     """The interpreter that runs the installed plugin.
 
-    Hermes installs a plugin's dependencies into an environment of its own, under
-    `installs/<install>/environments/<environment>/venv` in its home, an internal layout read only
-    here. A fresh home holds one. With none, the plugin runs in Hermes's own environment, and the
-    load check finds out whatever is missing there.
+    Hermes installs a plugin's dependencies into an environment of its own, one generation of it
+    per build, under `installs/<install>/environments/<generation>/venv` in its home. It names the
+    generation it committed in `installs/<install>/facts.json`. One install can leave other
+    generations behind, so that record decides. Without a record, a fresh home holds at most one
+    generation. With none, the plugin runs in Hermes's own environment, and the load check finds
+    out whatever is missing there.
     """
-    found = sorted(home.glob("installs/*/environments/*/venv/bin/python"))
-    if not found:
+    records = sorted(home.glob("installs/*/facts.json"))
+    if len(records) > 1:
+        raise VerificationError(f"expected one install record in a fresh home: {_listed(records)}")
+    if records:
+        environment = committed_environment(records[0])
+    else:
+        generations = dependency_environments(home)
+        if len(generations) > 1:
+            raise VerificationError(
+                "expected one dependency environment in a fresh home without an install record: "
+                + _listed(generations)
+            )
+        environment = generations[0] if generations else None
+    if environment is None:
         return Path(sys.executable)
-    if len(found) > 1:
-        listed = ", ".join(str(path) for path in found)
-        raise VerificationError(f"expected one dependency environment in a fresh home: {listed}")
-    return found[0]
+    python = environment / "bin" / "python"
+    if not python.is_file():
+        raise VerificationError(f"the dependency environment has no interpreter: {python}")
+    return python
+
+
+def _listed(paths: Iterable[Path]) -> str:
+    return ", ".join(str(path) for path in paths)
 
 
 def load_problems(report: dict[str, Any]) -> list[str]:
@@ -199,6 +282,29 @@ def load_problems(report: dict[str, Any]) -> list[str]:
 def _tail(completed: subprocess.CompletedProcess[str]) -> str:
     lines = (completed.stdout + completed.stderr).splitlines()
     return "\n".join(lines[-OUTPUT_TAIL_LINES:])
+
+
+def print_output(title: str, completed: subprocess.CompletedProcess[str]) -> None:
+    """A Hermes command's whole output, in a group GitHub Actions folds.
+
+    The output echoes what Hermes downloaded and read, so workflow commands stay off while it
+    prints: a line in it cannot set an output or mask a value.
+    """
+    token = secrets.token_hex(16)
+    print(f"::group::{title}")
+    print(f"::stop-commands::{token}")
+    print((completed.stdout + completed.stderr).rstrip("\n"))
+    print(f"::{token}::")
+    print("::endgroup::", flush=True)
+
+
+def _listing(hermes: Path, environment: dict[str, str], working: Path) -> str:
+    listing = _run(
+        [str(hermes), "plugins", "list", "--json"], environment, working, STEP_TIMEOUT_SECONDS
+    )
+    if listing.returncode != 0:
+        raise VerificationError(f"`hermes plugins list --json` failed:\n{_tail(listing)}")
+    return listing.stdout
 
 
 def _run(
@@ -289,22 +395,31 @@ def main() -> int:
             working,
             INSTALL_TIMEOUT_SECONDS,
         )
+        print_output("hermes plugins install", install)
         installed = home / "plugins" / PLUGIN_NAME
         if install.returncode != 0 or not installed.is_dir():
             raise VerificationError(
                 "Hermes refused or failed the install; `--force` accepts only a caution verdict:\n"
                 + _tail(install)
             )
-        listing = _run(
-            [str(hermes), "plugins", "list", "--json"], environment, working, STEP_TIMEOUT_SECONDS
-        )
-        if listing.returncode != 0:
-            raise VerificationError(f"`hermes plugins list --json` failed:\n{_tail(listing)}")
-        problem = enable_problem(listing.stdout)
+        problem = enable_problem(_listing(hermes, environment, working))
+        last, step = install, "install"
+        conflict = enable_conflict(install.stdout + install.stderr) if problem else None
+        if conflict is not None:
+            print(f"Hermes refused the enable ({conflict}); enabling once more, as it says to")
+            # The install has already downloaded what the enable resolves.
+            last = _run(
+                [str(hermes), "plugins", "enable", PLUGIN_NAME],
+                environment,
+                working,
+                STEP_TIMEOUT_SECONDS,
+            )
+            step = "enable"
+            print_output("hermes plugins enable", last)
+            problem = enable_problem(_listing(hermes, environment, working))
         if problem:
             raise VerificationError(
-                f"the install exited 0, but {problem}; the install's output ends:\n"
-                + _tail(install)
+                f"the install exited 0, but {problem}; the {step}'s output ends:\n" + _tail(last)
             )
 
         from tools.plugin_guard import scan_plugin
@@ -317,6 +432,13 @@ def main() -> int:
 
         repository = _two_commit_repository(git, root / "repository")
         python = dependency_python(home)
+        generations = dependency_environments(home)
+        if len(generations) > 1:
+            print(
+                f"Hermes left {len(generations)} dependency environments in the fresh home; the "
+                f"load check runs in the one it committed: {python}",
+                flush=True,
+            )
         check = _run(
             [str(python), "-I", "-c", LOAD_CHECK, PLUGIN_NAME, str(repository)],
             {**environment, ALLOWED_ROOTS_ENV: str(repository)},

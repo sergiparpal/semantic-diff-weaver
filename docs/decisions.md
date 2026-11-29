@@ -194,6 +194,34 @@ tests cover the judgment. Run against v0.23.0 with an unreachable package index,
 the plugin `not enabled` and prints the resolver's connection error. A failed upstream download
 still fails the job, as it would fail a user's install; re-run the job once the download recovers.
 
+## Several dependency environments after one install (2026-11-28)
+
+On 2026-11-28 `hermes-current` failed three times in a row on #163, a change to the analysis. A
+rerun then failed the same way on `main` at 25dcfde, the commit whose run had passed the job that
+morning. Hermes v0.23.4 had installed the plugin with the same scan result as before.
+- **In the first run** it refused the enable: "Plugin configuration changed since this selection
+  was read; retry."
+- **In the others** it enabled the plugin, but the fresh home held three generations of the
+  dependency environment where it had held one, and the check required exactly one.
+
+Neither this repository nor the pinned release had changed. The check printed none of Hermes's
+output on that failure, so it could not say what had.
+
+`scripts/verify_hermes_install.py` now does three things differently:
+- **The committed generation.** It loads the plugin in the generation Hermes recorded as
+  committed: `packages.venv.environment` in the install's `facts.json`, the record Hermes reads
+  to choose the environment it starts with.
+  - It refuses that record where Hermes would: another shape, a path outside the install's
+    generations, or one without a `pyvenv.cfg`.
+  - Without a record, the old rule holds: a fresh home holds at most one generation.
+- **One retry.** When Hermes refuses the enable because something it read changed before it
+  could publish, its message says to retry. The check then runs `hermes plugins enable` once
+  more, as a user would. Every other refusal still fails it.
+- **The whole output.** Each Hermes command's output is printed in full, folded, with workflow
+  commands off, so the next failure shows its cause.
+
+Offline tests cover the record, the refusal, and the folded output.
+
 ## A weekly check of the anthropic SDK (2026-11-08)
 
 The Anthropic adapter fails silently: a request the SDK or its API version rejects fails every

@@ -8,6 +8,7 @@ to refuse is refused, with a message that names it.
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,8 +19,10 @@ import pytest
 from scripts.verify_hermes_install import (
     VerificationError,
     dependency_python,
+    enable_conflict,
     enable_problem,
     load_problems,
+    print_output,
     unacceptable_findings,
 )
 
@@ -114,8 +117,11 @@ def test_a_listing_without_one_row_for_the_plugin_is_refused(listing: str, named
     assert named in problem
 
 
+INSTALL = "f880aab2"
+
+
 def _environment_python(home: Path, name: str) -> Path:
-    python = home / "installs" / "f880aab2" / "environments" / name / "venv" / "bin" / "python"
+    python = home / "installs" / INSTALL / "environments" / name / "venv" / "bin" / "python"
     python.parent.mkdir(parents=True)
     python.touch()
     return python
@@ -131,12 +137,193 @@ def test_without_a_dependency_environment_the_plugin_runs_in_hermes_own(tmp_path
     assert dependency_python(tmp_path) == Path(sys.executable)
 
 
-def test_two_dependency_environments_in_a_fresh_home_are_refused(tmp_path: Path) -> None:
+def test_two_dependency_environments_without_an_install_record_are_refused(tmp_path: Path) -> None:
     _environment_python(tmp_path, "first")
     _environment_python(tmp_path, "second")
 
     with pytest.raises(VerificationError, match="expected one dependency environment"):
         dependency_python(tmp_path)
+
+
+def _generation(home: Path, name: str) -> Path:
+    """A generation of Hermes's dependency environment, laid out as v0.23.4 lays one out."""
+    venv = home / "installs" / INSTALL / "environments" / name / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python").touch()
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    return venv
+
+
+def _record(home: Path, text: str) -> None:
+    """Hermes's install record, which names the generation it committed."""
+    record = home / "installs" / INSTALL / "facts.json"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(text, encoding="utf-8")
+
+
+def _committed(environment: Path | str) -> str:
+    fact = {"environment": str(environment), "extras": [], "stamp": "5d41"}
+    return json.dumps({"packages": {"venv": fact}})
+
+
+def test_the_plugin_runs_in_the_generation_hermes_recorded_as_committed(tmp_path: Path) -> None:
+    # One install on Hermes v0.23.4 left three generations in a fresh home in CI on 2026-11-28.
+    _generation(tmp_path, "48849836")
+    committed = _generation(tmp_path, "bf56d508")
+    _generation(tmp_path, "cacea42b")
+    _record(tmp_path, _committed(committed))
+
+    assert dependency_python(tmp_path) == committed.resolve() / "bin" / "python"
+
+
+def test_a_record_that_names_no_generation_leaves_the_plugin_in_hermes_own(tmp_path: Path) -> None:
+    _generation(tmp_path, "48849836")
+    _record(tmp_path, json.dumps({"packages": {"uv": {"stamp": "5d41"}}}))
+
+    assert dependency_python(tmp_path) == Path(sys.executable)
+
+
+@pytest.mark.parametrize(
+    ("record", "named"),
+    [
+        pytest.param("{", "does not read", id="not-json"),
+        pytest.param("[]", "not shaped as it reads it", id="not-an-object"),
+        pytest.param('{"packages": []}', "not shaped as it reads it", id="packages-not-an-object"),
+        pytest.param(
+            '{"packages": {"venv": {"environment": 7}}}',
+            "names 7 as its environment",
+            id="not-a-path",
+        ),
+    ],
+)
+def test_a_record_hermes_could_not_read_is_refused(tmp_path: Path, record: str, named: str) -> None:
+    _generation(tmp_path, "48849836")
+    _record(tmp_path, record)
+
+    with pytest.raises(VerificationError, match=named):
+        dependency_python(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        pytest.param("elsewhere/venv", id="another-directory"),
+        pytest.param(f"installs/{INSTALL}/environments/../../../elsewhere/venv", id="climbs-out"),
+    ],
+)
+def test_a_recorded_environment_outside_the_install_generations_is_refused(
+    tmp_path: Path, named: str
+) -> None:
+    elsewhere = tmp_path / "elsewhere" / "venv"
+    (elsewhere / "bin").mkdir(parents=True)
+    (elsewhere / "bin" / "python").touch()
+    (elsewhere / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    _generation(tmp_path, "48849836")
+    _record(tmp_path, _committed(tmp_path / named))
+
+    with pytest.raises(VerificationError, match="not one of its generations"):
+        dependency_python(tmp_path)
+
+
+def test_a_recorded_generation_without_its_pyvenv_cfg_is_refused(tmp_path: Path) -> None:
+    committed = _generation(tmp_path, "bf56d508")
+    (committed / "pyvenv.cfg").unlink()
+    _record(tmp_path, _committed(committed))
+
+    with pytest.raises(VerificationError, match="not one of its generations"):
+        dependency_python(tmp_path)
+
+
+def test_a_recorded_generation_without_an_interpreter_is_refused(tmp_path: Path) -> None:
+    committed = _generation(tmp_path, "bf56d508")
+    (committed / "bin" / "python").unlink()
+    _record(tmp_path, _committed(committed))
+
+    with pytest.raises(VerificationError, match="has no interpreter"):
+        dependency_python(tmp_path)
+
+
+def test_two_install_records_in_a_fresh_home_are_refused(tmp_path: Path) -> None:
+    for install in (INSTALL, "0c1d2e3f"):
+        record = tmp_path / "installs" / install / "facts.json"
+        record.parent.mkdir(parents=True)
+        record.write_text("{}", encoding="utf-8")
+
+    with pytest.raises(VerificationError, match="expected one install record"):
+        dependency_python(tmp_path)
+
+
+# The end of `hermes plugins install --enable --yes-deps --force` on Hermes v0.23.4 in CI on
+# 2026-11-28, when the configuration changed while Hermes enabled the plugin. Its console wraps
+# lines at 80 columns.
+REFUSED_ENABLE = (
+    "✗ Enable 'semantic-diff-weaver' refused: Plugin configuration changed since this\n"
+    "selection was read; retry.\n"
+    "config.yaml and the active environment are unchanged. Run `hermes pm install` to\n"
+    "resolve dependencies, then retry.\n"
+    "The plugin stays installed but disabled; re-enable after resolving the conflict.\n"
+)
+
+
+def test_an_enable_refused_because_its_selection_changed_is_retried() -> None:
+    assert enable_conflict(REFUSED_ENABLE) == (
+        "Plugin configuration changed since this selection was read; retry"
+    )
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Dependency inputs changed while preparing publication; retry.",
+        "plugin configuration changed while preparing publication; retry",
+        "Plugin install metadata changed while preparing the update; retry.",
+    ],
+)
+def test_each_refusal_hermes_says_to_retry_is_retried(reason: str) -> None:
+    output = f"✗ Enable 'semantic-diff-weaver' refused: {reason}\n"
+
+    assert enable_conflict(output) == reason.removesuffix(".")
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        pytest.param(
+            "✗ Enable 'semantic-diff-weaver' refused: venv: downloading kittentts-0.8.1-py3-none-"
+            "any.whl failed: HTTP status 504\nconfig.yaml and the active environment are "
+            "unchanged. Run `hermes pm install` to\nresolve dependencies, then retry.\n",
+            id="failed-download",
+        ),
+        pytest.param(
+            "✗ Plugin 'semantic-diff-weaver' conflicts with the dependencies pinned by Hermes core "
+            "or an enabled plugin, so it was not admitted. Resolver: no solution found\n"
+            "config.yaml and the active environment are unchanged.\n",
+            id="dependency-conflict",
+        ),
+        pytest.param(REFUSED_ENABLE.replace("semantic-diff-weaver", "chronos"), id="another"),
+        pytest.param("✓ Plugin semantic-diff-weaver enabled.\n", id="enabled"),
+    ],
+)
+def test_every_other_outcome_of_the_install_is_not_retried(output: str) -> None:
+    assert enable_conflict(output) is None
+
+
+def test_hermes_output_prints_folded_with_workflow_commands_off(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    forged = "::error file=README.md::an annotation Hermes's output must not raise"
+    completed = subprocess.CompletedProcess(
+        ["hermes"], 0, stdout=f"Installed.\n{forged}\n", stderr="warning: slow index\n"
+    )
+
+    print_output("hermes plugins install", completed)
+
+    lines = capsys.readouterr().out.splitlines()
+    token = lines[1].removeprefix("::stop-commands::")
+    assert lines[0] == "::group::hermes plugins install"
+    assert len(token) == 32
+    assert lines[2:-2] == ["Installed.", forged, "warning: slow index"]
+    assert lines[-2:] == [f"::{token}::", "::endgroup::"]
 
 
 LOADED: dict[str, Any] = {
