@@ -54,6 +54,13 @@ FILE_STEP_KINDS = frozenset({"move", "copy", "delete", "temp", "write"})
 # The kinds that put a file in place of another or beside it: a sequence holding one of them and a
 # second step leaves the original or a copy behind when it fails partway.
 FILE_PLACING_KINDS = frozenset({"move", "copy"})
+# A table of callables written in place that a returned value calls through, as
+# `extract.dispatch_table` records it: what picks the route, as code; the arguments the chosen
+# callable is called with, as code; the callable a key the table lacks falls back to, empty for a
+# subscript, where such a key raises `KeyError`; whether the call is awaited; and each route, a
+# key and the callable it reaches, as code, a key written twice holding the last.
+Route = tuple[str, str]
+DispatchTable = tuple[str, str, str, bool, tuple[Route, ...]]
 
 
 def at_risk_midway(steps: tuple[ReachedStep, ...]) -> bool:
@@ -163,6 +170,9 @@ class SymbolSnapshot:
     # the path leading there. And how many it has. None for a generator or any other symbol.
     exits: tuple[FunctionExit, ...] = ()
     exits_total: int = 0
+    # Each value its own code returns that calls through a table of callables written in place,
+    # by its text in `features["returns"]`, with that table (see `extract.dispatch_table`).
+    dispatches: dict[str, DispatchTable] = field(default_factory=dict)
     # The local variables those exits' values read, at most `MAX_DEFINED_LOCALS`, with their
     # assignments: what a test of the value needs to know a returned name stands for.
     definitions: tuple[LocalDefinition, ...] = ()

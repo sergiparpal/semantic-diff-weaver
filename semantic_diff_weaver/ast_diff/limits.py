@@ -85,6 +85,12 @@ MAX_HANDLER_CALLS = 3
 MAX_FILE_STEPS = 16
 MAX_REACHED_STEPS = 32
 REACHED_STEPS_DEPTH = 2
+# How many routes the table of callables a returned value calls through may hold for its snapshot
+# to record it, and how much of each key and callable, of what picks the route, and of the
+# arguments the chosen callable is called with it shows. A part cut there ends with a digest of all
+# of it, so two that differ past the cut still differ (see `extract.dispatch_table`).
+MAX_DISPATCH_ROUTES = 64
+MAX_ROUTE_CHARS = 120
 # How much of an added or removed class or module its display text names.
 MAX_DISPLAY_CLASS_FIELDS = 20
 MAX_DISPLAY_MODULE_STATEMENTS = 5

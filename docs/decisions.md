@@ -1558,6 +1558,64 @@ rule. Each traced which lines a test of the case the note asks for would run.
 - **Where it reaches.** Only an analysis given a coverage report. Neither field repository passes
   one to the Action yet.
 
+## Output-affecting corrections (2026-11-29, a dispatch table's routes)
+
+In the Action's field test, claim-ledger's push 22f0904 added a `misplaced` command to
+`tools/daily_use.py`. Its `main` returns what the command's function returns, through a table of
+callables written in place: `return {'recording': recording, …, 'referents': referents,
+'misplaced': misplaced}[args.command](args)`. The change added the route `'misplaced': misplaced`,
+and the finding read it as a changed return, `SDW-RULE-RETURN`. It said that "a visible return
+expression or shape appears to have changed", and that consumers "may observe a different value,
+status, field, or container shape". Its obligation asked for "the returned value, its type,
+fields, and shape included". That value is whatever the command's function returns, and no command
+`main` routed before reaches another callable. The test the change calls for is that `main`, given
+`misplaced`, calls `misplaced`, and that every other command reaches what it reached before.
+
+**The correction.**
+- **Which returns.** Extraction records, for each value a callable's own code returns, the table of
+  callables written in place that it calls through (`extract.dispatch_table`,
+  `SymbolSnapshot.dispatches`):
+  - a dict literal subscripted by a key and called, `{…}[key](args)`, or read with
+    `.get(key, fallback)` and called, awaited or not;
+  - what picks the route, the arguments, the fallback, and each route, a key and its callable, a
+    key written twice holding the last;
+  - none for a table with a `**` entry, whose routes are not all written, or of more than
+    `MAX_DISPATCH_ROUTES` routes.
+- **Which changes.** Comparison reads a changed return as a route change when one returned value
+  changed on each side, both call through such a table, and what picks the route, the arguments,
+  the fallback, and the await stay the same (`compare.route_changes`). The delta's metadata names
+  the routes the table gained, lost, and sent to another callable, and how many it kept. The same
+  routes in another order are no route change.
+- **The finding.** It is `SDW-RULE-ROUTE`. It says that "a dispatch table gained a route", or that
+  its routes changed, and that every other key should reach the callable it reached before.
+- **The obligation.** It asks where each changed key now leads (`evidence_scenarios`):
+  - Given: "`main` calls what its table holds for `args.command`, and the table now also routes
+    `'misplaced'` to `misplaced`".
+  - When: "`main` is called with input for which `args.command` is `'misplaced'`".
+  - Then: "It calls `misplaced(args)` and returns what that returns; every other key reaches the
+    callable it reached before".
+  - A route the table lost raises `KeyError`, or falls back to the `.get` default, and a key sent
+    elsewhere names both callables.
+- **What stays.** A returned dict that gains a key is the value itself, and keeps its wording. So
+  does a table held in a variable, which other rules read: a local one as an assignment that feeds
+  the returned value, a module's as a name and its readers. The route's finding keeps a card of its
+  own. The callable the change adds keeps its finding and its obligation, which asks what it
+  returns.
+
+**Why the category stays.** It stays `output_contract_change`, as `SDW-RULE-DEFAULT-ADDED` kept
+its category. A key routed elsewhere does return another callable's result, and the confidence
+stays the return's too. No return of the development cases calls through such a table, so their
+labels cannot judge another category, and keeping it changes no measure.
+
+**Measured.**
+- **Development cases.** On the 180 development cases, nothing changes: every measure, and every
+  analysis field for field, its brief included, with 467 findings, 455 obligations, and 381 cards.
+  None of their returns calls through such a table.
+- **Field replay.** Of the eleven judged field analyses, only claim-ledger's push 22f0904 changes.
+  In it, only `main`'s route finding changes: its summary, its impact, and its obligation's title,
+  Given, When, and Then. Its category, confidence, risk, and evidence stay, and so does everything
+  else in the eleven: 97 findings, 104 obligations, and 86 cards.
+
 ## Output-affecting corrections (2026-11-13, a nested function's obligations)
 
 `SDW-RULE-NESTED` gives a function whose own code reads the same, and whose body changed only as the

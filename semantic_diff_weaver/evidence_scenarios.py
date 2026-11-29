@@ -15,7 +15,8 @@ only how it describes a tool changes nothing a test of the tool's code could tel
 scenario asks what an agent given the tool does with the new text. A handler the change adds that
 undoes a step before it raises asks for the step it guards to fail. A call that changes a sequence
 of file steps, one of which puts a file in place of another or copies it, asks for each step to
-fail in turn.
+fail in turn. A return that calls through a table of callables written in place, whose routes alone
+changed, asks where each changed key now leads: what it returns is what that callable returns.
 
 Only what the evidence holds is quoted, already redacted and bounded, each fragment as a code
 span. The renderer keeps it one, so a repository's text never becomes Markdown of its own.
@@ -237,6 +238,30 @@ if set(_GENERAL) != PYTHON_KINDS:  # pragma: no cover - guards an edit, not a ru
 
 
 @dataclass(frozen=True)
+class Routes:
+    """What a changed return changed in the table of callables written in place that it calls
+    through, when the table is all it changed (see `compare.route_changes`)."""
+
+    # What picks the route, the arguments the chosen callable is called with, as code, the callable
+    # a key the table lacks falls back to, empty where such a key raises `KeyError`, and whether
+    # the call is awaited.
+    key: str
+    arguments: str
+    fallback: str
+    awaited: bool
+    # The routes it gained and lost, each a key and its callable, and those it sent to another
+    # callable, each a key and its callable before and after, at most `MAX_CHANGED_VALUES` of
+    # each; how many of each there are, and how many routes it kept.
+    added: tuple[tuple[str, str], ...]
+    removed: tuple[tuple[str, str], ...]
+    moved: tuple[tuple[str, str, str], ...]
+    added_total: int
+    removed_total: int
+    moved_total: int
+    kept: int
+
+
+@dataclass(frozen=True)
 class Change:
     """What one Python delta changed, as the scenarios of its evidence quote it."""
 
@@ -304,6 +329,9 @@ class Change:
     # for its own code; and how many (see `analyze.attach_reached_steps`).
     file_steps: tuple[tuple[str, str, str], ...] = ()
     file_steps_total: int = 0
+    # For a changed return that calls through a table of callables written in place, what it
+    # changed in the table, when that is all it changed.
+    routes: Routes | None = None
 
     @property
     def removed_only(self) -> bool:
@@ -396,6 +424,7 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         handled_failures=_handled(metadata.get("handled_failures")),
         file_steps=(steps := _file_steps(metadata.get("file_steps"))),
         file_steps_total=_count(metadata.get("file_steps_total"), len(steps)),
+        routes=_routes(metadata) if delta.kind == "return_change" else None,
     )
 
 
@@ -447,6 +476,58 @@ def _file_steps(value: object) -> tuple[tuple[str, str, str], ...]:
         and isinstance(item[2], str)
     )
     return steps if len(steps) == len(value) else ()
+
+
+def _route_texts(value: object, size: int) -> tuple[tuple[str, ...], ...] | None:
+    """The routes a delta's metadata records, each `size` texts none of them empty, or None for
+    any of them out of shape."""
+    if not isinstance(value, (list, tuple)):
+        return None
+    routes = tuple(
+        tuple(item)
+        for item in value
+        if isinstance(item, (list, tuple))
+        and len(item) == size
+        and all(isinstance(text, str) and text for text in item)
+    )
+    return routes if len(routes) == len(value) else None
+
+
+def _routes(metadata: Mapping[str, object]) -> Routes | None:
+    """What a return's delta says it changed in the table of callables it calls through, or None
+    for a delta that says nothing of one, or anything of it out of shape."""
+    key, arguments, fallback = (
+        metadata.get("route_key"),
+        metadata.get("route_arguments"),
+        metadata.get("route_fallback"),
+    )
+    added = _route_texts(metadata.get("routes_added"), 2)
+    removed = _route_texts(metadata.get("routes_removed"), 2)
+    moved = _route_texts(metadata.get("routes_moved"), 3)
+    if not (
+        isinstance(key, str)
+        and key
+        and isinstance(arguments, str)
+        and isinstance(fallback, str)
+        and added is not None
+        and removed is not None
+        and moved is not None
+        and (added or removed or moved)
+    ):
+        return None
+    return Routes(
+        key=key,
+        arguments=arguments,
+        fallback=fallback,
+        awaited=metadata.get("route_awaited") is True,
+        added=tuple((item[0], item[1]) for item in added),
+        removed=tuple((item[0], item[1]) for item in removed),
+        moved=tuple((item[0], item[1], item[2]) for item in moved),
+        added_total=_count(metadata.get("routes_added_total"), len(added)),
+        removed_total=_count(metadata.get("routes_removed_total"), len(removed)),
+        moved_total=_count(metadata.get("routes_moved_total"), len(moved)),
+        kept=_count(metadata.get("routes_kept"), 0),
+    )
 
 
 def _text_pairs(value: object) -> tuple[tuple[str, str], ...]:
@@ -1876,6 +1957,100 @@ def _declared_scenario(found: _Finding) -> Scenario:
     )
 
 
+# A callable a route reaches that a call can follow as written: a name or an attribute chain.
+_CALLABLE_NAME = re.compile(r"[A-Za-z_][\w.]*")
+
+
+def _route_call(target: str, routes: Routes) -> str:
+    """A route's callable called as the table's call calls it, `misplaced(args)`, as code."""
+    callee = target if _CALLABLE_NAME.fullmatch(target) else f"({target})"
+    return _quote(f"{callee}({routes.arguments})")
+
+
+def _routed(pairs: Sequence[tuple[str, str]], total: int) -> str:
+    """Routes as a table holds them, each a key to its callable, and how many more there are."""
+    shown = [f"{_quote(key)} to {_quote(target)}" for key, target in pairs[:MAX_QUOTED_VALUES]]
+    if total > len(shown):
+        shown.append(f"{total - len(shown)} more")
+    return _series(shown)
+
+
+def _route_scenario(found: _Finding, routes: Routes) -> Scenario:
+    """Where each key the table changed now leads, and that every other key leads where it did.
+
+    What the return hands back is what the callable the key picks returns, so the type, fields,
+    and shape the scenario of a changed return asks for are that callable's: claim-ledger's `main`
+    gained the route `'misplaced'`, and its test calls `main` with that command.
+    """
+    subject, key = found.subject, _quote(routes.key)
+    calls, called = ("awaits", "awaited") if routes.awaited else ("calls", "called")
+    told: list[str] = []
+    if routes.added:
+        told.append(f"now also routes {_routed(routes.added, routes.added_total)}")
+    if routes.moved:
+        moved = [
+            f"{_quote(name)} to {_quote(after)} where it routed it to {_quote(before)}"
+            for name, before, after in routes.moved[:MAX_QUOTED_VALUES]
+        ]
+        if routes.moved_total > len(moved):
+            moved.append(f"{routes.moved_total - len(moved)} more")
+        told.append(f"now routes {_series(moved)}")
+    if routes.removed:
+        lost = _quotes([name for name, _ in routes.removed], routes.removed_total)
+        told.append(f"no longer routes {lost}")
+    # Each part may name two routes already, `'a'` to `x` and `'b'` to `y`: a comma sets them apart.
+    parts = told[0] if len(told) == 1 else f"{', '.join(told[:-1])}, and {told[-1]}"
+    given = f"{subject} {calls} what its table holds for {key}, and the table {parts}"
+    if routes.fallback:
+        given += f"; a key it does not hold falls back to {_quote(routes.fallback)}"
+    keys = [
+        *(name for name, _ in routes.added),
+        *(name for name, _, _ in routes.moved),
+        *(name for name, _ in routes.removed),
+    ]
+    total = routes.added_total + routes.moved_total + routes.removed_total
+    if total == 1:
+        title = f"Assert the route {subject} takes for {_quote(keys[0])}"
+        when = f"{found.called} with input for which {key} is {_quote(keys[0])}"
+        if routes.added:
+            target = _route_call(routes.added[0][1], routes)
+            then = f"It {calls} {target} and returns what that returns"
+        elif routes.moved:
+            _, before, after = routes.moved[0]
+            then = (
+                f"It {calls} {_route_call(after, routes)}, not {_route_call(before, routes)}, "
+                "and returns what that returns"
+            )
+        else:
+            former = _route_call(routes.removed[0][1], routes)
+            then = (
+                f"It {calls} the fallback {_route_call(routes.fallback, routes)}, where it "
+                f"{called} {former}"
+                if routes.fallback
+                else f"The table's lookup raises `KeyError`, where it {called} {former}"
+            )
+    else:
+        title = f"Assert the route {subject} takes for each changed key"
+        when = f"{found.called} with input for which {key} is each of {_quotes(keys, total)}"
+        unrouted = (
+            f"falls back to {_route_call(routes.fallback, routes)}"
+            if routes.fallback
+            else "raises `KeyError` in the table's lookup"
+        )
+        if not (routes.added or routes.moved):
+            then = f"Each {unrouted}"
+        elif routes.removed:
+            then = (
+                "Each it routes reaches the callable the table now holds for it, and each it no "
+                f"longer routes {unrouted}"
+            )
+        else:
+            then = "Each reaches the callable the table now routes it to"
+    if routes.kept:
+        then += "; every other key reaches the callable it reached before"
+    return found.scenario(ObligationType.REGRESSION, title, given, when, then)
+
+
 def _scenarios_of(found: _Finding) -> tuple[Scenario, ...]:
     kind, change = found.change.kind, found.change
     if change.declared_only and kind != "symbol_removed":
@@ -1909,6 +2084,8 @@ def _scenarios_of(found: _Finding) -> tuple[Scenario, ...]:
             ),
         )
     if kind == "return_change":
+        if change.routes is not None:
+            return (_route_scenario(found, change.routes),)
         return (
             found.scenario(
                 ObligationType.REGRESSION,

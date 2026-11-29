@@ -651,6 +651,54 @@ def _changed_lines(snapshot: SymbolSnapshot, other: SymbolSnapshot, feature: str
     return lines
 
 
+def route_changes(old: SymbolSnapshot, new: SymbolSnapshot) -> dict[str, Any]:
+    """What a changed return changed in the table of callables written in place that it calls
+    through, when the table is all it changed, for its delta's metadata; empty otherwise.
+
+    Such a value is what the callable its key picks returns, so the table says only which callable
+    that is: claim-ledger's `main` returned `{'recording': recording, ...}[args.command](args)` and
+    gained the route `'misplaced': misplaced`, and its obligation asked for the returned value's
+    type, fields, and shape. One returned value changed on each side, each calls through such a
+    table (see `extract.dispatch_table`), and what picks the route, the arguments, the fallback,
+    and the await are the same. The metadata names the routes the table gained, lost, and sent to
+    another callable, at most `MAX_CHANGED_VALUES` of each, and how many; how many it kept; and
+    what picks the route, the arguments, the fallback, and whether the call is awaited.
+    """
+    removed, added = _changed_sides(feature_texts(old, "returns"), feature_texts(new, "returns"))
+    if len(removed) != 1 or len(added) != 1:
+        return {}
+    before, after = old.dispatches.get(removed[0]), new.dispatches.get(added[0])
+    if before is None or after is None or before[:4] != after[:4]:
+        return {}
+    old_routes, new_routes = dict(before[4]), dict(after[4])
+    gained = [[key, target] for key, target in new_routes.items() if key not in old_routes]
+    lost = [[key, target] for key, target in old_routes.items() if key not in new_routes]
+    moved = [
+        [key, old_routes[key], target]
+        for key, target in new_routes.items()
+        if key in old_routes and old_routes[key] != target
+    ]
+    if not (gained or lost or moved):
+        # The same routes in another order, or a key written twice: no input reaches another
+        # callable.
+        return {}
+    picked_by, arguments, fallback, awaited, _ = after
+    kept = sum(1 for key, target in new_routes.items() if old_routes.get(key) == target)
+    return {
+        "route_key": picked_by,
+        "route_arguments": arguments,
+        "route_fallback": fallback,
+        "route_awaited": awaited,
+        "routes_added": gained[:MAX_CHANGED_VALUES],
+        "routes_removed": lost[:MAX_CHANGED_VALUES],
+        "routes_moved": moved[:MAX_CHANGED_VALUES],
+        "routes_added_total": len(gained),
+        "routes_removed_total": len(lost),
+        "routes_moved_total": len(moved),
+        "routes_kept": kept,
+    }
+
+
 def changes_output(old: SymbolSnapshot, new: SymbolSnapshot, feature: str) -> bool:
     """Whether a value of `feature` that one side holds and the other does not sits on a line
     that feeds what that side's function returns or yields (see `extract.output_lines`)."""
@@ -679,6 +727,8 @@ def _append_feature_deltas(
         metadata = changed_value_metadata(*_changed_sides(old_values, new_values))
         if feature == "assignments":
             metadata.update(_assignment_metadata(old, new))
+        if feature == "returns":
+            metadata.update(route_changes(old, new))
         if changes_output(old, new, feature):
             metadata["reaches_output"] = True
         result.append(
