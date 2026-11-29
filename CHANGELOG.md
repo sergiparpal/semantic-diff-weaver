@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.28.0 - 2026-11-29
+
+The changed lines no test ran, and three corrections from the Action's field test. With a coverage
+report, a finding's first obligation that asks for a test now names the changed lines of the
+finding's own code that no test ran: in the field test, a change's own tests had often run every
+changed line of a callable it added but an error path. A docstring is no longer one of a function's
+changed lines, and a function that changed only as the code nested in it did joins that code's
+card, so the brief says the change once. An exception class a change adds with nothing of its own
+joins the finding on the code that raises it. On the 180 development cases no finding, obligation,
+or benchmark measure changes, and the brief lists 381 cards where it listed 385. Replayed, the
+eleven judged field analyses hold 97 findings where they held 99 and 104 obligations where they
+held 107; given each head's own coverage, 17 of those obligations name lines no test ran. Schema
+1.5 and every golden are unchanged. CI's `hermes-current` job now tests Hermes v0.23.5, and loads
+the plugin in the dependency environment Hermes committed.
 
 - **Obligations:** with a coverage report, a finding's obligation names the changed lines of its
   own code that no test ran. In the Action's field test, the obligation of a callable a change
@@ -41,10 +54,10 @@
   - **Where it changes output.** On the 180 development cases, no finding, obligation, or
     benchmark measure changes. Four cards join a nested function's: tenacity's pull requests 679
     and 696 (`retry` beside `retry.wrap`), werkzeug's 3329 (`run_wsgi` beside `execute`), and
-    pluggy's 799 (`enable_tracing` beside its `after`). The brief lists 381 cards where it listed
-    385. Of the eleven judged field analyses, only meal-manager's pull request 62 changes. One
-    obligation goes, so they hold 106 obligations where they held 107. The brief lists 88 cards
-    where it listed 90.
+    pluggy's 799 (`enable_tracing` beside its `after`). The brief lists 381 cards where it
+    listed 385. Of the eleven judged field analyses, only meal-manager's pull request 62 changes.
+    One obligation goes, so they hold 106 obligations where they held 107. The brief lists 88
+    cards where it listed 90.
 - **Findings:** an added exception class with nothing of its own joins the finding on code that
   raises it. In the Action's field test on claim-ledger, `Refused(Exception)` and
   `LabelError(Exception)` each asked to "characterize the new" class with a representative input.
@@ -73,6 +86,15 @@
     job's log.
 
   See `docs/decisions.md`, 2026-11-28, several dependency environments after one install.
+
+- **Tests:** CI tests Hermes v0.23.5, the current release, which came out on 2026-11-28. The
+  `hermes-current` job builds it from its tag, pinned to commit `a428f534`, with uv 0.13.5, which
+  its installer still pins. What the plugin and the install check read from Hermes is unchanged:
+  the signatures the plugin calls, `agent/plugin_llm.py`, the install-time scanner, still
+  `plugin-guard-v15`, the record of the committed dependency environment, and the statuses
+  `hermes plugins list` reports. `hermes plugins install --enable` still tries the enable once, so
+  the check's one retry stays; v0.23.5 retries an enable another writer raced only in its
+  dashboard's install. `docs/decisions.md` records the compatibility snapshot.
 
 ## 0.27.0 - 2026-11-26
 
