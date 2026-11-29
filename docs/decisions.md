@@ -151,6 +151,32 @@ validate registration without requiring Hermes or a live model.
   loads in Hermes's dependency environment with both tools and analyzes a change with Pydantic
   2.14.1 and PyYAML 6.0.3, and entry-point and directory discovery pass.
 
+## Compatibility snapshot (2026-11-29)
+
+- Hermes v0.23.5 came out on 2026-11-28, 1,277 commits after v0.23.4 by GitHub's comparison, and
+  release 0.28.0's pre-check found it before the weekly `hermes-release` check ran.
+  `hermes-current` moves to it: tag `v0.23.5`, commit `a428f5344f777ccafe389c79d5b09384abef1437`,
+  and uv 0.13.5, which its installer still pins.
+- Compared as text between the two tags, what the plugin and the install check read is unchanged:
+  - the signatures of `PluginContext.register_tool`, `PluginManager`, `get_version_info`, and
+    `PluginLlm.complete_structured`, and `agent/plugin_llm.py` as a whole;
+  - the install-time scanner, still `plugin-guard-v15` in `hermes_cli/plugins_install_scan.py`,
+    and the module `tools.plugin_guard` that forwards to it;
+  - the statuses `hermes plugins list --json` reports;
+  - the record of the committed dependency environment, `packages.venv.environment` in an
+    install's `facts.json`, which Hermes checks as before. It now selects none while a launcher
+    names its state folder (`HERMES_INSTALL_STATE_DIR`), which the job does not.
+- A publication refused because something it read changed is now an error of its own. The
+  dashboard's install retries an enable that another writer raced up to three times, but `hermes
+  plugins install --enable` still tries once and refuses with the same message, so the check
+  keeps its one retry of 2026-11-28.
+- A plugin whose requirements Hermes core already satisfies now gets no environment of its own.
+  This one still gets one, since its `pyproject.toml` declares a build system and optional
+  dependencies.
+- Hermes was not run locally first. The release pull request's `hermes-current` run installs it,
+  scans it, loads the plugin with both tools in the environment Hermes committed, and runs
+  discovery.
+
 ## A weekly check for new Hermes releases (2026-11-06)
 
 Until 2026-11-06, when v0.23.0 was current, CI tested 0.19.0 as the current release, because the
