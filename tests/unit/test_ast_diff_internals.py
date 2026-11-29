@@ -481,6 +481,114 @@ def test_changed_lines_read_only_a_revision_that_exists(
     assert _changed_lines(text, [(2, 5)], symbol, [symbol]) == expected
 
 
+def _walk_own_lines(
+    text: str, ranges: list[tuple[int, int]], symbol: object, symbols: list
+) -> list[tuple[int, str]]:
+    """The walk the index replaces: every symbol and every range again, for each symbol."""
+    lines = text.splitlines()
+    start, end = (1, len(lines)) if symbol.kind == "module" else (symbol.start, symbol.end)
+    skipped = [
+        (item.start, item.end)
+        for item in symbols
+        if item is not symbol
+        and item.kind != "module"
+        and start <= item.start
+        and item.end <= end
+        and (item.start, item.end) != (start, end)
+    ]
+    if symbol.docstring_lines is not None:
+        skipped.append(symbol.docstring_lines)
+    found = []
+    for first, count in ranges:
+        for number in range(max(first, start), min(first + count - 1, end) + 1):
+            if any(low <= number <= high for low, high in skipped) or number > len(lines):
+                continue
+            line = lines[number - 1].strip()
+            if line and not line.startswith("#"):
+                found.append((number, line))
+    return found
+
+
+NESTED_DEFINITIONS = (
+    '"""A module."""\n'
+    "LIMIT = 1\n"
+    "class Box:\n"
+    '    """A box."""\n'
+    "    size = 2\n"
+    "    def open(self):\n"
+    "        def inner():\n"
+    "            return 3\n"
+    "        # Why.\n"
+    "        return inner()\n"
+    "\n"
+    "def free(x):\n"
+    "    return x\n"
+)
+
+
+@pytest.mark.parametrize(
+    "ranges",
+    [
+        [(1, 13)],
+        # In order and apart, one of them empty, as a diff's hunks come.
+        [(2, 1), (5, 2), (8, 0), (10, 4)],
+        # Out of order, or overlapping: every range is read, in the order given.
+        [(10, 4), (1, 3), (6, 3)],
+        [(1, 6), (4, 6)],
+        [(12, 5)],
+    ],
+)
+def test_a_files_index_gives_each_symbol_the_lines_a_walk_of_every_symbol_gives(
+    ranges: list[tuple[int, int]],
+) -> None:
+    from semantic_diff_weaver.ast_diff.analyze import _ChangedLines
+
+    symbols = extract_symbols(NESTED_DEFINITIONS)
+    index = _ChangedLines(NESTED_DEFINITIONS, ranges, symbols)
+    for symbol in symbols:
+        expected = _walk_own_lines(NESTED_DEFINITIONS, ranges, symbol, symbols)
+        assert index.own(symbol) == expected, symbol.qualified_name
+
+
+def test_a_files_head_side_is_indexed_once_for_the_symbols_of_one_revision() -> None:
+    from semantic_diff_weaver.ast_diff.analyze import _record_own_lines
+
+    text = "def a():\n    return 1\n\n\ndef b():\n    return 2\n"
+    pair = SourceRevisionPair(
+        path="m.py",
+        old_path="m.py",
+        new_path="m.py",
+        hunks=(SourceHunk("hunk-001", 1, 6, 1, 6),),
+        old_text="",
+        new_text=text,
+    )
+    symbols = extract_symbols(text)
+    by_name = {item.qualified_name: item for item in symbols}
+
+    def delta() -> StructuralDelta:
+        return make_structural_delta("m.py", None, None, "m.py#hunk-001", "kind", None, None)
+
+    indexes: dict = {}
+    _record_own_lines([], pair, by_name["a"], symbols, indexes)
+    assert indexes == {}
+    first, second = delta(), delta()
+    _record_own_lines([first], pair, by_name["a"], symbols, indexes)
+    built = indexes["m.py"][2]
+    _record_own_lines([second], pair, by_name["b"], symbols, indexes)
+    assert indexes["m.py"][2] is built
+    assert (first.own_lines, second.own_lines) == ((1, 2), (5, 6))
+    # Another revision of the path, or other symbols for it, is indexed anew.
+    moved = replace(pair, new_text=text.replace("return 2", "return 3"))
+    third = delta()
+    _record_own_lines([third], moved, by_name["b"], symbols, indexes)
+    assert indexes["m.py"][2] is not built
+    rebuilt = indexes["m.py"][2]
+    fourth = delta()
+    _record_own_lines([fourth], moved, by_name["b"], [by_name["b"]], indexes)
+    assert indexes["m.py"][2] is not rebuilt
+    assert third.own_lines == fourth.own_lines == (5, 6)
+
+
 @pytest.mark.parametrize(
     ("old", "new", "added"),
     [
