@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import time
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Iterable
+from itertools import pairwise
 
 from ..models import LineRange
 from ..source import SourceHunk, SourceRevisionPair
@@ -164,46 +166,102 @@ def _parse_changed_file(
     return old_symbols, new_symbols, source_bytes, len(old_symbols) + len(new_symbols)
 
 
+class _ChangedLines:
+    """One revision of a file, split into lines once, with its changed lines and its definitions
+    in order, from which each of its symbols takes the changed lines of its own code (`own`).
+
+    Found afresh for each symbol, they cost a split of the whole file, a walk of every symbol in
+    it and of every changed range, and, for its module, a walk of every definition for each
+    changed line. 0.28.0's timing run caught that on a rename of 500 functions in one file: those
+    501 walks took about 4% of its time.
+    """
+
+    def __init__(
+        self, text: str | None, ranges: list[tuple[int, int]], symbols: list[SymbolSnapshot]
+    ) -> None:
+        self._lines = None if text is None else text.splitlines()
+        self._ranges = ranges
+        # Each range that holds a line, as its first and last lines. A diff's hunks come in order
+        # and apart, and then those around a symbol are found by a search; others are all read.
+        spans = [(first, first + count - 1) for first, count in ranges if count > 0]
+        ordered = all(last < following for (_, last), (following, _) in pairwise(spans))
+        self._spans = spans if ordered else None
+        self._span_ends = [last for _, last in spans]
+        # A definition's last line is never before its first, so those inside a span start in it.
+        self._definitions = sorted(
+            (item for item in symbols if item.kind != "module"), key=lambda item: item.start
+        )
+        self._starts = [item.start for item in self._definitions]
+
+    def own(self, symbol: SymbolSnapshot) -> list[tuple[int, str]]:
+        """The changed lines of a symbol's own code, each its number and its text: inside it,
+        outside the symbols it holds.
+
+        A module's own code is the whole file but its definitions, which are symbols of their own;
+        its snapshot's line range counts statements, not lines. Blank and comment lines say
+        nothing, and neither does its docstring, which runs nothing. In the Action's field test, a
+        decorator factory's docstring changed beside the function nested in it, and the factory's
+        obligation quoted the docstring as the code that changed: without it, the factory changed
+        only as the nested function did.
+        """
+        if self._lines is None:
+            return []
+        lines = self._lines
+        start, end = (1, len(lines)) if symbol.kind == "module" else (symbol.start, symbol.end)
+        skipped = [
+            (item.start, item.end)
+            for item in self._definitions[
+                bisect_left(self._starts, start) : bisect_right(self._starts, end)
+            ]
+            if item is not symbol and item.end <= end and (item.start, item.end) != (start, end)
+        ]
+        if symbol.docstring_lines is not None:
+            skipped.append(symbol.docstring_lines)
+        skipped.sort()
+        # The skipped lines as disjoint runs, each its first line and its last.
+        firsts: list[int] = []
+        lasts: list[int] = []
+        for low, high in skipped:
+            if firsts and low <= lasts[-1]:
+                lasts[-1] = max(lasts[-1], high)
+            else:
+                firsts.append(low)
+                lasts.append(high)
+        found: list[tuple[int, str]] = []
+        for first, last in self._around(start, end):
+            for number in range(max(first, start), min(last, end) + 1):
+                run = bisect_right(firsts, number) - 1
+                if (run >= 0 and number <= lasts[run]) or number > len(lines):
+                    continue
+                line = lines[number - 1].strip()
+                if line and not line.startswith("#"):
+                    found.append((number, line))
+        return found
+
+    def _around(self, start: int, end: int) -> list[tuple[int, int]]:
+        """The changed ranges that can hold a line from `start` to `end`, in the diff's order."""
+        if self._spans is None:
+            return [(first, first + count - 1) for first, count in self._ranges]
+        index = bisect_left(self._span_ends, start)
+        around: list[tuple[int, int]] = []
+        while index < len(self._spans) and self._spans[index][0] <= end:
+            around.append(self._spans[index])
+            index += 1
+        return around
+
+
 def _changed_lines(
     text: str | None,
     ranges: list[tuple[int, int]],
     symbol: SymbolSnapshot,
     symbols: list[SymbolSnapshot],
 ) -> list[tuple[int, str]]:
-    """The changed lines of a symbol's own code, each its number and its text: inside it, outside
-    the symbols it holds.
+    """The changed lines of a symbol's own code (`_ChangedLines.own`), for one symbol."""
+    return _ChangedLines(text, ranges, symbols).own(symbol)
 
-    A module's own code is the whole file but its definitions, which are symbols of their own;
-    its snapshot's line range counts statements, not lines. Blank and comment lines say nothing,
-    and neither does its docstring, which runs nothing. In the Action's field test, a decorator
-    factory's docstring changed beside the function nested in it, and the factory's obligation
-    quoted the docstring as the code that changed: without it, the factory changed only as the
-    nested function did.
-    """
-    if text is None:
-        return []
-    lines = text.splitlines()
-    start, end = (1, len(lines)) if symbol.kind == "module" else (symbol.start, symbol.end)
-    skipped = [
-        (item.start, item.end)
-        for item in symbols
-        if item is not symbol
-        and item.kind != "module"
-        and start <= item.start
-        and item.end <= end
-        and (item.start, item.end) != (start, end)
-    ]
-    if symbol.docstring_lines is not None:
-        skipped.append(symbol.docstring_lines)
-    found: list[tuple[int, str]] = []
-    for first, count in ranges:
-        for number in range(max(first, start), min(first + count - 1, end) + 1):
-            if any(low <= number <= high for low, high in skipped) or number > len(lines):
-                continue
-            line = lines[number - 1].strip()
-            if line and not line.startswith("#"):
-                found.append((number, line))
-    return found
+
+# Each file's head side, by path, with the pair and the symbols it was built from.
+_OwnLineIndexes = dict[str, tuple[SourceRevisionPair, list[SymbolSnapshot], _ChangedLines]]
 
 
 def _record_own_lines(
@@ -211,24 +269,23 @@ def _record_own_lines(
     changed: SourceRevisionPair,
     new: SymbolSnapshot,
     new_symbols: list[SymbolSnapshot],
+    indexes: _OwnLineIndexes,
 ) -> None:
     """Give each delta of a symbol the head-side lines of its own code that the diff changed.
 
     A finding's evidence span is its whole symbol: a function's holds the functions nested in it,
     whose lines are theirs, and a module's is the file. A coverage report says which of these
-    lines no test ran, and the finding's obligation names those (`service._unrun_lines`).
+    lines no test ran, and the finding's obligation names those (`service._unrun_lines`). A file's
+    head side is indexed once, by the first of its symbols with deltas, for all of them.
     """
     if not deltas:
         return
-    own = tuple(
-        number
-        for number, _ in _changed_lines(
-            changed.new_text,
-            [(hunk.new_start, hunk.new_count) for hunk in changed.hunks],
-            new,
-            new_symbols,
-        )
-    )
+    entry = indexes.get(changed.path)
+    if entry is None or entry[0] is not changed or entry[1] is not new_symbols:
+        ranges = [(hunk.new_start, hunk.new_count) for hunk in changed.hunks]
+        entry = (changed, new_symbols, _ChangedLines(changed.new_text, ranges, new_symbols))
+        indexes[changed.path] = entry
+    own = tuple(number for number, _ in entry[2].own(new))
     for delta in deltas:
         delta.own_lines = own
 
@@ -376,6 +433,7 @@ def analyze_ast(files: list[SourceRevisionPair], budget: AstBudget | None = None
     added: list[tuple[SymbolSnapshot, SourceRevisionPair]] = []
     # Each file's head-side symbols, which tell a symbol's own lines from those it holds.
     new_symbols_by_path = {changed.path: new_symbols for changed, _, new_symbols in parsed}
+    own_line_indexes: _OwnLineIndexes = {}
     own_calls_by_path: dict[str, frozenset[str]] = {}
     first_party_by_path: dict[str, frozenset[str]] = {}
     for changed, old_symbols, new_symbols in parsed:
@@ -419,7 +477,7 @@ def analyze_ast(files: list[SourceRevisionPair], budget: AstBudget | None = None
             _quote_unnamed_change(
                 symbol_deltas, changed, pair.old, pair.new, old_symbols, new_symbols
             )
-            _record_own_lines(symbol_deltas, changed, pair.new, new_symbols)
+            _record_own_lines(symbol_deltas, changed, pair.new, new_symbols, own_line_indexes)
             if symbol_deltas:
                 changed_symbol_keys.add((path, pair.new.qualified_name))
                 deltas.extend(symbol_deltas)
@@ -443,7 +501,13 @@ def analyze_ast(files: list[SourceRevisionPair], budget: AstBudget | None = None
             first_party=first_party_by_path.get(old_file.path, frozenset())
             | first_party_by_path.get(new_file.path, frozenset()),
         )
-        _record_own_lines(symbol_deltas, new_file, new, new_symbols_by_path.get(path, [new]))
+        _record_own_lines(
+            symbol_deltas,
+            new_file,
+            new,
+            new_symbols_by_path.get(path, [new]),
+            own_line_indexes,
+        )
         if symbol_deltas:
             changed_symbol_keys.add((path, new.qualified_name))
             deltas.extend(symbol_deltas)
@@ -470,7 +534,13 @@ def analyze_ast(files: list[SourceRevisionPair], budget: AstBudget | None = None
             old_path=changed.old_path or path,
             new_path=path,
         )
-        _record_own_lines(symbol_deltas, changed, new, new_symbols_by_path.get(changed.path, [new]))
+        _record_own_lines(
+            symbol_deltas,
+            changed,
+            new,
+            new_symbols_by_path.get(changed.path, [new]),
+            own_line_indexes,
+        )
         if symbol_deltas:
             changed_symbol_keys.add((path, new.qualified_name))
             deltas.extend(symbol_deltas)
