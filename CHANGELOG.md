@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+- **Findings and obligations:** a return that calls through a table of callables, whose routes
+  alone changed, reads as a route change. In the Action's field test on claim-ledger's push
+  22f0904, `main` returned `{'recording': recording, …}[args.command](args)`, and the change added
+  the route `'misplaced': misplaced`. The finding said the return's shape may have changed, and its
+  obligation asked for the returned value's type, fields, and shape, which are whatever the chosen
+  command's function returns.
+  - **The finding.** It now says that "a dispatch table gained a route", or that its routes
+    changed, and that every other key should reach the callable it reached before
+    (`SDW-RULE-ROUTE`). Its category stays `output_contract_change`, and its confidence stays the
+    return's.
+  - **The obligation.** It asks where each changed key now leads: `main`, called with input for
+    which `args.command` is `'misplaced'`, calls `misplaced(args)` and returns what that returns,
+    and every other key reaches the callable it reached before. A route the table lost raises
+    `KeyError`, or falls back to the `.get` default, and a key sent elsewhere names both callables.
+  - **Which tables.** A dict literal subscripted by a key and called, `{…}[key](args)`, or read
+    with `.get(key, fallback)` and called, awaited or not, when what picks the route, the
+    arguments, and the fallback stay the same. A returned dict that gains a key keeps its wording,
+    and so does a table held in a variable. The callable the change adds keeps its own finding and
+    card.
+  - **Where it changes output.** On the 180 development cases, nothing changes, since none of
+    their returns calls through such a table: every measure and every analysis stay as they were.
+    Of the eleven judged field analyses, only push 22f0904 changes, in that finding's summary and
+    impact and in its obligation's texts.
+
 ## 0.28.0 - 2026-11-29
 
 The changed lines no test ran, and three corrections from the Action's field test. With a coverage

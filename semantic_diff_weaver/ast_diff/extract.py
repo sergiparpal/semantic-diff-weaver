@@ -19,6 +19,7 @@ from .types import (
     BARE_RAISE,
     CAUGHT_AGAIN,
     CategoryProbe,
+    DispatchTable,
     ExitCondition,
     ExitPath,
     FileStep,
@@ -2124,6 +2125,48 @@ def file_steps(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[FileStep, 
     return tuple(steps)
 
 
+def _route_text(node: ast.AST) -> str:
+    return unparse_whole(node, limits.MAX_ROUTE_CHARS)
+
+
+def dispatch_table(value: ast.expr | None) -> DispatchTable | None:
+    """The table of callables written in place that a returned value calls through, or None.
+
+    `{'recording': recording, 'misplaced': misplaced}[args.command](args)` returns what the
+    callable its key picks returns, and so does `{...}.get(name, fallback)(args)`, awaited or not:
+    the table says only which callable that is. None for any other value, for a table with a `**`
+    entry, whose routes are not all written, and for one of more than `MAX_DISPATCH_ROUTES`.
+    """
+    awaited = isinstance(value, ast.Await)
+    call = value.value if isinstance(value, ast.Await) else value
+    if not isinstance(call, ast.Call):
+        return None
+    chooser = call.func
+    if isinstance(chooser, ast.Subscript) and isinstance(chooser.value, ast.Dict):
+        table, key, fallback = chooser.value, chooser.slice, ""
+    elif (
+        isinstance(chooser, ast.Call)
+        and isinstance(chooser.func, ast.Attribute)
+        and chooser.func.attr == "get"
+        and isinstance(chooser.func.value, ast.Dict)
+        and len(chooser.args) == 2
+        and not chooser.keywords
+    ):
+        table, key, fallback = chooser.func.value, chooser.args[0], _route_text(chooser.args[1])
+    else:
+        return None
+    keys = [item for item in table.keys if item is not None]
+    if len(keys) != len(table.keys) or len(keys) > limits.MAX_DISPATCH_ROUTES:
+        return None
+    # A key written twice reaches the callable written last, as the dict it builds holds it.
+    routes = {
+        _route_text(item): _route_text(target)
+        for item, target in zip(keys, table.values, strict=True)
+    }
+    arguments = ", ".join(_route_text(item) for item in (*call.args, *call.keywords))
+    return (_route_text(key), arguments, fallback, awaited, tuple(routes.items()))
+
+
 class FeatureVisitor(ast.NodeVisitor):
     """Collect bounded behavior-bearing syntax while avoiding nested symbol bodies."""
 
@@ -2147,6 +2190,9 @@ class FeatureVisitor(ast.NodeVisitor):
         # The text of each test, returned value, raised exception, and caught type it recorded,
         # by the node's identity, for `function_exits` to reuse rather than unparse again.
         self.texts: dict[int, str] = {}
+        # Each returned value that calls through a table of callables written in place, by its
+        # text, with that table.
+        self.dispatches: dict[str, DispatchTable] = {}
         # Whether a call it visited does something to a file. It visits every call of the code it
         # reads, a lambda's too, so where none does, `file_steps` would find none.
         self.touches_files = False
@@ -2228,6 +2274,8 @@ class FeatureVisitor(ast.NodeVisitor):
         text = unparse_redacted(node.value)
         if node.value is not None:
             self.texts[id(node.value)] = text
+            if (table := dispatch_table(node.value)) is not None:
+                self.dispatches[text] = table
         self.returns.append((text, node.lineno))
         self.statement_order.append(f"return:{unparse_redacted(node.value, 120)}")
         self.generic_visit(node)
@@ -2482,6 +2530,7 @@ def snapshot_symbol(
         exports=exports,
         exits=exits,
         exits_total=exits_total,
+        dispatches=visitor.dispatches,
         definitions=definitions,
         docstring_only=not body_without_docstring(body),
         docstring_lines=docstring_span(body),

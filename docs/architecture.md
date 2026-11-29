@@ -86,7 +86,11 @@ cut at 250 characters, and one cut there ends with a digest of all of it, so two
 past the cut still differ. A schema whose `description` texts alone changed, a dict literal with
 JSON Schema's `type` or `properties` or a tool's `parameters`, `input_schema`, or `inputSchema`,
 keeps its category, and its obligation asks what an agent given the tool tells the user and calls
-under the new text: no code computes with a description. A module's changed top-level names are
+under the new text: no code computes with a description. So does a return that calls through a
+table of callables written in place, `{'a': run_a}[key](args)` or `{...}.get(key, fallback)(args)`,
+when the routes are all that changed (`SDW-RULE-ROUTE`): what it returns is what the callable the
+key picks returns, so its obligation asks where each changed key now leads, and that every other
+key leads where it did. A module's changed top-level names are
 judged each on its own. A name whose value changed only in those texts, an f-string's prose
 included, takes that obligation even beside other changes, quoting the text that changed. A changed
 `__all__` asks what a star import binds. A name the module adds, read only by code with findings of

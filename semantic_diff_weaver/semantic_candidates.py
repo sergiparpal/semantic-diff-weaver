@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from .ast_diff import StructuralDelta
@@ -299,6 +299,12 @@ def _classify_return(
 ) -> Classification | None:
     if delta.kind != "return_change":
         return None
+    if delta.metadata.get("route_key"):
+        # The value is what the callable its key picks returns, and the table changed only which
+        # callable that is. Read as a changed return, the finding said the value's shape may have
+        # changed, and its obligation asked for its type, fields, and shape (docs/decisions.md,
+        # 2026-11-29, a dispatch table's routes).
+        return _route_classification(delta.metadata)
     return (
         BehaviorCategory.OUTPUT_CONTRACT,
         "A visible return expression or shape appears to have changed.",
@@ -306,6 +312,30 @@ def _classify_return(
         0.88,
         [],
         "SDW-RULE-RETURN",
+    )
+
+
+def _route_classification(metadata: Mapping[str, object]) -> Classification:
+    """A return whose table of callables alone changed: the routes it gained, or that its routes
+    changed, and that the keys it kept should reach what they reached. Its category stays the
+    return's, and so does its confidence."""
+    gained = metadata.get("routes_added_total")
+    if metadata.get("routes_removed_total") or metadata.get("routes_moved_total"):
+        summary = "A dispatch table's routes changed."
+        impact = "Input whose key picks a changed route now reaches another callable, or none"
+    else:
+        several = isinstance(gained, int) and gained > 1
+        summary = f"A dispatch table gained {'routes' if several else 'a route'}."
+        impact = f"Input whose key picks {'one' if several else 'it'} now reaches its callable"
+    if metadata.get("routes_kept"):
+        impact += "; every other key should reach the callable it reached before"
+    return (
+        BehaviorCategory.OUTPUT_CONTRACT,
+        summary,
+        f"{impact}.",
+        0.88,
+        [],
+        "SDW-RULE-ROUTE",
     )
 
 
