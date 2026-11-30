@@ -81,6 +81,13 @@ MAX_LOCAL_CHANGES = 2
 # `extract.described_value`).
 MAX_ASSIGNED_DESCRIPTIONS = 16
 MAX_DESCRIPTION_CHARS = 2_000
+# How many keys of an assigned dict literal its snapshot records, each the path down to it through
+# the dicts it holds, at most `MAX_DICT_KEY_DEPTH` dicts deep, and how much of each key a path
+# shows (see `extract.dict_keys`). A dict with more keys, or one that unpacks another into it,
+# records none.
+MAX_DICT_KEYS = 64
+MAX_DICT_KEY_DEPTH = 4
+MAX_DICT_KEY_CHARS = 120
 # How many names a module's `__all__` lists its snapshot records.
 MAX_EXPORTED_NAMES = 500
 # How many handlers that undo something and then raise a callable's snapshot records, and how many

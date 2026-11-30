@@ -132,6 +132,10 @@ class SymbolSnapshot:
     # the value with their `description` texts blanked, and those texts (see
     # `extract.described_value`). Empty for a value that holds no description.
     descriptions: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    # Per assignment, in the same order, the keys of the dict literal it assigns, each the path of
+    # keys down to it and a digest of the value it holds (see `extract.dict_keys`). Empty for any
+    # other value, or a snapshot built without them.
+    keys: tuple[tuple[tuple[tuple[str, ...], str], ...], ...] = ()
     # A module's names its `__all__` lists, sorted: what `import *` binds. Empty for any other
     # symbol, or a module whose top-level code lists none.
     exports: tuple[str, ...] = ()

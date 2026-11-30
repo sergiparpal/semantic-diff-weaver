@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Obligations:** a changed dict literal is quoted by the keys it gained, lost, and changed. In
+  the Action's field test, meal-manager#68's tool schema gained the property `date`, and its
+  obligation quoted the start of the value and said it differed "only past the part shown".
+  claim-ledger's `VERDICT_TABLE` gained three keys, and its obligation quoted the value cut where
+  the two sides first differ.
+  - **The quote.** Where one assignment changed, and it assigns a dict literal on both sides, the
+    obligation names each key as code reads it: "now assigns `SCHEMA` with
+    `SCHEMA['properties']['date']` added; `SCHEMA['description']` changed". Nested dicts are
+    read key by key, four deep, and a dict that came or went whole is named by its own key. A
+    dict that unpacks another into it, or holds more than 64 keys, keeps the quote of its text.
+  - **Where it changes output.** On the 180 development cases, nothing changes. Of the fourteen
+    judged field analyses, three change, each in one Given: `VERDICT_TABLE`, and meal-manager's
+    schema in #68 and #55.
 - **Obligations:** a boundary that a membership replaced is asked about as such, and one test that
   two deltas wrote is one obligation. In the Action's field test on claim-ledger's push edf8501,
   `_patterns` came to test `decided.position not in {…}` where it tested

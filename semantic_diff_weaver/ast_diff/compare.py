@@ -656,6 +656,79 @@ def _redescribed_names(
     return names, texts
 
 
+def _keyed_assignments(
+    snapshot: SymbolSnapshot, other: SymbolSnapshot
+) -> dict[str, dict[tuple[str, ...], str] | None]:
+    """By target as written, the keys of each dict literal that an assignment of `snapshot`, one
+    `other` does not hold as many times, assigns: None for a target more than one such assignment
+    writes, and nothing for a snapshot built without the keys."""
+    values = snapshot.features["assignments"]
+    if len(snapshot.keys) != len(values):
+        return {}
+    remaining = Counter(text for text, _ in other.features["assignments"])
+    found: dict[str, dict[tuple[str, ...], str] | None] = {}
+    for (text, _), keys in zip(values, snapshot.keys, strict=True):
+        if remaining[text]:
+            remaining[text] -= 1
+            continue
+        target = text.split(" = ", 1)[0]
+        if not keys or "," in target:
+            continue
+        found[target] = None if target in found else dict(keys)
+    return found
+
+
+def _new_roots(
+    paths: Iterable[tuple[str, ...]], other: Iterable[tuple[str, ...]]
+) -> list[list[str]]:
+    """Each path of `paths`, cut back to the shortest part of it that no path of `other` begins
+    with: a dict that came or went whole is named once, not by each key it holds."""
+    known = {path[:length] for path in other for length in range(1, len(path) + 1)}
+    roots: dict[tuple[str, ...], None] = {}
+    for path in paths:
+        length = next(
+            (size for size in range(1, len(path) + 1) if path[:size] not in known), len(path)
+        )
+        roots.setdefault(path[:length])
+    return [list(path) for path in roots]
+
+
+def _rekeyed_values(old: SymbolSnapshot, new: SymbolSnapshot) -> list[list[Any]]:
+    """Each target whose one changed assignment on each side assigns a dict literal: the target,
+    and the keys the dict gained, lost, and holds another value for, each as its path of keys, at
+    most `MAX_CHANGED_VALUES` of each, with how many. A dict that gained or lost a dict whole is
+    named by that dict's key alone.
+
+    A quote of such a value says what it holds as far as recorded, which need not reach what
+    changed in it: claim-ledger's `VERDICT_TABLE` gained three keys, and its obligation quoted
+    the value cut where the two sides first differ.
+    """
+    before, after = _keyed_assignments(old, new), _keyed_assignments(new, old)
+    found: list[list[Any]] = []
+    for target in sorted(set(before) & set(after)):
+        old_keys, new_keys = before[target], after[target]
+        if old_keys is None or new_keys is None:
+            continue
+        gained = _new_roots((path for path in new_keys if path not in old_keys), old_keys)
+        lost = _new_roots((path for path in old_keys if path not in new_keys), new_keys)
+        changed = [
+            list(path) for path, digest in new_keys.items() if old_keys.get(path, digest) != digest
+        ]
+        if gained or lost or changed:
+            found.append(
+                [
+                    target,
+                    gained[:MAX_CHANGED_VALUES],
+                    len(gained),
+                    lost[:MAX_CHANGED_VALUES],
+                    len(lost),
+                    changed[:MAX_CHANGED_VALUES],
+                    len(changed),
+                ]
+            )
+    return found
+
+
 def _assignment_metadata(old: SymbolSnapshot, new: SymbolSnapshot) -> dict[str, Any]:
     """What the changed assignments write, for the category rules: the variables, the last name
     each target writes, and whether any sets an attribute or an item of `self` or `cls`. And, for
@@ -676,6 +749,9 @@ def _assignment_metadata(old: SymbolSnapshot, new: SymbolSnapshot) -> dict[str, 
     added_names = [name for name in metadata["assigned_names"] if name not in written_before]
     if added_names:
         metadata["added_names"] = added_names
+    rekeyed = _rekeyed_values(old, new)
+    if rekeyed:
+        metadata["rekeyed"] = rekeyed[:MAX_CHANGED_VALUES]
     if old.exports != new.exports:
         for side, names in (
             ("added", sorted(set(new.exports) - set(old.exports))),
