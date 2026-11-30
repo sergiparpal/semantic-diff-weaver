@@ -25,7 +25,8 @@ span. The renderer keeps it one, so a repository's text never becomes Markdown o
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -284,6 +285,9 @@ class Change:
     # included, and whether all of those calls are such builtins, `all`, or only some, `some`.
     internal: bool = False
     builtins: str | None = None
+    # What every call the new side makes anew calls, as it is written, `self._clean`: a call
+    # whose arguments changed is one of them, however many calls changed.
+    called_anew: tuple[str, ...] = ()
     # Whether an added or removed symbol had a near-equal match it could not choose between.
     ambiguous: bool = False
     # The variables a changed assignment writes to.
@@ -404,6 +408,7 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         and has_boundary_comparison(delta),
         internal=bool(metadata.get("internal_calls")),
         builtins=builtins if (builtins := metadata.get("internal_builtins")) in _BUILTINS else None,
+        called_anew=_strings(metadata.get("called_anew")),
         ambiguous=bool(metadata.get("ambiguous_match")),
         assigned_names=_strings(metadata.get("assigned_names")),
         symbol_kind=delta.symbol_kind,
@@ -2124,11 +2129,12 @@ def _scenarios_of(found: _Finding) -> tuple[Scenario, ...]:
 
 
 def _primary(
-    behavior: BehaviorChange, changes: Mapping[str, Change]
+    behavior: BehaviorChange, changes: Mapping[str, Change], followed: Collection[str] = ()
 ) -> tuple[Evidence, Change] | None:
     """The evidence that best says what the finding is about, with what its delta changed.
 
-    Evidence on the finding's own symbol comes first, then the kinds its category is about.
+    Evidence on the finding's own symbol comes first, then the kinds its category is about. A
+    changed signature every call followed comes last of all (see `Context.followed`).
     """
     described = [(item, changes[item.id]) for item in behavior.evidence if item.id in changes]
     if not described:
@@ -2136,9 +2142,9 @@ def _primary(
     own = (behavior.evidence[0].path, behavior.evidence[0].symbol)
     order = (*_PREFERRED.get(behavior.category, ()), *_GENERAL)
 
-    def rank(pair: tuple[Evidence, Change]) -> tuple[bool, int]:
+    def rank(pair: tuple[Evidence, Change]) -> tuple[bool, bool, int]:
         item, change = pair
-        return (item.path, item.symbol) != own, order.index(change.kind)
+        return item.id in followed, (item.path, item.symbol) != own, order.index(change.kind)
 
     return min(described, key=rank)
 
@@ -2164,6 +2170,12 @@ class Context:
     # The variables the module adds that only symbols with findings of their own read: what those
     # findings say covers the variable, which their code changed to read.
     covered: tuple[str, ...] = ()
+    # The IDs of the finding's evidence on a private callable's changed signature that every call
+    # to it followed: each symbol calling it changed that call in this change, so no code makes
+    # the call its former signature allowed, and the findings of its callers say what the new one
+    # does. In the Action's field test, each "former contract" obligation of such a callable asked
+    # that a call no code makes still work, or fail explicitly.
+    followed: tuple[str, ...] = ()
 
 
 NO_CONTEXT = Context()
@@ -2188,7 +2200,7 @@ def evidence_scenarios(
     """
     context = context or NO_CONTEXT
     relevance = CATEGORY_PROFILES[behavior.category].scenarios[0].relevance
-    picked = _primary(behavior, changes)
+    picked = _primary(behavior, changes, context.followed)
     if picked is None:
         return (_nested_scenario(behavior, context.nested, relevance),) if context.nested else ()
     evidence, change = picked
@@ -2266,9 +2278,11 @@ def _nested_scenario(behavior: BehaviorChange, nested: Sequence[str], relevance:
     )
 
 
-def primary_kind(behavior: BehaviorChange, changes: Mapping[str, Change]) -> str | None:
+def primary_kind(
+    behavior: BehaviorChange, changes: Mapping[str, Change], context: Context | None = None
+) -> str | None:
     """The kind of the delta a finding's scenario is written from, or None for none."""
-    picked = _primary(behavior, changes)
+    picked = _primary(behavior, changes, (context or NO_CONTEXT).followed)
     return picked[1].kind if picked is not None else None
 
 
@@ -2291,12 +2305,17 @@ def weakly_anchored(
     `outcomes_of`), which nothing its callers' say does. And a function that
     changed only as the functions nested in it did says where a test reaches them, while their
     findings say what changed. Another finding's scenario, on the same symbol or a related one,
-    speaks better, and `generate_obligations` links the finding to it instead.
+    speaks better, and `generate_obligations` links the finding to it instead. So does one written
+    from nothing but a private callable's changed signature that every call followed: the former
+    call it would test is one no code makes (see `Context.followed`).
     """
-    picked = _primary(behavior, changes)
+    context = context or NO_CONTEXT
+    picked = _primary(behavior, changes, context.followed)
     if picked is None:
-        return bool((context or NO_CONTEXT).nested)
+        return bool(context.nested)
     evidence, change = picked
+    if evidence.id in context.followed:
+        return True
     if change.kind == "call_change":
         if change.file_steps and behavior.category in STEP_CATEGORIES:
             # Its file steps say what to make fail, which no other finding's scenario does.
@@ -2307,7 +2326,6 @@ def weakly_anchored(
         )
     if change.kind == "assignment_change":
         module = (evidence.symbol or "<module>") == "<module>"
-        context = context or NO_CONTEXT
         if behavior.category is BehaviorCategory.STATE_TRANSITION:
             return False
         if not (module and change.assigned_names):
@@ -2408,18 +2426,70 @@ def module_parts(
     return described, exported, rest
 
 
+def _followed(
+    behavior: BehaviorChange,
+    changes: Mapping[str, Change],
+    graph: CallGraph | None,
+    called_anew: Mapping[tuple[str, str], set[str]],
+) -> tuple[tuple[str, ...], list[tuple[str, str]]]:
+    """The IDs of the finding's evidence on a private callable's changed signature that every
+    call to it followed, and the symbols calling it (see `Context.followed`).
+
+    The call graph names each symbol whose own code calls the callable by its name, and each must
+    have a finding whose changed calls include a new call to it: a caller left as it was still
+    makes the call the former signature allowed, which is what the obligation asks about. Without
+    a graph, or with one its bounds cut short, no caller can be ruled out.
+    """
+    if graph is None or graph.incomplete:
+        return (), []
+    followed: list[str] = []
+    callers: list[tuple[str, str]] = []
+    for item in behavior.evidence:
+        change = changes.get(item.id)
+        symbol = item.symbol or "<module>"
+        if (
+            change is None
+            or change.kind != "signature_change"
+            or change.defaults
+            or change.annotations_only
+            or symbol.startswith("<")
+            or not is_private(symbol)
+        ):
+            continue
+        owner, _, name = symbol.rpartition(".")
+        # A constructor is called by its class's name.
+        name = owner.rpartition(".")[2] if name == "__init__" and owner else name
+        calling = sorted(graph.calling((item.path, symbol)))
+        if calling and all(name in called_anew.get(node, ()) for node in calling):
+            followed.append(item.id)
+            callers.extend(calling)
+    return tuple(followed), callers
+
+
 def contexts_of(
     behaviors: Sequence[BehaviorChange], changes: Mapping[str, Change], graph: CallGraph | None
 ) -> dict[str, Context]:
     """By finding ID, what the call graph and the other findings say around each finding."""
     nodes = {behavior.id: _node(behavior) for behavior in behaviors}
+    # By symbol, what the calls its changed code makes anew call: a call whose arguments changed
+    # is one of them.
+    called_anew: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for behavior in behaviors:
+        for item in behavior.evidence:
+            change = changes.get(item.id)
+            if change is not None and change.kind == "call_change":
+                called_anew[(item.path, item.symbol or "<module>")].update(
+                    _callee(call) for call in change.called_anew
+                )
     found: dict[str, Context] = {}
     for behavior in behaviors:
         path, symbol = nodes[behavior.id]
-        kind = primary_kind(behavior, changes)
+        followed, following = _followed(behavior, changes, graph, called_anew)
+        kind = primary_kind(behavior, changes, Context(followed=followed))
         readers = _readers_of(behavior, changes, graph) if graph is not None else ()
         callers: tuple[str, ...] = ()
-        related: list[tuple[str, str]] = []
+        # The code calling a private callable whose changed signature every call followed.
+        related: list[tuple[str, str]] = list(following)
         if kind == "symbol_added" and graph is not None:
             users = sorted(graph.users((path, symbol)), key=lambda node: (node[0] != path, node))
             # The code an obligation says calls it calls it by its name: `users` reaches it from
@@ -2473,9 +2543,9 @@ def contexts_of(
                 for name in change.added_names
                 if by_name.get(name) and all(node in others for node in by_name[name])
             )
-        if readers or callers or related or nested or read_by:
+        if readers or callers or related or nested or read_by or followed:
             found[behavior.id] = Context(
-                readers, callers, tuple(dict.fromkeys(related)), nested, read_by, covered
+                readers, callers, tuple(dict.fromkeys(related)), nested, read_by, covered, followed
             )
     return found
 

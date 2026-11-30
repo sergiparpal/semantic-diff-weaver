@@ -427,6 +427,9 @@ def _append_call_delta(
             probe=join_probes(old, new, "calls"),
             old_calls=[item.split("(", 1)[0] for item in old_names],
             new_calls=[item.split("(", 1)[0] for item in new_names],
+            # What each call the new side makes anew calls, of however many: a private callable
+            # whose signature changed was followed by its callers when each calls it anew.
+            called_anew=sorted({item.split("(", 1)[0] for item in added}),
             # Every call that changed reaches only this package's own code: the call rule tells
             # it from a dependency by this alone.
             internal_calls=internal,

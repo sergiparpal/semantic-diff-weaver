@@ -216,7 +216,8 @@ def _folded(
         ]
         if kinds[behavior.id] == "assignment_change":
             candidates.append(calls.get(symbol))
-        if kinds[behavior.id] in LIFECYCLE_KINDS:
+        if kinds[behavior.id] in LIFECYCLE_KINDS or context.followed:
+            # Any behavior of the code calling it, whose link, if it has one, is handed on.
             candidates.extend(first.get(node) for node in related)
         anchor = next(
             (
@@ -319,7 +320,10 @@ def generate_obligations(
         if quoting[behavior.id]
         and weakly_anchored(behavior, changes or {}, contexts.get(behavior.id))
     }
-    kinds = {behavior.id: primary_kind(behavior, changes or {}) for behavior in behaviors}
+    kinds = {
+        behavior.id: primary_kind(behavior, changes or {}, contexts.get(behavior.id))
+        for behavior in behaviors
+    }
     folded = _folded(behaviors, quoting, weak, kinds, contexts, coverage_by_behavior)
     # The obligation each behavior's first scenario became, for a folded behavior to join, and the
     # one its first scenario that asks for a test became, a review question's not being one.
