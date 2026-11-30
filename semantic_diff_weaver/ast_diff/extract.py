@@ -6,6 +6,7 @@ import ast
 import builtins
 import copy
 import hashlib
+import re
 import sys
 import warnings
 from collections import Counter, defaultdict
@@ -67,6 +68,47 @@ def unparse_whole(node: ast.AST | None, limit: int) -> str:
         return whole
     digest = hashlib.sha256(whole.encode("utf-8", "surrogatepass")).hexdigest()
     return f"{whole[:limit]}…#{digest[:VALUE_DIGEST_CHARS]}"
+
+
+# A cut value's digest where its text shows it: after the `…` that ends what was cut, or after the
+# closing parenthesis of a call one of whose arguments was cut. Quoted, a value leaves it out.
+CUT_DIGEST = re.compile(rf"(?<=[…)])#[0-9a-f]{{{VALUE_DIGEST_CHARS}}}(?![0-9A-Za-z_])")
+
+
+def call_text(name: str, node: ast.Call) -> str:
+    """A call as its feature records it: its name, then every argument, positional ones first.
+
+    Each argument is cut at `MAX_CALL_ARGUMENT_CHARS`, and the whole call at `MAX_CALL_CHARS`, and
+    each cut shows as `…`. A call cut anywhere ends with a digest of all of it, as `unparse_whole`
+    ends a value, so two calls that differ only past a cut still differ. Only the first five
+    arguments of each kind were recorded, each cut without a mark: claim-ledger's `audit` came to
+    call `_join(entries, mine, extraction.claims, cfg, root, clock)`, and its obligation quoted the
+    call without `clock`, and a call whose sixth argument alone changed read as the same call. A
+    mapping unpacked into the keywords reads as Python writes it, `**options`, not `**=options`.
+    """
+    labeled = [
+        *(("", item) for item in node.args),
+        *((f"{item.arg}=" if item.arg else "**", item.value) for item in node.keywords),
+    ]
+    shown: list[str] = []
+    whole: list[str] = []
+    cut = False
+    for label, value in labeled:
+        text = unparse_redacted(value, sys.maxsize)
+        whole.append(f"{label}{text}")
+        if len(text) > limits.MAX_CALL_ARGUMENT_CHARS:
+            text = f"{text[: limits.MAX_CALL_ARGUMENT_CHARS]}…"
+            cut = True
+        shown.append(f"{label}{text}")
+    call = f"{name}({', '.join(shown)})"
+    if len(call) > limits.MAX_CALL_CHARS:
+        call = f"{call[: limits.MAX_CALL_CHARS]}…"
+        cut = True
+    if not cut:
+        return call
+    every = f"{name}({', '.join(whole)})"
+    digest = hashlib.sha256(every.encode("utf-8", "surrogatepass")).hexdigest()
+    return f"{call}#{digest[:VALUE_DIGEST_CHARS]}"
 
 
 # A boundary is what has a just-below, an exact, and a just-above case to test: an ordering, or an
@@ -2260,12 +2302,7 @@ class FeatureVisitor(ast.NodeVisitor):
         name = call_name(node.func)
         if not self.touches_files and file_operation(node, name) is not None:
             self.touches_files = True
-        positional = [unparse_redacted(item, 100) for item in node.args[:5]]
-        keywords = [
-            f"{item.arg or '**'}={unparse_redacted(item.value, 100)}" for item in node.keywords[:5]
-        ]
-        arguments = ", ".join([*positional, *keywords])
-        self.calls.append((f"{name}({arguments})", node.lineno))
+        self.calls.append((call_text(name, node), node.lineno))
         self.probes["calls"].append(category_probe(node.func, *node.args[:5], *node.keywords[:5]))
         self.statement_order.append(f"call:{name}")
         self.generic_visit(node)

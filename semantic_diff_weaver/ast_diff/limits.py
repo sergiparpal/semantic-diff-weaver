@@ -48,10 +48,19 @@ MAX_DELTA_TEXT_CHARS = 1_500
 # How much of an assignment's value its feature shows. A value cut there ends with a digest of the
 # whole of it, so that two values differing past the cut still differ (see `extract.unparse_whole`).
 MAX_ASSIGNED_VALUE_CHARS = 250
+# How much of each argument of a call its feature shows, and how much of the whole call. A call
+# cut at either ends with a digest of all of it, so that two calls differing past a cut still
+# differ (see `extract.call_text`).
+MAX_CALL_ARGUMENT_CHARS = 100
+MAX_CALL_CHARS = 1_000
 # How many of the values a delta changed it records on each side, beside how many there were, and
 # how much of each. Its test obligations quote them (see `evidence_scenarios`).
 MAX_CHANGED_VALUES = 4
 MAX_CHANGED_VALUE_CHARS = 200
+# How much of what a changed call shares with the one it replaced each recorded value keeps before
+# where the two first differ, when either is too long to record whole: as much as a quote keeps
+# around a difference (see `evidence_scenarios.SHARED_CONTEXT_CHARS`).
+MAX_CHANGED_CALL_CONTEXT_CHARS = 30
 # How many exits of a callable's own code, each a `return` or a `raise`, its snapshot records,
 # beside how many it has, and how much of each value and branch test. An added callable's test
 # obligation lists them (see `extract.function_exits`). An exit on a path through more conditions

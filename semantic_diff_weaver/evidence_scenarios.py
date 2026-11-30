@@ -30,6 +30,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 
 from .ast_diff import StructuralDelta
+from .ast_diff.extract import CUT_DIGEST
 from .ast_diff.types import (
     BARE_RAISE,
     CAUGHT_AGAIN,
@@ -669,7 +670,9 @@ def changes_by_evidence(deltas: Sequence[StructuralDelta]) -> dict[str, Change]:
 
 
 def _flat(text: str | None) -> str:
-    return " ".join((text or "").split())
+    """Evidence as a quote shows it: its whitespace collapsed, without the digest that tells a cut
+    value from another one cut alike (see `extract.CUT_DIGEST`)."""
+    return " ".join(CUT_DIGEST.sub("", text or "").split())
 
 
 def _quote(text: str | None, limit: int = MAX_QUOTE_CHARS) -> str:

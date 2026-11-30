@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- **Findings and obligations:** a changed call is quoted with every argument, and where a quote is
+  cut, it says so. In the Action's field test on claim-ledger's push 0c45914, `audit` came to call
+  `_join(entries, mine, extraction.claims, cfg, root, clock)`, and its obligation said it "now calls
+  `_join(entries, mine, extraction.claims, cfg, root)`", a call the code does not make. Extraction
+  kept the first five positional arguments of a call and its first five keywords, each cut at 100
+  characters, and marked neither cut.
+  - **The quote.** A call now shows every argument. Each argument is still cut at 100 characters,
+    and the whole call at 1,000, and each cut shows as `…`. A mapping unpacked into the keywords
+    reads `**options`, not `**=options`.
+  - **A change past the cut.** A call cut anywhere ends with a digest of all of it, as a long
+    assigned value does, so two calls that differ only past a cut still differ. A statement call
+    whose sixth argument alone changed was the same call on both sides, and the change was left as
+    "body changed". When one long call replaced another, the obligation quotes each from just
+    before where the two first differ, rather than from the start they share.
+  - **What stays.** The category rules still read the first five arguments of each kind, as
+    before.
+  - **Where it changes output.** On the 180 development cases, 37 analyses change, most only in how
+    a call reads. Three findings change: django-axes#1522's `setup(...)` and
+    django-rest-framework#10021's `UniqueTogetherValidator(...)` changed past their fifth keyword
+    and now get the label's category, and stamina#157's `from_params` gains a
+    `retry_timeout_change` the label does not name. Precision in an expected category goes from
+    57.9% to 58.3%, and recall in an expected category from 78.6% to 79.0%. Of the fourteen judged
+    field analyses, four change:
+    - claim-ledger's push 0c45914, where `audit`'s quote now includes `clock`;
+    - meal-manager#55, where `append_event` gained `consumed=consumed` as the sixth keyword of a
+      call, and that finding gets an obligation of its own on the call;
+    - claim-ledger's push 32ab858, where a finding on `latency` becomes a
+      `dependency_interaction_change`;
+    - meal-manager#62, whose evidence reads `**kwargs`.
+
 - **Findings and obligations:** a return that calls through a table of callables, whose routes
   alone changed, reads as a route change. In the Action's field test on claim-ledger's push
   22f0904, `main` returned `{'recording': recording, …}[args.command](args)`, and the change added

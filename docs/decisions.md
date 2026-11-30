@@ -1616,6 +1616,69 @@ labels cannot judge another category, and keeping it changes no measure.
   Given, When, and Then. Its category, confidence, risk, and evidence stay, and so does everything
   else in the eleven: 97 findings, 104 obligations, and 86 cards.
 
+## Output-affecting corrections (2026-11-30, a call quoted whole)
+
+In the Action's field test, claim-ledger's push 0c45914 made `audit` call
+`_join(entries, mine, extraction.claims, cfg, root, clock)` where it had called
+`_join(entries, extraction.claims, cfg, root, clock)`. Its obligation said that `audit` "now calls
+`_join(entries, mine, extraction.claims, cfg, root)`", a call the code does not make. Extraction
+recorded a call by its first five positional arguments and its first five keywords, each cut at 100
+characters, and marked neither cut. A quote could leave arguments out without saying so, and two
+calls that differed only past a cut read as the same call: a `logging.info(...)` statement whose
+sixth argument alone changed left only "body changed".
+
+**The correction.**
+- **What a call records** (`extract.call_text`). It records its name and every argument, positional
+  ones first.
+  - Each argument is cut at `MAX_CALL_ARGUMENT_CHARS`, 100 characters as before, and the whole call
+    at `MAX_CALL_CHARS`, 1,000. Each cut shows as `…`.
+  - A call cut anywhere ends with a digest of all of it, as an assigned value cut at 250 characters
+    does (`unparse_whole`), so two calls that differ only past a cut still differ.
+  - A mapping unpacked into the keywords reads `**options`, as Python writes it, not `**=options`.
+- **What a quote shows.** A quote leaves the digest out (`extract.CUT_DIGEST`, read by
+  `evidence_scenarios._flat`). When one call replaced another and either is longer than a recorded
+  value, 200 characters, each is recorded from 30 characters before where the two first differ
+  (`compare._around_difference`). Recorded from its start, each showed only what the two share.
+- **What stays.** The probes the category rules read still cover the first five arguments of each
+  kind, so a keyword past them names no category by its name alone: the probe reaches no further
+  than the display text, as "prose in string literals" below explains. Every value that is not a
+  call keeps its quote.
+
+**Measured.**
+- **Development cases.** On the 180 development cases, 37 analyses change. Most change only in how
+  a call reads: its later arguments, a `…` where it was cut, a digest in the evidence text, and
+  `**kwargs`. Three findings change:
+  - django-commons/django-axes#1522: `setup(...)` changed `python_requires` and `install_requires`
+    past its fifth keyword, which left only "body changed", an `unknown_semantic_change`. It is now
+    a `dependency_interaction_change`, the label's category. Its obligation quotes both versions
+    from `python_requires='>=3.10'` to `'>=3.11'`, and `django>=4.2` to `django>=5.2`.
+  - encode/django-rest-framework#10021: `get_unique_together_validators` passes
+    `code=violation_error_code` to `UniqueTogetherValidator(...)`, its sixth keyword, where it passed
+    `code=getattr(constraint, 'violation_error_code', None)`. Its finding moves from a
+    `dependency_interaction_change` to a `validation_change`, the label's category.
+  - hynek/stamina#157: `_RetryContextIterator.from_params` no longer passes `_cms_to_exit=[]` to
+    `cls(...)`, past its fifth keyword. That call is now a changed call, and the retry rule reads it
+    as a `retry_timeout_change`, which the label does not name. The finding on its changed
+    assignment stays.
+  - The measures move with them:
+    - precision in an expected category goes from 238 of 411 (57.9%) to 240 of 412 (58.3%);
+    - precision naming a behavior category goes from 238 of 381 (62.5%) to 240 of 383 (62.7%);
+    - recall in an expected category goes from 191 of 243 (78.6%) to 192 of 243 (79.0%);
+    - every other measure stays.
+  - The analyses hold 468 findings where they held 467, 456 obligations where they held 455, and
+    382 cards where they held 381.
+- **Field replay.** Of the fourteen judged field analyses, four change. They hold 121 findings, as
+  before, 129 obligations where they held 128, and 107 cards where they held 106.
+  - claim-ledger's push 0c45914: `audit`'s obligation quotes the call it makes, `clock` included.
+  - meal-manager#55: `JsonHistoryRepository.append_event` now passes `consumed=consumed` to
+    `CookingEvent(...)`, its sixth keyword, which no call showed. Its finding takes an obligation of
+    its own on that call, where it shared the obligation of the finding beside it on the argument
+    callers omit. `CookingEvent.from_dict`'s obligation names its changed `cls(...)` call too.
+  - claim-ledger's push 32ab858: `latency` changed the dict it appends past its 100th character.
+    Its finding there becomes a `dependency_interaction_change`, where it was an
+    `unknown_semantic_change`, and keeps its obligation.
+  - meal-manager#62: its evidence reads `fn(args, **kwargs)`.
+
 ## Output-affecting corrections (2026-11-13, a nested function's obligations)
 
 `SDW-RULE-NESTED` gives a function whose own code reads the same, and whose body changed only as the

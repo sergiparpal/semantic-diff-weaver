@@ -12,8 +12,10 @@ from typing import Any, TypeVar
 from ..models import LineRange
 from ..path_policy import redact_text
 from ..source import SourceHunk
+from .extract import CUT_DIGEST
 from .limits import (
     FEATURE_DELTA_KINDS,
+    MAX_CHANGED_CALL_CONTEXT_CHARS,
     MAX_CHANGED_VALUE_CHARS,
     MAX_CHANGED_VALUES,
     MAX_DELTA_TEXT_CHARS,
@@ -220,6 +222,33 @@ def _changed_values(old: SymbolSnapshot, new: SymbolSnapshot, feature: str) -> l
     return [*removed, *added]
 
 
+def _around_difference(removed: list[str], added: list[str]) -> tuple[list[str], list[str]]:
+    """One call a delta replaced by another, each from shortly before where the two first differ
+    when either is too long to record whole, so that their obligation quotes what changed.
+
+    Recorded from its start, each showed only what the two share: django-axes's `setup(...)`
+    changed `python_requires` past its long description, and its obligation said only that the
+    call differs past the part shown.
+    """
+    if len(removed) != 1 or len(added) != 1:
+        return removed, added
+    before, after = removed[0], added[0]
+    if max(len(before), len(after)) <= MAX_CHANGED_VALUE_CHARS:
+        return removed, added
+    if CUT_DIGEST.sub("", before) == CUT_DIGEST.sub("", after):
+        # They differ only past where both were cut: from its start, each shows what it calls.
+        return removed, added
+    shared = 0
+    for one, other in zip(before, after, strict=False):
+        if one != other:
+            break
+        shared += 1
+    start = shared - MAX_CHANGED_CALL_CONTEXT_CHARS
+    if start <= 0:
+        return removed, added
+    return [f"…{before[start:]}"], [f"…{after[start:]}"]
+
+
 def changed_value_metadata(removed: Sequence[str], added: Sequence[str]) -> dict[str, Any]:
     """Which of the values a delta shows it changed, for its metadata.
 
@@ -402,7 +431,7 @@ def _append_call_delta(
             # it from a dependency by this alone.
             internal_calls=internal,
             **builtins,
-            **changed_value_metadata(removed, added),
+            **changed_value_metadata(*_around_difference(removed, added)),
             **flow,
         )
     )
