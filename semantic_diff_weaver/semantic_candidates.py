@@ -339,6 +339,23 @@ def _route_classification(metadata: Mapping[str, object]) -> Classification:
     )
 
 
+def _local_state_only(metadata: Mapping[str, object]) -> bool:
+    """Whether every name the changed assignments write that names a state is one they bind in
+    their function's own scope, which its next call binds anew: no state a later call finds.
+
+    claim-ledger's `_judge` came to assign `(state, note) = (EARLIER, EARLIER_NOTE)`, two locals it
+    reads to pick its verdict, and the finding asked for "the allowed transition `_judge` now
+    makes", and for "the state a repeated call leaves". What the value decides is what the function
+    returns, which the rule for an output names. A state named only by the variable an attribute is
+    set on, `machine_state.phase`, or by the symbol, stays one.
+    """
+    local, stored = metadata.get("local_names"), metadata.get("stored_names")
+    if not isinstance(local, list) or not isinstance(stored, list):
+        return False
+    named = {name for name in stored if isinstance(name, str) and _contains(name, STATE_TERMS)}
+    return bool(named) and named <= set(local)
+
+
 def _classify_assignment(
     delta: StructuralDelta, rules: RulesConfig, combined: str
 ) -> Classification | None:
@@ -367,7 +384,7 @@ def _classify_assignment(
             ["Retry meaning is inferred from the names the assignment writes."],
             "SDW-RULE-RETRY-ASSIGNMENT",
         )
-    if _contains(combined, STATE_TERMS):
+    if _contains(combined, STATE_TERMS) and not _local_state_only(delta.metadata):
         return (
             BehaviorCategory.STATE_TRANSITION,
             "A state assignment or transition appears to have changed.",

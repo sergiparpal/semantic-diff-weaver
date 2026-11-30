@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Findings:** a variable named for a state that a function binds anew on each call is no state
+  transition. In the Action's field test on claim-ledger's push 0c45914, `_judge` came to assign
+  `(state, note) = (EARLIER, EARLIER_NOTE)`, two locals it reads to pick the verdict it returns, and
+  the finding asked for the transition it makes and the state a repeated call leaves.
+  - **The rule.** `SDW-RULE-STATE` no longer applies when every name that names a state among
+    what the changed assignments write is one the function binds in its own scope. The
+    assignment is then what its other rules make it: `_judge`'s feeds its return value, and joins
+    that finding. What a method keeps on its instance, a name declared `global` or `nonlocal`, a
+    module's or a class's name, and a state named by the variable whose attribute is set stay
+    states.
+  - **The evaluation corpus.** Its case "state assignment" changed a local `state`. It now
+    changes one `move` declares `global`, with the same label and outputs but for the lines.
+  - **Where it changes output.** On the 180 development cases, nothing changes. Of the fourteen
+    judged field analyses, only claim-ledger's push 0c45914 changes, with one finding, one
+    obligation, and one card fewer.
 - **Obligations:** a changed dict literal is quoted by the keys it gained, lost, and changed. In
   the Action's field test, meal-manager#68's tool schema gained the property `date`, and its
   obligation quoted the start of the value and said it differed "only past the part shown".

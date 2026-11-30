@@ -57,8 +57,8 @@
   },
   {
     "name": "state assignment",
-    "old_files": {"src/case.py": "def move():\n    state = 'old'\n    return state\n"},
-    "new_files": {"src/case.py": "def move():\n    state = 'new'\n    return state\n"},
+    "old_files": {"src/case.py": "state = 'idle'\n\n\ndef move():\n    global state\n    state = 'old'\n    return state\n"},
+    "new_files": {"src/case.py": "state = 'idle'\n\n\ndef move():\n    global state\n    state = 'new'\n    return state\n"},
     "expected": ["state_transition_change"],
     "anchors": [{"path": "src/case.py", "symbol": "move", "kind": "assignment_change"}],
     "obligation_concepts": ["allowed transition"]

@@ -1810,6 +1810,42 @@ An assigned value is recorded as far as `MAX_ASSIGNED_VALUE_CHARS`, and a change
   - meal-manager#68: the schema's `date`;
   - meal-manager#55: the schema's `restore_fridge`.
 
+## Output-affecting corrections (2026-11-30, a state a function binds anew on each call)
+
+In the Action's field test on claim-ledger's push 0c45914, `_judge` came to assign
+`(state, note) = (EARLIER, EARLIER_NOTE)`: two locals it reads to pick the verdict it returns. The
+assignment's targets name a state, and `SDW-RULE-STATE` made it a state transition. Its obligation
+asked for "the allowed transition `_judge` now makes" from "a state that permits the transition",
+and for "the state a repeated call leaves". Each call binds the two anew, so no later call finds
+them. What they decide is what `_judge` returns.
+
+**The correction.**
+- **What an assignment records** (`extract.local_names`, `SymbolSnapshot.local`). It records the
+  names it binds in a function's own scope. That leaves out a module's or a class's names, a name
+  the function declares `global` or `nonlocal` (`extract.declared_names`), and an attribute or an
+  item it sets.
+- **What a changed assignment's delta says.** It records those names among what the changed
+  assignments write (`local_names`), where both sides recorded them.
+- **The rule** (`semantic_candidates._local_state_only`). `SDW-RULE-STATE` no longer applies when
+  every name the changed assignments store that names a state is such a local. The assignment is
+  then what its other rules make it: `_judge`'s feeds the value it returns, so `SDW-RULE-OUTPUT-FLOW`
+  names it, and it joins `_judge`'s finding on that.
+- **Where the rule still applies.**
+  - **Names that outlive the call.** What a method keeps on its instance, a name declared `global`,
+    and a module's or a class's name all stay states.
+  - **States named another way.** A state named only by the variable whose attribute is set, as in
+    `machine_state.phase`, or only by the symbol, as in a function `set_state`, stays one.
+- **The evaluation corpus.** Its case "state assignment" changed a local `state` that `move`
+  returned, the very assignment the field test found misread. It now changes a `state` that `move`
+  declares `global`, and keeps its label and every output but the lines the function moved to.
+
+**Measured.**
+- **Development cases.** On the 180 development cases, nothing changes. None of their 22 state
+  transitions rests on a local alone.
+- **Field replay.** Of the fourteen judged field analyses, only claim-ledger's push 0c45914 changes.
+  `_judge`'s state transition joins its output contract, so the fourteen hold 120 findings where they
+  held 121, 125 obligations where they held 126, and 105 cards where they held 106.
+
 ## Output-affecting corrections (2026-11-13, a nested function's obligations)
 
 `SDW-RULE-NESTED` gives a function whose own code reads the same, and whose body changed only as the

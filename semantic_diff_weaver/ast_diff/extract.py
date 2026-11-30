@@ -223,6 +223,42 @@ def _stored_names(*targets: ast.expr) -> frozenset[str]:
     return frozenset(names)
 
 
+def declared_names(root: ast.AST) -> frozenset[str]:
+    """The names a function's own code declares `global` or `nonlocal`, its nested functions' and
+    classes' left out."""
+    names: set[str] = set()
+    pending = list(ast.iter_child_nodes(root))
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.Global, ast.Nonlocal)):
+            names.update(node.names)
+        elif not isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+        ):
+            pending.extend(ast.iter_child_nodes(node))
+    return frozenset(names)
+
+
+def local_names(declared: frozenset[str] | None, *targets: ast.expr) -> frozenset[str]:
+    """The names assignment targets bind in a function's own scope, which its next call binds
+    anew: not a module's or a class's, `declared` None, nor one declared `global` or `nonlocal`,
+    nor an attribute or an item the target sets on what outlives the call."""
+    if declared is None:
+        return frozenset()
+    names: set[str] = set()
+    pending = list(targets)
+    while pending:
+        target = pending.pop()
+        if isinstance(target, ast.Name):
+            if target.id not in declared:
+                names.add(target.id)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            pending.extend(target.elts)
+        elif isinstance(target, ast.Starred):
+            pending.append(target.value)
+    return frozenset(names)
+
+
 # The names a method's first parameter has by convention: its instance, or its class.
 INSTANCE_NAMES = frozenset({"self", "cls"})
 
@@ -2265,6 +2301,14 @@ class FeatureVisitor(ast.NodeVisitor):
         self.on_instance: list[bool] = []
         self.descriptions: list[tuple[str, tuple[str, ...]]] = []
         self.keys: list[tuple[tuple[tuple[str, ...], str], ...]] = []
+        # The names a function's own code declares `global` or `nonlocal`, whose assignments
+        # outlive the call; None for a module's or a class's body, all of whose names outlive it.
+        self.declared = (
+            declared_names(root)
+            if isinstance(root, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+            else None
+        )
+        self.local: list[frozenset[str]] = []
         # The text of each test, returned value, raised exception, and caught type it recorded,
         # by the node's identity, for `function_exits` to reuse rather than unparse again.
         self.texts: dict[int, str] = {}
@@ -2366,6 +2410,7 @@ class FeatureVisitor(ast.NodeVisitor):
         self.on_instance.append(_writes_on_instance(*targets))
         self.descriptions.append(described_value(value))
         self.keys.append(dict_keys(value))
+        self.local.append(local_names(self.declared, *targets))
 
     def visit_Assign(self, node: ast.Assign) -> None:
         targets = ", ".join(unparse_redacted(item, 100) for item in node.targets)
@@ -2602,6 +2647,7 @@ def snapshot_symbol(
         on_instance=tuple(visitor.on_instance),
         descriptions=tuple(visitor.descriptions),
         keys=tuple(visitor.keys),
+        local=tuple(visitor.local),
         exports=exports,
         exits=exits,
         exits_total=exits_total,
