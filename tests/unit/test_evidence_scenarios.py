@@ -1301,6 +1301,8 @@ def test_a_private_symbol_added_or_removed_is_weakly_anchored(
 class _Graph:
     """What `contexts_of` asks of a call graph."""
 
+    incomplete = False
+
     def __init__(self, readers=None, users=None) -> None:
         self._readers = readers or {}
         self._users = users or {}

@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Obligations:** a private callable whose changed signature every call followed no longer asks
+  about its former contract. In the Action's field test, claim-ledger's `_patterns`, `_judge`, and
+  `_join` changed their signatures, and the same commits changed every call to them. Each took
+  "Check former contract behavior": a caller makes the call the former signature allowed, and it
+  still works or fails explicitly. No code makes that call.
+  - **When.** The callable is private, a part of its name starting with an underscore, and its
+    signature changed in more than a default or its annotations. The call graph is whole, and each
+    symbol it finds calling the callable has a finding with a new call to it. A caller left making
+    the former call keeps the obligation, and so does a public callable, which code outside the
+    repository may call.
+  - **What it asks instead.** The finding's other evidence says what to test, as `_judge`'s new
+    branch and `_join`'s changed call do. A finding with nothing else links to the obligation of
+    another finding, on its own symbol first, then on the code calling it: `_patterns` shares the
+    one on its changed boundary.
+  - **Where it changes output.** On the 180 development cases, one analysis changes and no measure:
+    click's `_tempfilepager`, whose new `cmd_params` its callers pass, shares the obligation on its
+    changed call to `subprocess.call`. Of the fourteen judged field analyses, only claim-ledger's
+    pushes edf8501 and 0c45914 change, in those three obligations. The analyses hold one obligation
+    and one card fewer in each set.
 - **Findings and obligations:** a changed call is quoted with every argument, and where a quote is
   cut, it says so. In the Action's field test on claim-ledger's push 0c45914, `audit` came to call
   `_join(entries, mine, extraction.claims, cfg, root, clock)`, and its obligation said it "now calls

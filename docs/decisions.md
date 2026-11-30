@@ -1679,6 +1679,47 @@ sixth argument alone changed left only "body changed".
     `unknown_semantic_change`, and keeps its obligation.
   - meal-manager#62: its evidence reads `fn(args, **kwargs)`.
 
+## Output-affecting corrections (2026-11-30, a private signature every call followed)
+
+In the Action's field test, three private callables of claim-ledger changed their signatures, and
+the same commits changed every call to them: `_patterns` in push edf8501, and `_judge` and `_join`
+in push 0c45914. Each took the obligation "Check former contract behavior": "A caller calls
+`_patterns` as its former signature … allowed", and "It still works, or fails with an explicit
+error". No code makes that call, and making it would only show Python raising a `TypeError`. The
+public `judge`, which push 0c45914 also changed, keeps that obligation: a caller outside the
+repository may still make the old call.
+
+**The correction.**
+- **Which signatures** (`evidence_scenarios._followed`). A finding's evidence on a changed signature
+  is followed (`Context.followed`) when:
+  - the callable is private: a part of its qualified name starts with an underscore and is no
+    dunder (`is_private`);
+  - the change is neither a default nor only annotations, which have scenarios of their own;
+  - the call graph is whole, and every symbol it finds calling the callable by its name has a finding
+    whose changed calls include a new call to it. A caller left making the former call keeps the
+    obligation, which then asks about a call the code still makes.
+- **What the finding asks.** Its scenario is written from its other evidence, a followed signature
+  coming last (`_primary`): `_judge`'s new branch, `_join`'s changed call. A finding with nothing but
+  a followed signature is weakly anchored, and `generate_obligations` links it to another finding's
+  obligation: one on its own symbol first, then one of the code calling it (`_folded`). `_patterns`
+  shares the obligation on its changed boundary.
+- **What a changed call records.** What every call the new side makes anew calls (`called_anew`),
+  however many. The metadata quotes at most four of the calls, and `judge`'s new call to `_judge` was
+  its fifth.
+- **What stays.** Every finding and its category, and a public callable's former contract.
+
+**Measured.**
+- **Development cases.** On the 180 development cases, one analysis changes, and no measure.
+  pallets/click's `_tempfilepager` gained `cmd_params`, which its callers pass. Its finding shares
+  the obligation on its changed call to `subprocess.call`, so the analyses hold 455 obligations where
+  they held 456, and 381 cards where they held 382. Their 468 findings stay.
+- **Field replay.** Of the fourteen judged field analyses, only the two with those callables change,
+  claim-ledger's pushes edf8501 and 0c45914. Their 121 findings stay.
+  - `_patterns` shares the obligation on its changed boundary, so the fourteen hold 128 obligations
+    where they held 129, and 106 cards where they held 107.
+  - `_judge`'s finding, and `_Turn`'s with it, ask for both outcomes of `_judge`'s changed condition.
+  - `_join`'s finding asks for the outcome of its changed call.
+
 ## Output-affecting corrections (2026-11-13, a nested function's obligations)
 
 `SDW-RULE-NESTED` gives a function whose own code reads the same, and whose body changed only as the
