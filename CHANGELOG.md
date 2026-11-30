@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.28.1 - 2026-11-30
+
+Seven corrections from the Action's field test. A return that calls through a table of callables,
+whose routes alone changed, reads as a route change. A changed call is quoted with every argument,
+and a cut in it shows, so a change past its fifth argument is a changed call. A private callable
+whose changed signature every call followed no longer asks about its former contract. A boundary
+that a membership replaced is asked about as such, and one test that two deltas wrote is one
+obligation. A changed dict literal is quoted by the keys it gained, lost, and changed. A variable
+named for a state that a function binds anew on each call is no state transition. On the 180
+development cases, precision in an expected category goes from 57.9% to 58.3% and recall in an
+expected category from 78.6% to 79.0%, and they hold 468 findings where they held 467, 453
+obligations where they held 455, and 380 cards where they held 381. Replayed, the fourteen judged
+field analyses hold 120 findings where they held 121, 125 obligations where they held 128, and 105
+cards where they held 106. Schema 1.5 is unchanged, and so is every golden but the evaluation
+corpus's `state assignment` case, which now declares its `state` global.
 
 - **Findings:** a variable named for a state that a function binds anew on each call is no state
   transition. In the Action's field test on claim-ledger's push 0c45914, `_judge` came to assign
@@ -29,7 +43,7 @@
     dict that unpacks another into it, or holds more than 64 keys, keeps the quote of its text.
   - **Where it changes output.** On the 180 development cases, nothing changes. Of the fourteen
     judged field analyses, three change, each in one Given: `VERDICT_TABLE`, and meal-manager's
-    schema in #68 and #55.
+    schema in its pull requests 68 and 55.
 - **Obligations:** a boundary that a membership replaced is asked about as such, and one test that
   two deltas wrote is one obligation. In the Action's field test on claim-ledger's push edf8501,
   `_patterns` came to test `decided.position not in {…}` where it tested
