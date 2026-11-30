@@ -738,6 +738,10 @@ def _assignment_metadata(old: SymbolSnapshot, new: SymbolSnapshot) -> dict[str, 
         "assigned_names": _changed_assignment_targets(old, new),
         "stored_names": _changed_names(old, new, lambda snapshot: snapshot.stored),
     }
+    if all(len(snapshot.local) == len(snapshot.features["assignments"]) for snapshot in (old, new)):
+        # The names the changed assignments bind in the function's own scope, which its next
+        # call binds anew: no state a later call finds.
+        metadata["local_names"] = _changed_names(old, new, lambda snapshot: snapshot.local)
     if any(_changed_writes(old, new, lambda snapshot: snapshot.on_instance)):
         metadata["writes_instance"] = True
     described, texts = _redescribed_names(old, new)

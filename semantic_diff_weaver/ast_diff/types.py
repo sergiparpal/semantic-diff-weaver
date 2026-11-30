@@ -136,6 +136,10 @@ class SymbolSnapshot:
     # keys down to it and a digest of the value it holds (see `extract.dict_keys`). Empty for any
     # other value, or a snapshot built without them.
     keys: tuple[tuple[tuple[tuple[str, ...], str], ...], ...] = ()
+    # Per assignment, in the same order, the names it binds in a function's own scope, which the
+    # next call binds anew: none for a module's or a class's assignment, or one to a name declared
+    # `global` or `nonlocal` (see `extract.local_names`). Empty for a snapshot built without them.
+    local: tuple[frozenset[str], ...] = ()
     # A module's names its `__all__` lists, sorted: what `import *` binds. Empty for any other
     # symbol, or a module whose top-level code lists none.
     exports: tuple[str, ...] = ()

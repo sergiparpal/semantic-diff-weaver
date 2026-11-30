@@ -2100,13 +2100,13 @@
             "kind": "assignment_change",
             "new": "state = 'new'",
             "new_lines": {
-              "end": 3,
-              "start": 1
+              "end": 7,
+              "start": 4
             },
             "old": "state = 'old'",
             "old_lines": {
-              "end": 3,
-              "start": 1
+              "end": 7,
+              "start": 4
             },
             "parser_complete": true,
             "path": "src/case.py",
