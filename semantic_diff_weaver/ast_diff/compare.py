@@ -138,6 +138,21 @@ def join_probes(old: SymbolSnapshot, new: SymbolSnapshot, feature: str) -> Categ
     )
 
 
+def compares_now(old: SymbolSnapshot, new: SymbolSnapshot, feature: str) -> bool | None:
+    """Whether a value of `feature` the new side changed compares a boundary, or None when either
+    side recorded no probe.
+
+    The delta's probe reads both sides, so an ordering the change replaced made the delta compare a
+    boundary although the new side compares none: claim-ledger's `_patterns` came to test
+    `decided.position not in {…}` where it tested `decided_in < row['turn_number']`, and its
+    obligations asked for inputs just below and just above a membership.
+    """
+    if feature not in old.probes or feature not in new.probes:
+        return None
+    new_shown = _values_in_display_window(new, feature)
+    return any(probe.compares for probe in _changed_probes(new_shown, old, feature))
+
+
 def line_ranges(
     old: SymbolSnapshot | None, new: SymbolSnapshot | None
 ) -> tuple[LineRange | None, LineRange | None]:
@@ -761,6 +776,11 @@ def _append_feature_deltas(
             metadata.update(_assignment_metadata(old, new))
         if feature == "returns":
             metadata.update(route_changes(old, new))
+        if (
+            feature in {"comparisons", "conditions"}
+            and (now := compares_now(old, new, feature)) is not None
+        ):
+            metadata["compares_now"] = now
         if changes_output(old, new, feature):
             metadata["reaches_output"] = True
         result.append(

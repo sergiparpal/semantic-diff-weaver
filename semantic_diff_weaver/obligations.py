@@ -31,7 +31,7 @@ from .models import (
 )
 from .scoring import obligation_priority
 from .taxonomy import CATEGORY_PROFILES, Scenario
-from .textutil import canonical_phrase
+from .textutil import canonical_phrase, split_code_spans
 
 if TYPE_CHECKING:
     from .semantic_interpreter import SuggestedScenario
@@ -281,6 +281,32 @@ def _name_unrun_lines(
             target.given = given
 
 
+def _quotes(text: str) -> frozenset[str]:
+    """The code spans a scenario's text quotes."""
+    return frozenset(part for part, code in split_code_spans(text) if code)
+
+
+def _same_test(given: str, written: Sequence[TestObligation]) -> TestObligation | None:
+    """The obligation already written that asks for the same test as a scenario with this Given:
+    one that asks the same, of the same files and with the same coverage status, and quotes all
+    the Given quotes or no more than it does.
+
+    A changed comparison and the condition that is that comparison are two deltas, so a finding on
+    each wrote its own obligation: claim-ledger's `_misplacement` came to test `turn_of not in turns`,
+    and one obligation said that it "now compares" it where it compared another, the other that it
+    "now also tests" it, both asking for both outcomes of the changed condition.
+    """
+    quoted = _quotes(given)
+    return next(
+        (
+            item
+            for item in written
+            if (shown := _quotes(item.given)) and (shown <= quoted or quoted <= shown)
+        ),
+        None,
+    )
+
+
 def generate_obligations(
     behaviors: list[BehaviorChange],
     candidate_tests: dict[str, list[CandidateTest]],
@@ -303,6 +329,8 @@ def generate_obligations(
     """
     generated: list[TestObligation] = []
     by_semantics: dict[tuple[str, str, str, CoverageStatus, tuple[str, ...]], TestObligation] = {}
+    # The obligations written from quoting scenarios, by what they ask apart from what they quote.
+    by_test: dict[tuple[object, ...], list[TestObligation]] = {}
     coverage_by_behavior: dict[str, CoverageStatus] = {}
     for behavior in behaviors:
         grounded = (coverage_states or {}).get(behavior.id)
@@ -387,8 +415,25 @@ def generate_obligations(
                 behavior.risk_score, scenario.relevance, gap, behavior.confidence
             )
             scenario_origin = scenario.origin or behavior.origin
-            if key in by_semantics:
-                existing = by_semantics[key]
+            quoted = scenario in quoting[behavior.id]
+            test = (
+                scenario.type,
+                canonical_phrase(scenario.title),
+                canonical_phrase(scenario.when),
+                canonical_phrase(scenario.then),
+                coverage,
+                files,
+            )
+            existing = by_semantics.get(key)
+            if existing is None and quoted:
+                existing = _same_test(scenario.given, by_test.get(test, ()))
+            if existing is not None:
+                # Of one test written twice, the Given that quotes more says it.
+                richer = (
+                    scenario.given
+                    if _quotes(existing.given) < _quotes(scenario.given)
+                    else existing.given
+                )
                 existing.behavior_change_ids = sorted(
                     set([*existing.behavior_change_ids, behavior.id])
                 )
@@ -403,6 +448,8 @@ def generate_obligations(
                     existing.when = scenario.when
                     existing.then = scenario.then
                     existing.origin = scenario_origin
+                if key not in by_semantics:
+                    existing.given = richer
                 existing.confidence = max(existing.confidence, behavior.confidence)
                 if position == 0:
                     first_obligation.setdefault(behavior.id, existing)
@@ -425,6 +472,8 @@ def generate_obligations(
             )
             generated.append(obligation)
             by_semantics[key] = obligation
+            if quoted:
+                by_test.setdefault(test, []).append(obligation)
             if position == 0:
                 first_obligation.setdefault(behavior.id, obligation)
             if scenario.type is not ObligationType.REVIEW:
