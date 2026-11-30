@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Obligations:** a boundary that a membership replaced is asked about as such, and one test that
+  two deltas wrote is one obligation. In the Action's field test on claim-ledger's push edf8501,
+  `_patterns` came to test `decided.position not in {…}` where it tested
+  `decided_in < row['turn_number']`, and its obligations asked for inputs exactly at, just below,
+  and just above a boundary that a membership does not have. And `_misplacement`'s new
+  `turn_of not in turns` took two obligations, one as a changed comparison and one as a new
+  condition, both asking for both outcomes of the changed condition.
+  - **A replaced boundary.** A comparison that replaced one comparing a boundary, one for one, and
+    that tests membership or identity asks for inputs on each side of the former boundary, and
+    for one the new comparison holds for and one it does not. Where more comparisons were removed
+    than added, or the new one is an equality that may still compare a length, both boundary
+    obligations stay.
+  - **One test twice.** An obligation that asks the same as one already written, of the same
+    files and status, and quotes all the other quotes or no more than it does, joins it, keeping
+    the Given that quotes more.
+  - **Where it changes output.** On the 180 development cases, two analyses change and no
+    measure: authlib's `ensure_active_token` and rq's `enqueue_many` each ask for their changed
+    condition once. Of the fourteen judged field analyses, only claim-ledger's push edf8501
+    changes, holding two obligations fewer.
 - **Obligations:** a private callable whose changed signature every call followed no longer asks
   about its former contract. In the Action's field test, claim-ledger's `_patterns`, `_judge`, and
   `_join` changed their signatures, and the same commits changed every call to them. Each took

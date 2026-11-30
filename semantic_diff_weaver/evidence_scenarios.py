@@ -281,6 +281,9 @@ class Change:
     annotations_only: bool = False
     # Whether a changed comparison or condition compares a boundary.
     boundary: bool = False
+    # Whether it replaced one comparison that compared one by one that tests membership or
+    # identity, and so compares none, as a membership that replaced an ordering does.
+    boundary_replaced: bool = False
     # Whether every call that changed reaches the project's own code, a builtin of Python's
     # included, and whether all of those calls are such builtins, `all`, or only some, `some`.
     internal: bool = False
@@ -370,6 +373,19 @@ def _without_operators(comparison: str) -> str:
     return text if separator and operators.endswith("]") else comparison
 
 
+# The comparison operators that test membership or identity, as `extract` names them.
+MEMBERSHIP_OPERATORS = frozenset({"In", "NotIn", "Is", "IsNot"})
+
+
+def _operators(comparison: str) -> frozenset[str]:
+    """The operators `extract` recorded a comparison with, `x < y <= z [Lt,LtE]`, or none where
+    its text was cut before them."""
+    _, separator, operators = comparison.rpartition(" [")
+    if not (separator and operators.endswith("]")):
+        return frozenset()
+    return frozenset(operators[:-1].split(","))
+
+
 def _defaults(delta: StructuralDelta) -> tuple[tuple[str, str | None, str | None], ...]:
     before, after = delta.metadata.get("old_defaults"), delta.metadata.get("new_defaults")
     if not isinstance(before, dict) or not isinstance(after, dict):
@@ -388,7 +404,13 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         return None
     metadata = delta.metadata
     removed, added = _strings(metadata.get("removed")), _strings(metadata.get("added"))
+    # Whether each comparison the change added tests membership or identity, which no input sits
+    # just below or above.
+    membership = False
     if delta.kind == "comparison_change":
+        membership = bool(added) and all(
+            (operators := _operators(item)) and operators <= MEMBERSHIP_OPERATORS for item in added
+        )
         removed = tuple(_without_operators(item) for item in removed)
         added = tuple(_without_operators(item) for item in added)
     if delta.kind == "unknown_structure" and not (removed or added):
@@ -399,13 +421,22 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         kind=delta.kind,
         removed=removed,
         added=added,
-        removed_total=_count(metadata.get("removed_total"), len(removed)),
-        added_total=_count(metadata.get("added_total"), len(added)),
+        removed_total=(gone := _count(metadata.get("removed_total"), len(removed))),
+        added_total=(came := _count(metadata.get("added_total"), len(added))),
         defaults=_defaults(delta) if defaults_changed else (),
         optional_added=_strings(metadata.get("optional_added")) if defaults_changed else (),
         annotations_only=bool(metadata.get("annotations_only")),
-        boundary=delta.kind in {"comparison_change", "condition_change"}
-        and has_boundary_comparison(delta),
+        boundary=(
+            bounded := delta.kind in {"comparison_change", "condition_change"}
+            and has_boundary_comparison(delta)
+        ),
+        # One comparison replaced by one other: where more were removed than added, the boundary
+        # may have moved elsewhere rather than given way to what was added. And an equality the
+        # probe saw no number or length in may still compare one, as `other._len` does.
+        boundary_replaced=bounded
+        and membership
+        and (gone, came) == (1, 1)
+        and metadata.get("compares_now") is False,
         internal=bool(metadata.get("internal_calls")),
         builtins=builtins if (builtins := metadata.get("internal_builtins")) in _BUILTINS else None,
         called_anew=_strings(metadata.get("called_anew")),
@@ -1030,6 +1061,20 @@ def _boundary_scenarios(found: _Finding) -> tuple[Scenario, ...]:
                 f"{found.runs} with each",
                 "Each gets the outcome intended now that nothing tells them apart, which is "
                 "asserted",
+            ),
+        )
+    if found.change.boundary_replaced:
+        # What replaced the boundary compares none: a membership has no input just below or just
+        # above it, only inputs it holds for and inputs it does not.
+        limit = "retry or timeout limit of" if retry else "boundary in"
+        return (
+            found.scenario(
+                ObligationType.BOUNDARY,
+                f"Exercise the comparison that replaced the {limit} {found.subject}",
+                f"{found.changed}; inputs sit on each side of that former boundary, and the new "
+                "comparison holds for one and not for another",
+                f"{found.runs} with each",
+                "Each gets the outcome the new comparison gives it, which is asserted",
             ),
         )
     return (

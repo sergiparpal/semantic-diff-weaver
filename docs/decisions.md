@@ -1720,6 +1720,58 @@ repository may still make the old call.
   - `_judge`'s finding, and `_Turn`'s with it, ask for both outcomes of `_judge`'s changed condition.
   - `_join`'s finding asks for the outcome of its changed call.
 
+## Output-affecting corrections (2026-11-30, a boundary a membership replaced, and one test twice)
+
+In the Action's field test on claim-ledger's push edf8501, two findings of a function asked for
+something its change does not hold:
+- `_patterns` came to test `decided.position not in {entry.position for entry in own}` where it
+  tested `decided_in < row['turn_number']`. Its obligations asked for an input exactly at the
+  boundary, and for inputs just below and just above it. The delta's probe reads the values it
+  changed on both sides, and the removed ordering made it compare a boundary, but the membership
+  that replaced it has no input just below or above it.
+- `_misplacement` came to test `turn_of not in turns`. One obligation said that it "now compares"
+  it where it compared `row.get('turn_number') in commits[session]`, and one that it "now also
+  tests" it. Both asked for both outcomes of the changed condition. A comparison and the condition
+  that is that comparison are two deltas. The comparison's finding named a category, as the removed
+  comparison fed the returned value, and the condition's did not, so it joined the named one after
+  each had written its obligation.
+
+**The correction.**
+- **A replaced boundary** (`compare.compares_now`, `Change.boundary_replaced`). A changed comparison
+  or condition records whether a value the new side changed compares a boundary. A comparison that
+  replaced one comparing a boundary, one for one, and that tests membership or identity, compares
+  none. Its obligation asks for what replaced the boundary (`_boundary_scenarios`):
+  - Title: "Exercise the comparison that replaced the boundary in `_patterns`".
+  - Given: "`_patterns` now compares `…` where it compared `…`; inputs sit on each side of that
+    former boundary, and the new comparison holds for one and not for another".
+  - Then: "Each gets the outcome the new comparison gives it, which is asserted".
+- **Where both obligations stay.**
+  - **More values removed than added.** The boundary may have moved elsewhere rather than given way
+    to what was added: meal-manager#68's handler stopped comparing `cooked_on > date.today()`, which
+    moved to `parse_cook_date`, as its `raw_date is None` became `given is None`.
+  - **A new equality.** It may still compare a length the probe does not see: more-itertools's
+    `numeric_range.__eq__` came to compare `len_self != other._len` where it compared
+    `len_self != len(other)`.
+- **One test written twice** (`obligations._same_test`). A quoting scenario joins an obligation
+  already written when both of these hold:
+  - it asks the same, with the same type, title, When, Then, files, and coverage status;
+  - the code spans its Given quotes include all of the other's, or are all among them.
+
+  Of the two Givens, the one that quotes more stays.
+- **What stays.** Every finding and its category.
+
+**Measured.**
+- **Development cases.** On the 180 development cases, two analyses change, and no measure. In
+  lepture/authlib's `AsyncOAuth2Client.ensure_active_token` and rq/rq's `Queue.enqueue_many`, a
+  changed comparison and the condition that is that comparison each wrote the same test. Each pair
+  is now one obligation, covering both findings. No development case replaced a boundary by a
+  membership. The analyses hold 453 obligations where they held 455, and 380 cards where they held
+  381. Their 468 findings stay.
+- **Field replay.** Of the fourteen judged field analyses, only claim-ledger's push edf8501
+  changes. `_patterns` asks for the comparison that replaced its boundary, in one obligation where
+  it had two. `_misplacement`'s condition is asked for once. The fourteen hold 126 obligations where
+  they held 128. Their 121 findings and 106 cards stay.
+
 ## Output-affecting corrections (2026-11-13, a nested function's obligations)
 
 `SDW-RULE-NESTED` gives a function whose own code reads the same, and whose body changed only as the
