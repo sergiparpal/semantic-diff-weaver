@@ -41,8 +41,8 @@ one for 0.19.0, the 2026-11-08 ones for 0.19.1, 0.19.2, and 0.19.3, the 2026-11-
 the 2026-11-10 one for 0.20.0, the 2026-11-11 one for 0.20.1, the 2026-11-12 one for 0.21.0, the
 2026-11-13 ones for 0.22.0 and 0.22.1, the 2026-11-14 one for 0.23.0, the 2026-11-15 one for
 0.24.0, the 2026-11-16 one for 0.25.0, the 2026-11-17 one for 0.25.1, the 2026-11-19 ones for
-0.26.0, 0.26.1, 0.26.2, and 0.26.3, the 2026-11-26 one for 0.27.0, and the 2026-11-29 one for
-0.28.0, found the same figures.
+0.26.0, 0.26.1, 0.26.2, and 0.26.3, the 2026-11-26 one for 0.27.0, the 2026-11-29 one for 0.28.0,
+and the 2026-11-30 one for 0.28.1, found the same figures.
 Of 0.4.1's
 corrections only the output-contract one reaches the corpus: the `return annotation signature` case
 is now worded as a change to typing alone, at 0.80 confidence instead of 0.879, and keeps its
@@ -120,7 +120,11 @@ No case defines a class or holds a docstring, which 0.28.0 leaves out of a funct
 lines, and the card a function joins when it changed only as the code nested in it did is in the
 brief, which no golden holds. Without a class, no case adds the exception that 0.28.0 joins to the
 code raising it, and none runs with a coverage report, the only input under which 0.28.0 names the
-changed lines no test ran.
+changed lines no test ran. Nor does 0.28.1, but for the case it corrects: no golden changed with its
+whole calls, followed private signatures, replaced boundaries, single tests, or dict keys. The
+`state assignment` case changed a local `state` that `move` returned, which 0.28.1 no longer reads
+as a state. It now changes a `state` that `move` declares `global`, and keeps its label, category,
+and obligation, three lines lower.
 
 The previous measurement on this same corpus was 88.24% precision (15 of 17). The two surplus
 predictions were both `ordering_change` findings produced by comparing `statement_order` tuples for
@@ -143,7 +147,15 @@ a chain of calls on instances across a call graph at its module limit, a variabl
 read across a graph at its module limit, and a test selection following 999 test files through a
 chain of 999 modules at its file limit, with five-, two-, five-, and five-second ceilings for the
 first four, a one-second ceiling on grouping the fifth, and a five-second ceiling on the last. They
-completed in approximately 0.04, 0.44, 0.69, 0.77, 0.47, and 0.74 seconds in the 0.28.0 timing run,
+completed in approximately 0.04, 0.45, 0.70, 0.78, 0.49, and 0.75 seconds in the 0.28.1 timing run,
+across six runs at a load average under 1.5. 0.28.0's code, timed beside it, took 0.04, 0.44, 0.69,
+0.79, 0.48, and 0.75. A first run found the full-service fixture at 0.72 seconds against 0.28.0's
+0.68, slower in all six runs: to find the names a function declares `global` or `nonlocal`, every
+function body was walked a second time, 130,400 more calls of `ast.iter_fields` in that fixture.
+#173 gathers them as the extraction's own visit meets them; timed beside both trees, that fixture
+then took 0.69 seconds, against 0.68 for 0.28.0's code and 0.72 for the code before #173. The 0.01
+seconds left is 0.28.1's own work: every argument of a call, the keys of a dict, and the names a
+function binds. 0.28.0's own run timed 0.04, 0.44, 0.69, 0.77, 0.47, and 0.74 seconds,
 across six runs at a load average under 1. 0.27.0's code, timed beside it, took 0.04, 0.45, 0.68,
 0.78, 0.48, and 0.75. 0.28.0 gives each change the changed lines of its symbol's own code, which a
 coverage report then reads. A first run found the mass-rename fixture at 0.48 seconds against
@@ -332,7 +344,7 @@ closest, at half of its two-second ceiling, and no other reaches two fifths of i
 intervals leave out what each test builds before its clock starts, which the call-phase figures
 above include; on the Pi those were 0.05, 0.99, 0.97, 2.02, 1.11, and 1.91.
 
-The complete automated suite reports 98.56% overall branch-aware coverage across 2,717 passing tests
+The complete automated suite reports 98.62% overall branch-aware coverage across 2,801 passing tests
 and one skip, the real-Hermes discovery test, with at least 90% branch coverage in every critical
 module — the lowest is `path_policy.py` at 92.42%, followed by `git_diff/` at 93.16%,
 `semantic_interpreter.py`, which 0.19.2, 0.19.4, 0.20.1, and 0.26.2 extend, at 94.23%, and
@@ -341,22 +353,26 @@ module — the lowest is `path_policy.py` at 92.42%, followed by `git_diff/` at 
 with connected changes, and `selection.py`, added with test selection. `schema_diff/`, added with
 API schemas and reading configuration files too, is at 98.91%, and `mcp_server.py`, added on
 2026-10-05, at 98.21%.
-`ast_diff/` is at 97.97%, up from 97.92%. Its comparison is extended by 0.16.0, 0.17.0, 0.19.0,
-0.20.0, 0.21.0, 0.25.1, 0.26.0, 0.26.3, and 0.27.0, and its extraction by 0.23.0, 0.24.0, 0.26.0,
-0.26.3, 0.27.0, and 0.28.0. It rose because tests take every branch of 0.28.0's own lines: the index
-of a file's changed lines, its search for the symbols one holds and for the ranges around it, and
-its read of ranges out of order. They did so of 0.27.0's records: the handlers that undo a step
-before they raise, the file steps a callable takes, and those it reaches through the functions it
-calls; of 0.26.3's reading of a signature that gained optional parameters; and of 0.26.0's records:
-what each assignment's schemas describe, what a module's `__all__` lists, and which methods only
-declare. `obligations.py`, which 0.19.0 writes from evidence and 0.26.0 keys by file, and where
-0.28.0 names the lines no test ran, is at 98.84%, up from 98.61%. `evidence_scenarios.py`, new in
-0.19.0, outside the critical set, and where 0.27.0 asks for a failure partway through and 0.28.0
-quotes the lines no test ran, is at 100%. So is `service.py`, where 0.25.0 joins an unknown finding
-to a named one, 0.26.0 a declaration to its implementation, and 0.28.0 an exception class with
-nothing of its own to the code that raises it. `renderer.py`, where 0.26.1 shows the findings of one
-symbol that share their obligations as one card and 0.28.0 joins a function's card to that of the
-code nested in it, is at 97.62%, up from 97.32%.
+`ast_diff/` is at 98.17%, up from 97.97%. Its comparison is extended by 0.16.0, 0.17.0, 0.19.0,
+0.20.0, 0.21.0, 0.25.1, 0.26.0, 0.26.3, 0.27.0, and 0.28.1, and its extraction by 0.23.0, 0.24.0,
+0.26.0, 0.26.3, 0.27.0, 0.28.0, and 0.28.1. It rose because tests take every branch of 0.28.1's own
+records: every argument of a call and where it is cut, the keys of a dict literal, the names a
+function binds in its own scope and those it declares, and whether the new side of a comparison
+compares a boundary. They did so of 0.28.0's own lines: the index of a file's changed lines, its
+search for the symbols one holds and for the ranges around it, and its read of ranges out of order;
+of 0.27.0's records: the handlers that undo a step before they raise, the file steps a callable
+takes, and those it reaches through the functions it calls; of 0.26.3's reading of a signature that
+gained optional parameters; and of 0.26.0's records: what each assignment's schemas describe, what a
+module's `__all__` lists, and which methods only declare. `obligations.py`, which 0.19.0 writes from
+evidence and 0.26.0 keys by file, where 0.28.0 names the lines no test ran and 0.28.1 writes one
+test once, is at 98.91%, up from 98.84%. `evidence_scenarios.py`, new in 0.19.0, outside the
+critical set, and where 0.27.0 asks for a failure partway through, 0.28.0 quotes the lines no test
+ran, and 0.28.1 quotes a dict by its keys and follows a private callable's signature to its callers,
+is at 100%. So is `service.py`, where 0.25.0 joins an unknown finding to a named one, 0.26.0 a
+declaration to its implementation, and 0.28.0 an exception class with nothing of its own to the code
+that raises it. `renderer.py`, where 0.26.1 shows the findings of one symbol that share their
+obligations as one card and 0.28.0 joins a function's card to that of the code nested in it, is at
+97.62%.
 The suite ran with no `ANTHROPIC_API_KEY` in the environment: no live LLM call or credential was
 used, and none is required.
 
@@ -621,3 +637,10 @@ cases passed every grader. `large-diff-by-include` cost 0.81 USD for its five ca
 case 0.14 to 0.17. The runner, which keeps a margin before each case, first left
 `unverified-candidates` out at 1.91 USD spent; run on its own within the same 2.30 ceiling, it
 cost 0.16.
+
+On 2026-11-30, with release 0.28.1, the suite ran again once a case with the plugin, for 2.10 USD
+within the same 2.30 ceiling. Each case ran alone with its trace kept, and in every trace the
+session's shell ran `git`. All nine cases passed every grader, `diverged-main` again by asking which
+base to compare against before any analysis. `large-diff-by-include` cost 0.81 USD for its five
+calls, and every other case 0.14 to 0.18. A smaller margin before `unverified-candidates` let it run
+in the same pass.
