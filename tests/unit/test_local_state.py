@@ -13,7 +13,7 @@ import ast
 from dataclasses import replace
 
 from semantic_diff_weaver.ast_diff.compare import compare_symbol, own_call_names
-from semantic_diff_weaver.ast_diff.extract import declared_names, extract_symbols, local_names
+from semantic_diff_weaver.ast_diff.extract import extract_symbols, local_names
 from semantic_diff_weaver.models import BehaviorCategory, RulesConfig
 from semantic_diff_weaver.semantic_candidates import classify_delta
 from semantic_diff_weaver.source import SourceHunk
@@ -91,11 +91,7 @@ def test_a_function_named_for_a_state_still_names_its_assignments_by_it() -> Non
 
 
 def test_the_names_a_function_binds_in_its_own_scope() -> None:
-    function = ast.parse(
-        "def f():\n    global kept\n    def inner():\n        nonlocal other\n    pass\n"
-    ).body[0]
-    declared = declared_names(function)
-    assert declared == {"kept"}
+    declared = frozenset({"kept"})
     assert local_names(declared, *_targets("state, (note, *rest) = values")) == {
         "state",
         "note",
@@ -105,6 +101,18 @@ def test_the_names_a_function_binds_in_its_own_scope() -> None:
     assert local_names(declared, *_targets("self.state = items[0] = 1")) == frozenset()
     # A module's or a class's names all outlive any call.
     assert local_names(None, *_targets("state = 1")) == frozenset()
+
+
+def test_a_declaration_counts_in_the_function_that_makes_it_and_no_other() -> None:
+    """The declaration precedes every assignment to its name, as Python requires, so the visit
+    has met it by then; a nested function's is its own."""
+    template = (
+        "def outer():\n    state = {value}\n\n    def inner():\n        nonlocal state\n"
+        "        state = {value} + 1\n\n    inner()\n    return state\n"
+    )
+    old, new = template.format(value=1), template.format(value=2)
+    assert _rules(old, new, "outer") == {FLOW}
+    assert STATE in _rules(old, new, "outer.inner")
 
 
 def test_a_snapshot_built_without_local_names_keeps_the_rule() -> None:
@@ -120,3 +128,16 @@ def test_a_snapshot_built_without_local_names_keeps_the_rule() -> None:
             category, *_, rule = classify_delta(delta, RulesConfig())
             rules.add((category, rule))
     assert rules == {STATE}
+
+
+def test_a_declaration_in_a_module_s_or_a_class_s_body_binds_no_local() -> None:
+    source = (
+        "global counter\ncounter = 1\n\n\ndef make():\n    total = 0\n\n"
+        "    class Box:\n        nonlocal total\n        total = 1\n        global counter\n"
+        "        counter = 2\n\n    return Box\n"
+    )
+    snapshots = {item.qualified_name: item for item in extract_symbols(source)}
+    # The module's and the class's names all outlive any call, declared or not.
+    assert all(not names for names in snapshots["<module>"].local)
+    assert all(not names for names in snapshots["make.Box"].local)
+    assert snapshots["make"].local == (frozenset({"total"}),)
