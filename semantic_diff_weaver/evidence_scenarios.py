@@ -240,6 +240,27 @@ if set(_GENERAL) != PYTHON_KINDS:  # pragma: no cover - guards an edit, not a ru
 
 
 @dataclass(frozen=True)
+class Rekeyed:
+    """What a changed assignment of a dict literal changed in it, key by key (see
+    `compare._rekeyed_values`)."""
+
+    # The target, as written.
+    target: str
+    # The keys the dict gained, lost, and holds another value for, each the path of keys down to
+    # it, at most `MAX_CHANGED_VALUES` of each, and how many of each there are.
+    added: tuple[tuple[str, ...], ...]
+    removed: tuple[tuple[str, ...], ...]
+    changed: tuple[tuple[str, ...], ...]
+    added_total: int
+    removed_total: int
+    changed_total: int
+
+    def paths(self, keys: Sequence[tuple[str, ...]]) -> list[str]:
+        """Each path as code reads it: `SCHEMA['parameters']['properties']['date']`."""
+        return [self.target + "".join(f"[{key}]" for key in path) for path in keys]
+
+
+@dataclass(frozen=True)
 class Routes:
     """What a changed return changed in the table of callables written in place that it calls
     through, when the table is all it changed (see `compare.route_changes`)."""
@@ -340,6 +361,8 @@ class Change:
     # For a changed return that calls through a table of callables written in place, what it
     # changed in the table, when that is all it changed.
     routes: Routes | None = None
+    # For changed assignments of dict literals, what each changed in its dict, key by key.
+    rekeyed: tuple[Rekeyed, ...] = ()
 
     @property
     def removed_only(self) -> bool:
@@ -462,6 +485,7 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         file_steps=(steps := _file_steps(metadata.get("file_steps"))),
         file_steps_total=_count(metadata.get("file_steps_total"), len(steps)),
         routes=_routes(metadata) if delta.kind == "return_change" else None,
+        rekeyed=_rekeyed(metadata.get("rekeyed")) if delta.kind == "assignment_change" else (),
     )
 
 
@@ -528,6 +552,41 @@ def _route_texts(value: object, size: int) -> tuple[tuple[str, ...], ...] | None
         and all(isinstance(text, str) and text for text in item)
     )
     return routes if len(routes) == len(value) else None
+
+
+def _key_paths(value: object) -> tuple[tuple[str, ...], ...] | None:
+    """Paths of keys as metadata records them, each a list of keys as written, or None if any is
+    out of shape."""
+    if not isinstance(value, (list, tuple)):
+        return None
+    paths = tuple(names for item in value if (names := _names(item)))
+    return paths if len(paths) == len(value) else None
+
+
+def _rekeyed(value: object) -> tuple[Rekeyed, ...]:
+    """What a changed assignment's delta says each changed dict literal changed, key by key: none
+    for anything out of shape."""
+    if not isinstance(value, (list, tuple)):
+        return ()
+    found: list[Rekeyed] = []
+    for item in value:
+        if not (isinstance(item, (list, tuple)) and len(item) == 7 and isinstance(item[0], str)):
+            return ()
+        added, removed, changed = (_key_paths(item[index]) for index in (1, 3, 5))
+        if not item[0] or added is None or removed is None or changed is None:
+            return ()
+        found.append(
+            Rekeyed(
+                target=item[0],
+                added=added,
+                removed=removed,
+                changed=changed,
+                added_total=_count(item[2], len(added)),
+                removed_total=_count(item[4], len(removed)),
+                changed_total=_count(item[6], len(changed)),
+            )
+        )
+    return tuple(found)
 
 
 def _routes(metadata: Mapping[str, object]) -> Routes | None:
@@ -887,10 +946,31 @@ _VERBS = {
 }
 
 
+def _rekeyed_text(subject: str, rekeyed: Rekeyed) -> str:
+    """What one changed assignment of a dict literal changed in it, key by key: the keys added,
+    removed, and changed, each as code reads it."""
+    told = [
+        f"{_quotes(rekeyed.paths(paths), total)} {verb}"
+        for paths, total, verb in (
+            (rekeyed.added, rekeyed.added_total, "added"),
+            (rekeyed.removed, rekeyed.removed_total, "removed"),
+            (rekeyed.changed, rekeyed.changed_total, "changed"),
+        )
+        if total
+    ]
+    # Each part may name two keys already, `a` and `b` added: a semicolon sets them apart.
+    parts = told[0] if len(told) == 1 else "; ".join(told)
+    return f"{subject} now assigns {_quote(rekeyed.target)} with {parts}"
+
+
 def _what_changed(subject: str, evidence: Evidence, change: Change) -> str:
     """`subject` now does what the change added, where it did what the change removed."""
     verb = _VERBS[change.kind]
     named = _raise_values if change.kind == "raise_change" else _quotes
+    if (change.removed_total, change.added_total) == (1, 1) and len(change.rekeyed) == 1:
+        # One dict literal assigned anew: the keys say what changed in it, where a quote of the
+        # value as far as recorded need not reach that.
+        return _rekeyed_text(subject, change.rekeyed[0])
     if (
         (change.removed_total, change.added_total) == (1, 1)
         and change.removed

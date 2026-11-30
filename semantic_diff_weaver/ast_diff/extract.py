@@ -592,6 +592,41 @@ def described_value(value: ast.expr | None) -> tuple[str, tuple[str, ...]]:
     return hashlib.sha256(dump.encode("utf-8")).hexdigest(), texts
 
 
+def dict_keys(value: ast.expr | None) -> tuple[tuple[tuple[str, ...], str], ...]:
+    """The keys of an assigned dict literal, each the path of keys down to it through the dicts it
+    holds, `('parameters', 'properties', 'date')` as written, with a digest of the value it holds.
+    A dict a key holds is read for its keys instead, down to `MAX_DICT_KEY_DEPTH` dicts. None for
+    any other value, a dict that unpacks another into it, whose keys are not all written, or one
+    with more than `MAX_DICT_KEYS`.
+
+    A changed value quoted as far as it was recorded said nothing of what changed in it:
+    meal-manager's tool schema gained the property `date`, and its obligation said only that the
+    value differs past the part shown. The keys and digests are of the redacted text, as the
+    value's own text and digest are (see `unparse_whole`).
+    """
+    if not isinstance(value, ast.Dict):
+        return ()
+    found: list[tuple[tuple[str, ...], str]] = []
+
+    def walk(node: ast.Dict, path: tuple[str, ...]) -> bool:
+        for key, item in zip(node.keys, node.values, strict=True):
+            if key is None:
+                return False
+            here = (*path, unparse_redacted(key, limits.MAX_DICT_KEY_CHARS))
+            if isinstance(item, ast.Dict) and item.keys and len(here) < limits.MAX_DICT_KEY_DEPTH:
+                if not walk(item, here):
+                    return False
+                continue
+            whole = unparse_redacted(item, sys.maxsize)
+            digest = hashlib.sha256(whole.encode("utf-8", "surrogatepass")).hexdigest()
+            found.append((here, digest[:VALUE_DIGEST_CHARS]))
+            if len(found) > limits.MAX_DICT_KEYS:
+                return False
+        return True
+
+    return tuple(found) if walk(value, ()) else ()
+
+
 TYPING_MODULES = frozenset({"typing", "typing_extensions"})
 
 
@@ -2229,6 +2264,7 @@ class FeatureVisitor(ast.NodeVisitor):
         self.stored: list[frozenset[str]] = []
         self.on_instance: list[bool] = []
         self.descriptions: list[tuple[str, tuple[str, ...]]] = []
+        self.keys: list[tuple[tuple[tuple[str, ...], str], ...]] = []
         # The text of each test, returned value, raised exception, and caught type it recorded,
         # by the node's identity, for `function_exits` to reuse rather than unparse again.
         self.texts: dict[int, str] = {}
@@ -2329,6 +2365,7 @@ class FeatureVisitor(ast.NodeVisitor):
         self.stored.append(_stored_names(*targets))
         self.on_instance.append(_writes_on_instance(*targets))
         self.descriptions.append(described_value(value))
+        self.keys.append(dict_keys(value))
 
     def visit_Assign(self, node: ast.Assign) -> None:
         targets = ", ".join(unparse_redacted(item, 100) for item in node.targets)
@@ -2564,6 +2601,7 @@ def snapshot_symbol(
         stored=tuple(visitor.stored),
         on_instance=tuple(visitor.on_instance),
         descriptions=tuple(visitor.descriptions),
+        keys=tuple(visitor.keys),
         exports=exports,
         exits=exits,
         exits_total=exits_total,

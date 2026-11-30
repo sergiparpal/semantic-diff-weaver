@@ -1772,6 +1772,44 @@ something its change does not hold:
   it had two. `_misplacement`'s condition is asked for once. The fourteen hold 126 obligations where
   they held 128. Their 121 findings and 106 cards stay.
 
+## Output-affecting corrections (2026-11-30, a changed dict literal quoted by its keys)
+
+In the Action's field test, two changed dict literals were quoted by a part of their text that did
+not show what changed:
+- meal-manager#68's tool `SCHEMA` gained the property `date`, and its obligation said that the
+  module "now assigns `SCHEMA = {'description': "Retract the most recent cook of a dish. This is the
+  undo for register_cooked_meal: use it whe…` (it differs from what it assigned only past the part
+  shown)".
+- claim-ledger's push 0c45914 gave `VERDICT_TABLE` three keys, and its obligation quoted the value
+  cut where the two sides first differ: "now assigns `…passed', UNCLEAR): UNKNOWN, ('s` where it
+  assigned `…passed', UNCLEAR): UNKNOWN, ('c`".
+
+An assigned value is recorded as far as `MAX_ASSIGNED_VALUE_CHARS`, and a changed value as far as
+`MAX_CHANGED_VALUE_CHARS`, so a quote of either need not reach what changed in it.
+
+**The correction.**
+- **What an assignment records** (`extract.dict_keys`, `SymbolSnapshot.keys`). For a dict literal,
+  it records each key as the path of keys down to it through the dicts it holds, at most
+  `MAX_DICT_KEY_DEPTH` deep, with a digest of the value it holds. It records none for any other
+  value, for a dict that unpacks another into it, or for one with more than `MAX_DICT_KEYS`.
+- **What a changed assignment's delta says** (`compare._rekeyed_values`). For each target whose one
+  changed assignment on each side assigns such a dict, it records the keys the dict gained, lost,
+  and holds another value for. A dict that came or went whole is named by its own key.
+- **What the obligation quotes.** Where one assignment changed, and it was such a dict, it names
+  the keys as code reads them (`_rekeyed_text`): "now assigns `SCHEMA` with
+  `SCHEMA['properties']['date']` added; `SCHEMA['description']` and
+  `SCHEMA['properties']['dish_name']['description']` changed".
+- **What stays.** Every finding, category, and obligation count, and every other quote.
+
+**Measured.**
+- **Development cases.** On the 180 development cases, nothing changes, its brief included. Three
+  of their obligations quote dict literals, and each names several assignments, or assignments to
+  other targets.
+- **Field replay.** Of the fourteen judged field analyses, three change, each in one Given:
+  - claim-ledger's push 0c45914: `VERDICT_TABLE`'s three new keys;
+  - meal-manager#68: the schema's `date`;
+  - meal-manager#55: the schema's `restore_fridge`.
+
 ## Output-affecting corrections (2026-11-13, a nested function's obligations)
 
 `SDW-RULE-NESTED` gives a function whose own code reads the same, and whose body changed only as the
