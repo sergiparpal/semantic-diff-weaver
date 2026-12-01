@@ -10,6 +10,11 @@
   not there yet — `fail-on` gates a job, the baseline compares each push with the previous
   analysis, and a call is billed per push — along with the shape of adding it later. No code,
   schema, or behavior change.
+- **Documentation:** `docs/decisions.md` keeps two false findings an outside review found in
+  0.28.1, left for later with the shape of each fix and how it would be measured: a local variable
+  renamed throughout a function reads as a changed boundary and a changed output, and a change to a
+  reusable API schema reads as a response's and finds no test, even where only requests use it.
+  `docs/configuration.md` now says the second. No code, schema, or behavior change.
 
 ## 0.28.1 - 2026-11-30
 
