@@ -493,6 +493,93 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## False findings left for later (2026-12-01, a renamed local and a shared schema)
+
+An outside review of 0.28.1 probed it in deterministic mode on small repositories, and two of its
+probes, rebuilt and run again here, show two false findings: one where no behavior changes, and one
+in an API schema, which no labeled case holds. Nothing changes yet. This entry keeps what they
+showed, where it comes from, the shape of each fix, and how each would be measured. If the work is
+taken up, the renamed local comes first: it is Python, which the benchmark measures, and it is
+nearly riskless by construction.
+
+- **A renamed local reads as a changed boundary.** Renaming `item` to `value` throughout
+
+  ```python
+  def sum_positive(items):
+      total = 0
+      for item in items:
+          if item > 0:
+              total += item
+      return total
+  ```
+
+  gives a `boundary_change` at 0.897 and an `output_contract_change` at 0.76, with three
+  obligations: the boundary itself, either side of it, and the loop with no item, one, and several.
+  Comparisons, conditions, loops, and assignments are compared as text, and their text holds the
+  name. Beside a real change the rename still adds the second finding and the loop's obligation:
+  `item >= 0` alone gives one finding and two obligations, and `value >= 0` with the rename two and
+  three. A renamed parameter is already a signature change, rightly, since a caller may pass it by
+  name.
+- **Its fix would follow `is_reworded`**, which keeps a reworded message out of the feature deltas.
+  A body equal to the old one once the names its function binds locally are renamed in order of
+  first binding is a refactor with nothing material, and features compared under the same renaming
+  leave a real change beside a rename on its own. The standard library's `ast` and `symtable` tell
+  which names are local, so no dependency is needed. Parameters keep their names, as do names
+  declared `global` or `nonlocal`, class attributes, and module names, and a function that calls
+  `locals()`, `vars()`, `eval`, or `exec`, which read names as data, is left as it is. A new name
+  that collides with one the function read from outside, or that an f-string's `{name=}` prints,
+  already makes the bodies differ. First count the symbols of the 180 development cases whose
+  bodies are equal under the renaming but not as written. Since nothing but introspection, or the
+  message of an `UnboundLocalError`, reads a local's name, recall should hold at 242 of 243. The
+  probe becomes a fixture, and so does a rename beside a boundary change in a count, where the
+  change is observable (see the last item).
+- **A shared schema's change reads as a response's, and finds no test.** Removing `pending` from
+  the `enum` of a component, `Order`, that only `POST /orders`'s request body uses, through
+  `$ref: "#/components/schemas/Order"`, gives an `output_contract_change` and no candidate test.
+  The same removal written in the request body gives a `validation_change` and finds the test that
+  posts `status: "pending"`. A component only a response uses gives the first output word for
+  word, so the analysis cannot tell the two apart. Both follow from the API schemas decision of
+  2026-11-01: `$ref` is compared as text and never resolved, and a component is read as a response.
+- **Even in the request body, the obligations are the category's.** They are `validation_change`'s
+  two scenarios in `taxonomy.py`, "Verify newly accepted input" and "Verify newly rejected input",
+  and the first asks for an input the change made valid where it made none. The delta holds the
+  `enum` before and after, so its obligations could be written from its evidence, as
+  `evidence_scenarios.py` writes a Python finding's: here, that a request with `status: "pending"`
+  is now rejected. This follows no reference, so it can come before the fix below, and serves it.
+- **That fix would be an index of uses within the document.** Built once from the document's own
+  references, through other components too, it says which operations reach each component, and on
+  which side. Cycle-safe and bounded like the comparison, it inlines nothing, so references that
+  would expand without bound cost no more to read than now, and a reference to another file or a
+  URL stays unread. A component's change then takes the side of its uses — a validation change
+  where only requests reach it, an output contract change where only responses do, both where both
+  do — and the candidate tests of the routes that reach it. A property marked `readOnly` belongs to
+  responses alone and one marked `writeOnly` to requests, as in oasdiff's checks, which report a
+  shared schema's change at every operation that reaches it, and rate an enum value removed from a
+  request property an error and one removed from a response property informational. In documents
+  generated from code, as FastAPI's are, nearly every model is such a component. Nothing labeled
+  would measure the fix: the benchmark labels Python alone, and neither the evaluation corpus nor
+  the repositories the project is tried on holds an API schema, so labeled schema changes come
+  first.
+- **Selection could be ordered rather than trimmed.** With documentation ignored, `select` narrowed
+  41 of the 54 red runs of 2026-11-08 and still kept 93% of the test files, since most packages
+  import nearly all of themselves. Putting first the test files an obligation names as candidates
+  keeps every test, and so the selection's guarantee, and those runs measure it with nothing of
+  theirs run: where the first failed file falls in the order. That counts files rather than
+  minutes, since another order's minutes would need each file's duration. pytest-testmon's
+  `--testmon-noselect` orders by recorded coverage instead, for a repository that can run its tests
+  to record it.
+- **Mutation would evaluate obligations, outside the package.** The mutant that asks most directly
+  whether a change is tested is its inverse: the changed line as the base had it, under the head's
+  tests. When no test fails, none pins the change, which the nightly mutant job could report beside
+  the blind reviews. Its known cost is the equivalent mutant, and the review's own example of a
+  real change is one: in `sum_positive`, `>` to `>=` only adds zeros to the sum, so an integer input
+  gives the same result, `0.0`, `Decimal("0")`, or `Fraction(0)` changes only its type, and a test
+  at zero passes on both sides. A fixture for a real change is a count, where `[0]` gives 0 before
+  and 1 after. `crosshair diffbehavior`, which searches for an input on which two versions of a
+  function differ, runs the code it examines, as mutation does, so it too would stay out of the
+  package and the action. How far it reaches into libraries like the benchmark's, mostly untyped and
+  with side effects, is unmeasured.
+
 ## Output-affecting corrections (2026-11-07, private symbols and unnamed changes)
 
 The third blind review of the evidence-quoting obligations (`docs/benchmark.md`, "The obligations,

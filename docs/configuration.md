@@ -161,7 +161,9 @@ A change to an operation maps to the tests that request its route: a test whose 
 or those of the same-file helpers it calls, write out a path the route template matches after any
 base path, and more strongly one that also calls the operation's method by name, as
 `client.delete(...)`. A change to a reusable schema gets no candidate test, since `$ref` is never
-followed to the operations that use it.
+followed to the operations that use it. For the same reason it is read as a response's, an output
+contract change, even where only requests use it; `docs/decisions.md`, 2026-12-01, keeps the shape
+of a fix.
 
 ## Configuration files
 
