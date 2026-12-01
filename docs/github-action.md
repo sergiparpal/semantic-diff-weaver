@@ -246,6 +246,22 @@ preference:
 2. **Use `fail-on`** to gate the merge on risk without needing to comment at all.
 3. Accept that fork pull requests get log output only.
 
+## The action runs without a model
+
+Every analysis the action posts comes from the deterministic structural rules. The action declares
+no credential or model input and installs the package without the `anthropic` extra, so an
+`ANTHROPIC_API_KEY` in the job's environment changes nothing: provider resolution stops at the
+missing package, and the run continues deterministically, which is not a failure and emits no
+warning. The envelope the `analysis` output names says so in `deterministic_mode`, and a brief
+whose findings no model interpreted says so in its limitations.
+
+Inference can be added later — a `model` input, the extra in the install step, and the key arriving
+from a repository secret, which a fork's pull request never receives. `docs/decisions.md` records
+why it is not there yet. Until then, a workflow that wants the inference layer installs
+`semantic-diff-weaver[anthropic]` and runs the CLI itself; it gets no comment, because
+`scripts/pr_comment.py`, which upserts the brief and reads the previous analysis's digest, is not
+in the wheel.
+
 ## What the action deliberately does not emit
 
 **No SARIF and no check annotations.** See `docs/decisions.md` — SARIF's rule/level/location

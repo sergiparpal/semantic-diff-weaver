@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Documentation:** the GitHub Action runs the deterministic analysis, and now says so.
+  `docs/github-action.md` has a section on it: the action declares no credential or model input and
+  installs the package without the `anthropic` extra, so an `ANTHROPIC_API_KEY` in the job's
+  environment changes nothing, and the run continues deterministically with no warning. The
+  README's model-provider section points there, and `docs/decisions.md` records why inference is
+  not there yet — `fail-on` gates a job, the baseline compares each push with the previous
+  analysis, and a call is billed per push — along with the shape of adding it later. No code,
+  schema, or behavior change.
+
 ## 0.28.1 - 2026-11-30
 
 Seven corrections from the Action's field test. A return that calls through a table of callables,

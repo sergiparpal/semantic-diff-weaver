@@ -3018,6 +3018,31 @@ passes its own `self.redirect_headers` a new argument, becomes an unknown change
 69 to 67. The 18 corpus goldens are unchanged: the corpus's one dependency case changes a call on a
 client passed in as a parameter.
 
+## The GitHub Action runs without a model (2026-12-01)
+
+The action has only ever run the deterministic analysis, and until this entry nothing recorded
+that: it wraps the CLI with the arguments its inputs name, a CLI with no credential resolves no
+provider, and so the action inherited the mode rather than choosing it. `docs/github-action.md` did
+not mention a model either, while the README presents inference as an option of the tool, so a
+workflow could set `ANTHROPIC_API_KEY` as a secret and believe it had enabled a layer the action
+cannot reach: it declares no credential or model input and installs the package without the
+`anthropic` extra, so resolution stops at the missing package and the run continues
+deterministically, which is deliberately neither a failure nor a warning. The envelope's
+`deterministic_mode` was the one place a reader could tell.
+
+This entry chooses it. `fail-on` can fail a job, and a model's output varies between runs; the
+baseline compares each push with the digest of the previous analysis, so that variation would read
+as a change the diff did not make; and a call billed on every push buys an advisory comment. What
+it would buy is measured in `docs/evaluation.md`: with a model the findings and their categories
+stay as they are, and a blind review judged 9 of the 37 obligations four models added useful,
+against 10 of 20 deterministic ones.
+
+It can be added later, and the shape is known: a `model` input, the `anthropic` extra in the
+install step, and the key reaching the CLI through the job's environment from a repository secret.
+A fork's pull request receives no secret, so it would stay deterministic with no special case.
+Until then a workflow that wants the layer runs the CLI itself, and gets no comment, since
+`scripts/pr_comment.py` is not in the wheel.
+
 ## The GitHub Action keeps its baseline in its comment (2026-10-31)
 
 The baseline comparison needs the previous push's analysis, and a workflow keeps nothing between

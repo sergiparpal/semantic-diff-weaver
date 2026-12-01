@@ -198,6 +198,11 @@ The CLI then adds the evidence-backed inference layer to the deterministic findi
 defaults to `claude-opus-5` and is overridable with `--model ID` or `SEMANTIC_DIFF_WEAVER_MODEL`.
 `--no-llm` skips provider resolution entirely.
 
+Only the CLI uses it. The GitHub Action declares no credential or model input and installs the
+package without the extra, so it runs the deterministic analysis; the Claude Code server never
+reads the key at all. [docs/github-action.md](docs/github-action.md) records what adding inference
+to the action would take.
+
 The adapter never sends sampling parameters, which API version 2026-10-21, the default from SDK
 2.0, rejects on every model. It shapes `thinking` to what the named model family accepts: the
 parameter is omitted for families whose thinking is always on, sent as `between_tools` to
