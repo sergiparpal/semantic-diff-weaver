@@ -10,7 +10,7 @@ import re
 import sys
 import warnings
 from collections import Counter, defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 
@@ -793,8 +793,29 @@ def _composite(node: ast.Tuple) -> list[ast.expr]:
     return next((fields for fields in by_record.values() if len(fields) >= 2), [])
 
 
+@dataclass
+class HintNodes:
+    """What `input_hints` reads of a callable's own code, which `FeatureVisitor` gathers as its
+    visit meets it: a walk of its own over every body slowed the full-service timing fixture by a
+    tenth. The tests whose truth decides a branch, the calls that read the calendar clock, the
+    tuples the code keys something by, the names it keys something by, the assignments of a tuple,
+    and the tuples it returns. Code in a lambda is code of its own."""
+
+    tests: list[ast.expr] = field(default_factory=list)
+    clocks: list[ast.Call] = field(default_factory=list)
+    keyed: dict[int, ast.Tuple] = field(default_factory=dict)
+    keyed_names: set[str] = field(default_factory=set)
+    assigned: list[tuple[list[ast.expr], ast.Tuple]] = field(default_factory=list)
+    returned: list[ast.Tuple] = field(default_factory=list)
+
+
+# The last names of the calls in `CALENDAR_CLOCKS`, which a call must end with to read the clock.
+_CLOCK_ATTRIBUTES = frozenset(clock.rpartition(".")[2] for clock in CALENDAR_CLOCKS)
+
+
 def input_hints(
-    node: ast.FunctionDef | ast.AsyncFunctionDef, makers: AbstractSet[str] = frozenset()
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    makers: AbstractSet[str] | Callable[[], AbstractSet[str]] = frozenset(),
 ) -> tuple[InputHint, ...]:
     """What a callable's own code reads in a way that calls for a discriminating input, each with
     its line, at most `MAX_INPUT_HINTS` (see `InputHint`). Nested functions, classes, and lambdas
@@ -809,66 +830,38 @@ def input_hints(
 
     A tuple keys something when it is a subscript's index, a set's element, a dict
     comprehension's key, what an `in` test looks for, a name the code uses so, or what a function
-    returns that `makers` names (see `key_makers`).
+    returns that `makers` names (see `key_makers`). `makers` may be a callable that finds them,
+    called only for a function that returns a tuple of one record's fields.
     """
-    nodes: list[ast.AST] = []
-    pending: list[ast.AST] = list(node.body)
-    while pending:
-        item = pending.pop()
-        if isinstance(item, _NESTED_SCOPES):
-            continue
-        nodes.append(item)
-        pending.extend(ast.iter_child_nodes(item))
-    keyed_names: set[str] = set()
-    keyed: dict[int, ast.Tuple] = {}
-    for item in nodes:
-        if isinstance(item, ast.Subscript):
-            if isinstance(item.slice, ast.Tuple):
-                keyed[id(item.slice)] = item.slice
-            elif isinstance(item.slice, ast.Name):
-                keyed_names.add(item.slice.id)
-        elif isinstance(item, ast.SetComp) and isinstance(item.elt, ast.Tuple):
-            keyed[id(item.elt)] = item.elt
-        elif isinstance(item, ast.DictComp) and isinstance(item.key, ast.Tuple):
-            keyed[id(item.key)] = item.key
-        elif isinstance(item, ast.Set):
-            keyed.update(
-                (id(element), element) for element in item.elts if isinstance(element, ast.Tuple)
-            )
-        elif isinstance(item, ast.Compare) and isinstance(item.ops[0], (ast.In, ast.NotIn)):
-            if isinstance(item.left, ast.Tuple):
-                keyed[id(item.left)] = item.left
-            elif isinstance(item.left, ast.Name):
-                keyed_names.add(item.left.id)
-    for item in nodes:
-        if isinstance(item, ast.Assign) and isinstance(item.value, ast.Tuple):
-            if any(
-                isinstance(target, ast.Name) and target.id in keyed_names for target in item.targets
-            ):
-                keyed[id(item.value)] = item.value
-        elif (
-            isinstance(item, ast.Return)
-            and isinstance(item.value, ast.Tuple)
-            and node.name in makers
+    visitor = FeatureVisitor(node)
+    visitor.visit(node)
+    return hints_of(node.name, visitor.hints, makers)
+
+
+def hints_of(
+    name: str,
+    nodes: HintNodes,
+    makers: AbstractSet[str] | Callable[[], AbstractSet[str]] = frozenset(),
+) -> tuple[InputHint, ...]:
+    """`input_hints` from what a visit of the callable named `name` gathered."""
+    keyed = dict(nodes.keyed)
+    for targets, value in nodes.assigned:
+        if any(
+            isinstance(target, ast.Name) and target.id in nodes.keyed_names for target in targets
         ):
-            keyed[id(item.value)] = item.value
+            keyed[id(value)] = value
+    returned = [item for item in nodes.returned if _composite(item)]
+    if returned and name in (makers() if callable(makers) else makers):
+        keyed.update((id(item), item) for item in returned)
     found: list[tuple[int, int, InputHint]] = []
 
-    def hint(kind: str, shown: ast.AST | str, at: ast.AST) -> None:
+    def hint(kind: str, shown: ast.AST | str, at: ast.expr) -> None:
         text = shown if isinstance(shown, str) else unparse_redacted(shown, limits.MAX_EXIT_CHARS)
-        found.append((at.lineno, at.col_offset, (kind, text, at.lineno)))  # type: ignore[attr-defined]
+        found.append((at.lineno, at.col_offset, (kind, text, at.lineno)))
 
-    tests: list[ast.expr] = []
-    for item in nodes:
-        if isinstance(item, (ast.If, ast.While, ast.IfExp)):
-            tests.append(item.test)
-        elif isinstance(item, ast.comprehension):
-            tests.extend(item.ifs)
-        elif isinstance(item, ast.Call):
-            name = _chain(item.func) or ""
-            if any(name == clock or name.endswith(f".{clock}") for clock in CALENDAR_CLOCKS):
-                hint("clock", f"{name}()", item)
-    for test in tests:
+    for call in nodes.clocks:
+        hint("clock", f"{_chain(call.func)}()", call)
+    for test in nodes.tests:
         for part in _tested(test):
             if _record_field(part):
                 hint("falsy", part, part)
@@ -2579,6 +2572,9 @@ class FeatureVisitor(ast.NodeVisitor):
         # Whether a call it visited does something to a file. It visits every call of the code it
         # reads, a lambda's too, so where none does, `file_steps` would find none.
         self.touches_files = False
+        # What `hints_of` reads, outside the lambdas it is inside of, how many.
+        self.hints = HintNodes()
+        self._lambdas = 0
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         if node is self.root:
@@ -2600,12 +2596,52 @@ class FeatureVisitor(ast.NodeVisitor):
         if self.declared is not None:
             self.declared.update(node.names)
 
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        self._lambdas += 1
+        self.generic_visit(node)
+        self._lambdas -= 1
+
+    def visit_comprehension(self, node: ast.comprehension) -> None:
+        if not self._lambdas:
+            self.hints.tests.extend(node.ifs)
+        self.generic_visit(node)
+
+    def visit_Subscript(self, node: ast.Subscript) -> None:
+        if not self._lambdas:
+            if isinstance(node.slice, ast.Tuple):
+                self.hints.keyed[id(node.slice)] = node.slice
+            elif isinstance(node.slice, ast.Name):
+                self.hints.keyed_names.add(node.slice.id)
+        self.generic_visit(node)
+
+    def visit_SetComp(self, node: ast.SetComp) -> None:
+        if not self._lambdas and isinstance(node.elt, ast.Tuple):
+            self.hints.keyed[id(node.elt)] = node.elt
+        self.generic_visit(node)
+
+    def visit_DictComp(self, node: ast.DictComp) -> None:
+        if not self._lambdas and isinstance(node.key, ast.Tuple):
+            self.hints.keyed[id(node.key)] = node.key
+        self.generic_visit(node)
+
+    def visit_Set(self, node: ast.Set) -> None:
+        if not self._lambdas:
+            for element in node.elts:
+                if isinstance(element, ast.Tuple):
+                    self.hints.keyed[id(element)] = element
+        self.generic_visit(node)
+
     def _visit_root_body(self, body: list[ast.stmt]) -> None:
         """Visit executable statements without retaining definition metadata values."""
         for statement in body:
             self.visit(statement)
 
     def visit_Compare(self, node: ast.Compare) -> None:
+        if not self._lambdas and isinstance(node.ops[0], (ast.In, ast.NotIn)):
+            if isinstance(node.left, ast.Tuple):
+                self.hints.keyed[id(node.left)] = node.left
+            elif isinstance(node.left, ast.Name):
+                self.hints.keyed_names.add(node.left.id)
         operators = ",".join(type(item).__name__ for item in node.ops)
         self.comparisons.append((f"{unparse_redacted(node)} [{operators}]", node.lineno))
         self.probes["comparisons"].append(category_probe(node))
@@ -2618,11 +2654,14 @@ class FeatureVisitor(ast.NodeVisitor):
         self.probes["conditions"].append(category_probe(test))
 
     def visit_If(self, node: ast.If) -> None:
+        self.hints.tests.append(node.test)
         self._record_condition(node.test, node.lineno)
         self.statement_order.append(f"if:{unparse_redacted(node.test, 120)}")
         self.generic_visit(node)
 
     def visit_IfExp(self, node: ast.IfExp) -> None:
+        if not self._lambdas:
+            self.hints.tests.append(node.test)
         self._record_condition(node.test, node.lineno)
         self.generic_visit(node)
 
@@ -2648,6 +2687,14 @@ class FeatureVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
+        if (
+            not self._lambdas
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in _CLOCK_ATTRIBUTES
+        ):
+            chain = _chain(node.func) or ""
+            if any(chain == clock or chain.endswith(f".{clock}") for clock in CALENDAR_CLOCKS):
+                self.hints.clocks.append(node)
         name = call_name(node.func)
         if not self.touches_files and file_operation(node, name) is not None:
             self.touches_files = True
@@ -2657,6 +2704,8 @@ class FeatureVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Return(self, node: ast.Return) -> None:
+        if isinstance(node.value, ast.Tuple):
+            self.hints.returned.append(node.value)
         text = unparse_redacted(node.value)
         if node.value is not None:
             self.texts[id(node.value)] = text
@@ -2684,6 +2733,8 @@ class FeatureVisitor(ast.NodeVisitor):
         self.local.append(local_names(self.declared, *targets))
 
     def visit_Assign(self, node: ast.Assign) -> None:
+        if isinstance(node.value, ast.Tuple):
+            self.hints.assigned.append((node.targets, node.value))
         targets = ", ".join(unparse_redacted(item, 100) for item in node.targets)
         value = unparse_whole(node.value, limits.MAX_ASSIGNED_VALUE_CHARS)
         self._record_assignment(f"{targets} = {value}", node.lineno, node.value, *node.targets)
@@ -2734,6 +2785,7 @@ class FeatureVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_While(self, node: ast.While) -> None:
+        self.hints.tests.append(node.test)
         self._record_loop(f"while {unparse_redacted(node.test, 250)}", node.lineno, node.test)
         self._record_condition(node.test, node.lineno)
         self.generic_visit(node)
@@ -2815,7 +2867,7 @@ def snapshot_symbol(
     *,
     type_checking: frozenset[str] = frozenset(),
     typing: TypingContext | None = None,
-    makers: AbstractSet[str] = frozenset(),
+    makers: AbstractSet[str] | Callable[[], AbstractSet[str]] = frozenset(),
 ) -> SymbolSnapshot:
     """A symbol as the comparison reads it. A module's or a class's own statements are taken as
     they run: the code of an `if TYPE_CHECKING:` block, spelled as one of `type_checking`, is no
@@ -2875,7 +2927,7 @@ def snapshot_symbol(
         walked = callable_exits(node, inline=inline, texts=visitor.texts)
         exits, exits_total, definitions = walked.exits, walked.total, walked.definitions
         printed, printed_total = walked.printed, walked.printed_total
-        inputs = input_hints(node, makers)
+        inputs = hints_of(node.name, visitor.hints, makers)
         if typing is not None:
             annotated = parameter_typing(node, typing)
             unread = annotations_unread(node, qualified_name, kind, typing)
@@ -3072,8 +3124,15 @@ def extract_symbols(source: str, budget: AstBudget | None = None) -> list[Symbol
     type_checking = type_checking_spellings(tree) if "TYPE_CHECKING" in source else frozenset()
     typing = typing_context(tree, type_checking)
     owners = _method_owners(tree)
-    # The functions whose returned tuples the file keys something by.
-    makers = key_makers(tree)
+    # The functions whose returned tuples the file keys something by: found by a walk of the whole
+    # file, so only once a function returns a tuple of one record's fields.
+    found_makers: list[frozenset[str]] = []
+
+    def makers() -> frozenset[str]:
+        if not found_makers:
+            found_makers.append(key_makers(tree))
+        return found_makers[0]
+
     # The last names of each class's bases, by the class's name, as the file defines them so far.
     bases_of: dict[str, tuple[str, ...]] = {}
     for name, kind, node in _symbol_nodes(tree.body):
