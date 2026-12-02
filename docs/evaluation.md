@@ -42,7 +42,8 @@ the 2026-11-10 one for 0.20.0, the 2026-11-11 one for 0.20.1, the 2026-11-12 one
 2026-11-13 ones for 0.22.0 and 0.22.1, the 2026-11-14 one for 0.23.0, the 2026-11-15 one for
 0.24.0, the 2026-11-16 one for 0.25.0, the 2026-11-17 one for 0.25.1, the 2026-11-19 ones for
 0.26.0, 0.26.1, 0.26.2, and 0.26.3, the 2026-11-26 one for 0.27.0, the 2026-11-29 one for 0.28.0,
-the 2026-11-30 one for 0.28.1, and the 2026-12-02 one for 0.29.0, found the same figures.
+the 2026-11-30 one for 0.28.1, and the 2026-12-02 ones for 0.29.0 and 0.29.1, found the same
+figures.
 Of 0.4.1's
 corrections only the output-contract one reaches the corpus: the `return annotation signature` case
 is now worded as a change to typing alone, at 0.80 confidence instead of 0.879, and keeps its
@@ -127,7 +128,8 @@ as a state. It now changes a `state` that `move` declares `global`, and keeps it
 and obligation, three lines lower. Nor does 0.29.0, but for one obligation: the `module constant`
 case's constant `ROOTS` gained `'reports'`, which the obligation now names as a value to pass. No
 case joins a constant to the code reading it, since none adds one that only code with a finding
-reads, and none adds a callable that prints.
+reads, and none adds a callable that prints. Nor does 0.29.1: no case renames a variable its
+function binds.
 
 The previous measurement on this same corpus was 88.24% precision (15 of 17). The two surplus
 predictions were both `ordering_change` findings produced by comparing `statement_order` tuples for
@@ -150,8 +152,19 @@ a chain of calls on instances across a call graph at its module limit, a variabl
 read across a graph at its module limit, and a test selection following 999 test files through a
 chain of 999 modules at its file limit, with five-, two-, five-, and five-second ceilings for the
 first four, a one-second ceiling on grouping the fifth, and a five-second ceiling on the last. They
-completed in approximately 0.04, 0.45, 0.71, 0.77, 0.47, and 0.74 seconds in the 0.29.0 timing run,
-across six runs at a load average under 1. 0.28.1's code, timed beside it, took 0.04, 0.44, 0.70,
+completed in approximately 0.05, 0.54, 0.81, 0.86, 0.56, and 0.85 seconds in the 0.29.1 timing run,
+across six runs at a load average of 3 to 4.5, which other work on the machine kept up. 0.29.0's
+code, timed beside it, took 0.05, 0.54, 0.89, 0.89, 0.59, and 0.86, and the code before #184 took
+0.05, 0.54, 0.82, 0.91, 0.59, and 0.87. A first run found the full-service fixture at 0.82 seconds
+against 0.29.0's 0.78, slower in five of six runs: to find the names a function's own scope binds,
+every function body was walked a second time, about 430,000 more calls in that fixture, 4.8% more.
+#184 gathers them as the extraction's own visit meets them, and walks apart only a definition
+nested in the body. With the load that high, the clock tells the three trees apart less well than
+the calls, which load does not change: the fixture makes about 8.99 million, against 8.88 million
+for 0.29.0's code and 9.31 million before #184. The 1.3% left is 0.29.1's own work: the names it
+gathers, and the fingerprint and the features read under their placeholders. 0.29.0's own run
+timed 0.04, 0.45, 0.71, 0.77, 0.47, and 0.74 seconds, across six runs at a load average under 1.
+0.28.1's code, timed beside it, took 0.04, 0.44, 0.70,
 0.78, 0.47, and 0.74. A first run found the full-service fixture at 0.78 seconds against 0.28.1's
 0.71, slower in all six runs. To find what a function reads that calls for a discriminating input,
 every function body was walked a second time, and each file once more for the functions it keys
@@ -356,7 +369,7 @@ closest, at half of its two-second ceiling, and no other reaches two fifths of i
 intervals leave out what each test builds before its clock starts, which the call-phase figures
 above include; on the Pi those were 0.05, 0.99, 0.97, 2.02, 1.11, and 1.91.
 
-The complete automated suite reports 98.67% overall branch-aware coverage across 2,885 passing tests
+The complete automated suite reports 98.69% overall branch-aware coverage across 2,922 passing tests
 and one skip, the real-Hermes discovery test, with at least 90% branch coverage in every critical
 module — the lowest is `path_policy.py` at 92.42%, followed by `git_diff/` at 93.16%,
 `semantic_interpreter.py`, which 0.19.2, 0.19.4, 0.20.1, and 0.26.2 extend, at 94.23%, and
@@ -365,12 +378,15 @@ module — the lowest is `path_policy.py` at 92.42%, followed by `git_diff/` at 
 with connected changes, and `selection.py`, added with test selection. `schema_diff/`, added with
 API schemas and reading configuration files too, is at 98.91%, and `mcp_server.py`, added on
 2026-10-05, at 98.21%.
-`ast_diff/` is at 98.35%, up from 98.17%. Its comparison is extended by 0.16.0, 0.17.0, 0.19.0,
-0.20.0, 0.21.0, 0.25.1, 0.26.0, 0.26.3, 0.27.0, 0.28.1, and 0.29.0, and its extraction by 0.23.0,
-0.24.0, 0.26.0, 0.26.3, 0.27.0, 0.28.0, 0.28.1, and 0.29.0. It rose because tests take every branch
-of 0.29.0's own records: what a callable prints, what it reads that calls for a discriminating
-input, gathered as the visit meets it, the functions a file keys something by, and the items of a
-value that lists cases and those a changed assignment gained. They did so of 0.28.1's records:
+`ast_diff/` is at 98.43%, up from 98.35%. Its comparison is extended by 0.16.0, 0.17.0, 0.19.0,
+0.20.0, 0.21.0, 0.25.1, 0.26.0, 0.26.3, 0.27.0, 0.28.1, 0.29.0, and 0.29.1, and its extraction by
+0.23.0, 0.24.0, 0.26.0, 0.26.3, 0.27.0, 0.28.0, 0.28.1, 0.29.0, and 0.29.1. It rose because tests
+take every branch of 0.29.1's own records: the names a function's own scope binds, gathered as the
+visit meets them, those a definition nested in it stores, and each feature compared under the
+placeholders they wear. They did so of 0.29.0's records: what a callable prints, what it reads
+that calls for a discriminating input, gathered as the visit meets it, the functions a file keys
+something by, and the items of a value that lists cases and those a changed assignment gained; and
+of 0.28.1's records:
 every argument of a call and where it is cut, the keys of a dict literal, the names a function binds
 in its own scope and those it declares, and whether the new side of a comparison compares a
 boundary; of 0.28.0's own lines: the index of a file's changed lines, its
@@ -675,3 +691,11 @@ The pattern now also takes "ran", as a whole word, after the same negations. On 
 recorded for the case, 12 with the plugin and 3 without, it agrees with the judge on every one: it
 passes the 12, the 0.29.0 one included, and fails the 3, which say "I ran it". Seven invented
 negatives, such as "The test ran and passed" and "not random", stay unmatched.
+
+On 2026-12-02, with release 0.29.1, the suite ran again once a case with the plugin, for 1.55 USD
+within the same 2.30 ceiling, from the release's tree before #184 joined it, which changes no
+output. Each case ran alone with its trace kept, and in every trace the session's shell ran `git`,
+with no sandbox failure. All nine cases passed every grader, `unverified-candidates` among them,
+and `diverged-main` again asked which base to compare against before any analysis.
+`large-diff-by-include` cost 0.29 USD, where the four runs before it spent 0.78 to 0.81 on it, and
+every other case 0.15 to 0.16.

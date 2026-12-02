@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.29.1 - 2026-12-02
+
+A rename of a function's own variables, which an outside review of 0.28.1 found reported as a
+changed boundary and a changed output contract. Renaming a variable a function binds is now a
+refactor with nothing material, hidden by default like every refactor, and a real change beside
+such a rename stands alone: `item > 0` become `value >= 0` gives what the boundary change alone
+gives. On the 180 development cases and the sixteen judged field analyses every analysis is what it
+was, with the same 468 findings, 451 obligations, and 380 cards, and recall at 242 of 243. Schema
+1.5 and every golden are unchanged. A skill eval grader that failed a right answer in 0.29.0's run
+now passes it.
 
 - **Findings:** renaming a variable a function binds is a refactor with nothing material, and a
   real change beside such a rename stands alone. An outside review of 0.28.1 renamed `item` to
