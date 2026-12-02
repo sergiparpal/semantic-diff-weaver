@@ -167,6 +167,7 @@ def test_a_body_that_spells_the_placeholder_is_compared_as_written() -> None:
 
 
 def test_a_symbol_that_binds_nothing_anew_has_no_renaming() -> None:
+    assert _renaming("def first(rows):\n    return rows[0]\n") == {}
     assert _symbol("LIMIT = 3\n", "<module>").local_renaming == {}
     assert _symbol("class Cart:\n    size = 3\n", "Cart").local_renaming == {}
     assert _symbol("def first(rows):\n    return rows[0]\n", "first").local_renaming == {}
@@ -315,3 +316,51 @@ def test_a_body_that_binds_nothing_is_compared_as_written() -> None:
     assert _symbol(old, "first").local_renaming == {}
     assert renamed_apart(_symbol(old, "first"), _symbol(new, "first"), "returns") is False
     assert _deltas(old, new, "first") == ["return_change"]
+
+
+def test_every_name_a_nested_definition_binds_is_kept() -> None:
+    """A definition nested in the function is walked apart, its imports and handlers included."""
+    source = (
+        "def outer(rows):\n"
+        "    total = 0\n"
+        "    found = None\n"
+        "\n"
+        "    def inner():\n"
+        "        import json as total\n"
+        "\n"
+        "        try:\n"
+        "            return total.loads(rows)\n"
+        "        except ValueError as found:\n"
+        "            return found\n"
+        "\n"
+        "    kept = [inner() for _ in rows if (seen := _)]\n"
+        "    return total, found, kept, seen\n"
+    )
+    assert _renaming(source) == {"kept": f"{LOCAL_PLACEHOLDER}1"}
+
+
+def test_a_nested_definition_keeps_every_name_it_stores() -> None:
+    """Its loops, context managers, comprehensions, lambdas, and definitions of its own."""
+    source = (
+        "def outer(paths):\n"
+        "    path = None\n"
+        "    handle = None\n"
+        "    row = None\n"
+        "    key = None\n"
+        "    label = None\n"
+        "\n"
+        "    async def inner():\n"
+        "        for path in paths:\n"
+        "            with open(path) as handle:\n"
+        "                rows = [row for row in handle]\n"
+        "                pick = lambda key: key\n"
+        "\n"
+        "                class label:\n"
+        "                    pass\n"
+        "\n"
+        "                return rows, pick\n"
+        "\n"
+        "    total = 0\n"
+        "    return inner, total, path, handle, row, key, label\n"
+    )
+    assert _renaming(source) == {"total": f"{LOCAL_PLACEHOLDER}1"}
