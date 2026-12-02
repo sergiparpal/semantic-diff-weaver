@@ -517,3 +517,46 @@ def test_a_narrowed_module_finding_names_only_its_own_variables_gained_items() -
         gained_items=(("OTHER", ("'x'",), 1, True), ("LABELS", ("'desc'",), 3, False)),
     )
     assert _gained_phrases(change) == ["each value `LABELS` holds, `'desc'` and 2 more"]
+
+
+def test_code_in_a_lambda_is_code_of_its_own() -> None:
+    source = (
+        "def f(rows, seen):\n"
+        "    pick = lambda r: r['x'] if r['x'] else [s for s in r if s['y']]\n"
+        "    test = lambda r: (r['a'], r['b']) in seen or date.today()\n"
+        "    return pick, test\n"
+    )
+    assert _hints(source) == []
+
+
+def test_the_key_makers_are_found_only_for_a_function_that_returns_a_record_s_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import semantic_diff_weaver.ast_diff.extract as extract
+
+    walks: list[int] = []
+    found = extract.key_makers
+    monkeypatch.setattr(extract, "key_makers", lambda tree: walks.append(1) or found(tree))
+    extract_symbols("def f(row):\n    return row['a']\n\n\ndef g(x):\n    return (x, 1)\n")
+    assert walks == []
+    symbols = extract_symbols(
+        "def turn_of(row):\n    return (row['s'], row['t'])\n\n\n"
+        "def other(row):\n    return (row['u'], row['v'])\n\n\n"
+        "def count(rows):\n    return len({turn_of(r) for r in rows})\n"
+    )
+    # One walk of the file serves every function in it.
+    assert walks == [1]
+    inputs = {item.qualified_name: item.inputs for item in symbols}
+    assert inputs["turn_of"] == (("key", "row['s']\nrow['t']", 2),)
+    assert inputs["other"] == ()
+
+
+def test_a_comprehension_s_plain_key_and_another_now_are_no_hints() -> None:
+    source = (
+        "def f(self, rows):\n"
+        "    by_id = {row['id']: row for row in rows}\n"
+        "    pairs = lambda r: {(r['a'], r['b'])}\n"
+        "    stamp = self.clock.now()\n"
+        "    return by_id, pairs, stamp, self.now()\n"
+    )
+    assert _hints(source) == []
