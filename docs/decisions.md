@@ -518,6 +518,72 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A rename of a function's own variables (2026-12-02)
+
+The review's first probe below, rebuilt here, is fixed: renaming `item` to `value` throughout
+`sum_positive` reported a changed boundary at 0.897 and a changed output contract at 0.76, with
+three obligations, and now reports one refactor with nothing material, which the brief omits. A
+body equal to the old one once the variables it binds wear placeholders is that refactor, and
+each feature compared under the placeholders leaves a real change beside a rename standing alone.
+
+- **What the renaming covers.** `extract.local_renaming` walks a callable's body once and maps the
+  names its own scope binds to `_sdw_local_1`, `_sdw_local_2`, and so on, in the order the body
+  first binds them: the targets of its assignments, loops, context managers, and assignment
+  expressions. Nothing but introspection, or the message of an `UnboundLocalError`, reads such a
+  name, so renaming one changes nothing a caller can see.
+- **What it leaves alone.** A parameter, which a caller may pass by name, and which makes a rename
+  a signature change. A name declared `global` or `nonlocal`, which outlives the call. A name
+  bound by an `import`, an `except ... as`, or a nested definition, each of which another
+  comparison reads. And any name a scope inside the body binds, such as a nested function's
+  parameter of the same name, where a rename would change which binding the body reads: the
+  lambda in `item = 1; chosen = lambda item: item; return chosen(item)` is the case. A
+  comprehension's target is left alone as a scope of its own, however the running Python scopes
+  one, so that the comparison reads the same on 3.11 and on 3.14. A body that mentions `eval`,
+  `exec`, `locals`, or `vars`, which read names as data, or that holds a `match`, whose patterns
+  bind names the renaming would leave behind, keeps every name it is written with.
+- **Where the names are replaced.** In the dump the fingerprint is already the digest of, where a
+  `Name` wears its `id`, so one dump serves both fingerprints. A string literal that spells a
+  variable, as a message naming the variable it reports does, keeps it, and two bodies whose
+  messages differ differ under the placeholders too.
+- **The one delta.** `compare.only_locals_renamed` asks that the fingerprints differ, that the
+  signature and the decorators match, and that the fingerprints under the placeholders are equal.
+  It gives one `structural_refactor` with `materiality` 0.0 and `locals_renamed`, showing the
+  variables each side names differently, under the new `SDW-RULE-REFACTOR-LOCALS`, hidden by
+  default like every refactor.
+- **Features beside a real change.** `compare.renamed_apart` compares a feature's values under
+  each side's placeholders, outside the string literals they hold, and drops the delta where they
+  agree. It asks first that every variable both bodies bind wear the same placeholder, which is to
+  say that they agree on the order the two bodies bind them in: where a change bound a variable
+  before the others, or moved an assignment, one body's `item` and the other's wear different
+  placeholders, and a value that then reads the same under them says nothing about what the code
+  does. On the probe, `item > 0` become `value >= 0` gives the comparison and the condition the
+  boundary change alone gives, where before the rename added a changed loop, assignment, and
+  return beside them. A key that changed with the rename, `row['item']` become `entry['value']`,
+  reads another field of the record and is reported, since a literal is a value of its own.
+- **What it costs, measured.** On the 180 development cases and the sixteen judged field analyses,
+  every analysis is byte for byte what it was: the same 468 findings, 451 obligations, and 380
+  cards on the development cases, with recall at 242 of 243 and precision at 58.3%, and the same
+  130 findings, 134 obligations, and 114 cards in the field. Of the 321 changed symbol pairs of
+  the development cases, 195 bind a variable the renaming covers and none is equal under it; of
+  the field's 56, 36 do and none is. So neither corpus holds this shape, and the probe and its
+  neighbours are the fixtures: `tests/unit/test_renamed_locals.py`.
+- **What it costs in time.** The walk is one pass per callable whose inventory holds a binding,
+  dispatched on each node's class, and the replacement is one pass over a string: together about
+  19 ms where extraction of a 3,600-line file takes 300, roughly what the dump beside them costs.
+  Dispatching on the class rather than by `isinstance`, and walking into neither a name nor a
+  literal, took the walk from 38 ms to 14. Over six interleaved runs of `tests/performance`
+  against 0.29.0, five of the six tests read faster and the full deterministic pipeline reads
+  0.88 s against 0.78. Timed ten more times in turn, that one gives a median of 0.91 s against
+  1.00 and a minimum of 0.74 against 0.71: about 4% on the least noisy statistic, against the
+  2.0-second ceiling the test asserts.
+- **What it still cannot tell.** The comparison is per feature, and each side is read under its
+  own order of first binding. A change that both reordered two bindings and moved a condition from
+  one of them to the other would leave that condition reading the same under the placeholders, and
+  the guard above is what keeps it reported: the reorder itself makes the shared variables wear
+  different placeholders, so nothing is dropped. A rename beside a reworded message is neither a
+  rename nor a rewording to the comparison, since each fingerprint sees the other's change, and
+  the message is reported.
+
 ## False findings left for later (2026-12-01, a renamed local and a shared schema)
 
 An outside review of 0.28.1 probed it in deterministic mode on small repositories, and two of its
@@ -557,7 +623,9 @@ nearly riskless by construction.
   bodies are equal under the renaming but not as written. Since nothing but introspection, or the
   message of an `UnboundLocalError`, reads a local's name, recall should hold at 242 of 243. The
   probe becomes a fixture, and so does a rename beside a boundary change in a count, where the
-  change is observable (see the last item).
+  change is observable (see the last item). **Built on 2026-12-02**, as the section above records:
+  no symbol of either corpus was equal under the renaming, so nothing measured moved, and recall
+  held at 242 of 243.
 - **A shared schema's change reads as a response's, and finds no test.** Removing `pending` from
   the `enum` of a component, `Order`, that only `POST /orders`'s request body uses, through
   `$ref: "#/components/schemas/Order"`, gives an `output_contract_change` and no candidate test.

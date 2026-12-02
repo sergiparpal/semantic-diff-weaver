@@ -676,6 +676,16 @@ def _classify_refactor(
             ["Nothing outside the module reads a private constant it removed."],
             "SDW-RULE-REFACTOR-CONSTANTS",
         )
+    if delta.metadata.get("locals_renamed"):
+        return (
+            BehaviorCategory.REFACTOR,
+            "Only the names of the variables a callable binds appear to have changed.",
+            "The same statements run on the same values; only what the body calls the variables "
+            "each call binds anew differs.",
+            0.82,
+            ["Nothing reads the name of a local variable, as introspection can."],
+            "SDW-RULE-REFACTOR-LOCALS",
+        )
     materiality = float(delta.metadata.get("materiality", 0.0))
     if materiality > rules.refactor_materiality_threshold:
         return (

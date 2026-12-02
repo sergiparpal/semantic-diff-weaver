@@ -162,6 +162,11 @@ class SymbolSnapshot:
     # next call binds anew: none for a module's or a class's assignment, or one to a name declared
     # `global` or `nonlocal` (see `extract.local_names`). Empty for a snapshot built without them.
     local: tuple[frozenset[str], ...] = ()
+    # The names its own scope binds that nothing but introspection reads, each mapped to a
+    # placeholder, in the order it first binds them (see `extract.local_renaming`). Empty for any
+    # symbol but a callable, for one that reads its names as data, and for a snapshot built
+    # without them.
+    local_renaming: dict[str, str] = field(default_factory=dict)
     # A module's names its `__all__` lists, sorted: what `import *` binds. Empty for any other
     # symbol, or a module whose top-level code lists none.
     exports: tuple[str, ...] = ()
@@ -195,6 +200,10 @@ class SymbolSnapshot:
     # while the fingerprints differ, the two differ only in how a message is worded. None for a
     # snapshot built without it, which is never read as reworded.
     fingerprint_without_messages: str | None = None
+    # The fingerprint with those names replaced by their placeholders: equal to another's while
+    # the fingerprints differ, the two differ in nothing but what the body calls the variables
+    # each call binds anew. None for a snapshot built without it, which is never read as renamed.
+    fingerprint_without_local_names: str | None = None
     # A callable's exits, at most `MAX_FUNCTION_EXITS` of them, as `function_exits` records them:
     # what each `return` and `raise` of its own code hands back or raises, and the conditions on
     # the path leading there. And how many it has. None for a generator or any other symbol.

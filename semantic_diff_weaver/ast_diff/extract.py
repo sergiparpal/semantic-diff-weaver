@@ -406,16 +406,208 @@ def docstring_span(body: list[ast.stmt]) -> tuple[int, int] | None:
     return docstring.lineno, docstring.end_lineno or docstring.lineno
 
 
-def body_fingerprint(body: list[ast.stmt]) -> str:
+def body_dump(body: list[ast.stmt]) -> str:
+    """The body's syntax as text, its docstring aside: what its fingerprint is the digest of."""
     material = body_without_docstring(body)
-    dump = ast.dump(ast.Module(body=material, type_ignores=[]), include_attributes=False)
+    return ast.dump(ast.Module(body=material, type_ignores=[]), include_attributes=False)
+
+
+def digest_of(dump: str) -> str:
     return hashlib.sha256(dump.encode("utf-8")).hexdigest()
+
+
+def body_fingerprint(body: list[ast.stmt]) -> str:
+    return digest_of(body_dump(body))
 
 
 def node_inventory(body: list[ast.stmt]) -> tuple[tuple[str, int], ...]:
     module = ast.Module(body=body_without_docstring(body), type_ignores=[])
     counts = Counter(type(node).__name__ for node in ast.walk(module))
     return tuple(sorted(counts.items()))
+
+
+# What a body's own variables are renamed to for the comparison that tells a rename from a change:
+# a prefix the analyzed code is not expected to spell, and a body that spells it is compared as it
+# is written (see `local_renaming`).
+LOCAL_PLACEHOLDER = "_sdw_local_"
+
+# The builtins that read a scope's variables as data. A body that mentions one of them may read
+# the name of a variable, so none of its names is renamed.
+INTROSPECTION_NAMES = frozenset({"eval", "exec", "locals", "vars"})
+
+# The nodes that bind a name a body can rename. A body whose inventory holds none of them binds
+# nothing, and is spared the walk `local_renaming` makes.
+BINDING_NODE_NAMES = frozenset(
+    {
+        "AnnAssign",
+        "Assign",
+        "AsyncFor",
+        "AsyncWith",
+        "AugAssign",
+        "For",
+        "NamedExpr",
+        "With",
+        "comprehension",
+    }
+)
+
+# The nodes a scope of its own runs, whose every binding is one `local_renaming` leaves alone.
+_SCOPE_NODES = frozenset(
+    {
+        ast.AsyncFunctionDef,
+        ast.ClassDef,
+        ast.DictComp,
+        ast.FunctionDef,
+        ast.GeneratorExp,
+        ast.Lambda,
+        ast.ListComp,
+        ast.SetComp,
+    }
+)
+# The nodes that bind what they are given to a target, by class, as `_binding_targets` reads them.
+_BINDING_NODES = frozenset(
+    {
+        ast.AnnAssign,
+        ast.Assign,
+        ast.AsyncFor,
+        ast.AugAssign,
+        ast.For,
+        ast.NamedExpr,
+        ast.comprehension,
+        ast.withitem,
+    }
+)
+# The nodes that bind a name another comparison reads, or that declare one as outliving the call.
+_BLOCKING_NODES = frozenset({ast.ExceptHandler, ast.Global, ast.Nonlocal, ast.alias})
+
+# A `Name` of a dumped body, wearing as its `id` what the code calls it (see `body_dump`).
+_DUMPED_NAME = re.compile(r"Name\(id='([^']*)'")
+
+
+def _parameter_nodes(node: ast.AST) -> Iterator[ast.arg]:
+    """Each parameter a callable declares, however a caller passes it."""
+    arguments = getattr(node, "args", None)
+    if not isinstance(arguments, ast.arguments):
+        return
+    yield from arguments.posonlyargs
+    yield from arguments.args
+    yield from arguments.kwonlyargs
+    for single in (arguments.vararg, arguments.kwarg):
+        if single is not None:
+            yield single
+
+
+def _binding_targets(node: ast.AST) -> tuple[ast.expr | None, ...]:
+    """What a statement binds its value to, or nothing for a statement that binds no name."""
+    if isinstance(node, ast.Assign):
+        return tuple(node.targets)
+    if isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+        return (node.target,)
+    if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+        return (node.target,)
+    if isinstance(node, ast.withitem):
+        return (node.optional_vars,)
+    return ()
+
+
+def _target_names(*targets: ast.expr | None) -> Iterator[ast.Name]:
+    """Each plain name a target binds, however the targets nest. An attribute or an item a target
+    sets, `self.total` or `rows[0]`, binds no name of its own."""
+    pending = [target for target in targets if target is not None]
+    while pending:
+        target = pending.pop()
+        if isinstance(target, ast.Name):
+            yield target
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            pending.extend(target.elts)
+        elif isinstance(target, ast.Starred):
+            pending.append(target.value)
+
+
+def local_renaming(node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, str]:
+    """The names a function's own scope binds, each mapped to a placeholder, in the order it first
+    binds them: what its body is compared under, so that renaming a variable reads as the refactor
+    it is (see `fingerprint_without_local_names`).
+
+    Nothing but introspection, or the message of an `UnboundLocalError`, reads the name of a
+    variable each call binds anew, so renaming one changes nothing a caller can see. The names
+    left out are those something else reads or that outlive the call: a parameter, which a caller
+    may pass by name; a name declared `global` or `nonlocal`; one bound by an `import`, by an
+    `except ... as`, or by a nested definition, each of which another comparison reads; and any
+    name a scope inside it binds, such as a nested function's parameter of the same name, where a
+    rename would change which binding the body reads. A body that mentions `eval`, `exec`,
+    `locals`, or `vars`, however it names one, which read names as data, or that holds a `match`,
+    whose patterns bind names this renaming would leave behind, keeps every name it is written
+    with.
+    """
+    bindings: list[tuple[int, int, str]] = []
+    blocked = {parameter.arg for parameter in _parameter_nodes(node)}
+    pending: list[tuple[ast.AST, bool]] = [(statement, True) for statement in node.body]
+    # Dispatched on each node's class rather than by `isinstance`, and a name or a literal, which
+    # the walk meets most of all, holds nothing to walk into: extraction reads every callable of
+    # every changed file, where a walk of its own costs (see `FeatureVisitor.declared`).
+    while pending:
+        current, own = pending.pop()
+        kind = current.__class__
+        if kind is ast.Name:
+            name = current.id  # type: ignore[attr-defined]
+            if name in INTROSPECTION_NAMES or name.startswith(LOCAL_PLACEHOLDER):
+                return {}
+            continue
+        if kind is ast.Constant:
+            continue
+        if kind is ast.Attribute:
+            # `builtins.eval(...)` reads names as data as `eval(...)` does.
+            if current.attr in INTROSPECTION_NAMES:  # type: ignore[attr-defined]
+                return {}
+        if kind in _BINDING_NODES:
+            targets = _binding_targets(current)
+            if own:
+                bindings.extend(
+                    (found.lineno, found.col_offset, found.id) for found in _target_names(*targets)
+                )
+            else:
+                blocked.update(found.id for found in _target_names(*targets))
+        elif kind in _SCOPE_NODES:
+            if kind is not ast.Lambda:
+                held = getattr(current, "name", None)
+                if held is not None:
+                    blocked.add(held)
+            blocked.update(parameter.arg for parameter in _parameter_nodes(current))
+            own = False
+        elif kind in _BLOCKING_NODES:
+            if kind is ast.alias:
+                blocked.add(
+                    (current.asname or current.name).partition(".")[0]  # type: ignore[attr-defined]
+                )
+            elif kind is ast.ExceptHandler:
+                if current.name is not None:  # type: ignore[attr-defined]
+                    blocked.add(current.name)  # type: ignore[attr-defined]
+            else:
+                blocked.update(current.names)  # type: ignore[attr-defined]
+        elif kind is ast.Match:
+            return {}
+        pending.extend((child, own) for child in ast.iter_child_nodes(current))
+    renaming: dict[str, str] = {}
+    for _, _, name in sorted(bindings):
+        if name not in blocked and name not in renaming:
+            renaming[name] = f"{LOCAL_PLACEHOLDER}{len(renaming) + 1}"
+    return renaming
+
+
+def fingerprint_without_local_names(dump: str, renaming: Mapping[str, str]) -> str:
+    """The digest of a dumped body whose own variables wear their placeholders.
+
+    Two bodies with the same digest here differ in nothing but the names they give the variables
+    each call binds anew (see `local_renaming`). The names are replaced where a `Name` wears its
+    `id`, so a string literal that spells one, as a message naming the variable it reports does,
+    keeps it: two bodies whose messages differ differ here too.
+    """
+    return digest_of(
+        _DUMPED_NAME.sub(
+            lambda match: f"Name(id='{renaming.get(match.group(1), match.group(1))}'", dump
+        )
+    )
 
 
 # The endings of an exception class's name, which every builtin exception and warning has: a
@@ -2878,7 +3070,8 @@ def snapshot_symbol(
         running.body = runtime_statements(node.body, type_checking)
         node = running
     body = list(getattr(node, "body", []))
-    fingerprint = body_fingerprint(body)
+    dump = body_dump(body)
+    fingerprint = digest_of(dump)
     inventory = node_inventory(body)
     visitor = FeatureVisitor(node)
     visitor.visit(node)
@@ -2900,6 +3093,8 @@ def snapshot_symbol(
     printed: tuple[FunctionPrint, ...] = ()
     printed_total = 0
     inputs: tuple[InputHint, ...] = ()
+    renaming: dict[str, str] = {}
+    without_local_names: str | None = None
     definitions: tuple[LocalDefinition, ...] = ()
     exports: tuple[str, ...] = ()
     kinds: tuple[tuple[str, str], ...] | None = None
@@ -2928,6 +3123,12 @@ def snapshot_symbol(
         exits, exits_total, definitions = walked.exits, walked.total, walked.definitions
         printed, printed_total = walked.printed, walked.printed_total
         inputs = hints_of(node.name, visitor.hints, makers)
+        # Only a body that binds a name has one to rename, and the dump its fingerprint was made
+        # from is where the renaming is applied.
+        if any(name in BINDING_NODE_NAMES for name, _ in inventory):
+            renaming = local_renaming(node)
+            if renaming:
+                without_local_names = fingerprint_without_local_names(dump, renaming)
         if typing is not None:
             annotated = parameter_typing(node, typing)
             unread = annotations_unread(node, qualified_name, kind, typing)
@@ -2979,6 +3180,8 @@ def snapshot_symbol(
         listing=tuple(visitor.listing),
         items=tuple(visitor.items),
         inputs=inputs,
+        local_renaming=renaming,
+        fingerprint_without_local_names=without_local_names,
         local=tuple(visitor.local),
         exports=exports,
         exits=exits,
