@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **Findings:** a finding on a module's top-level code whose every name is one the change adds,
+  read only by code with a finding of its own, joins the first of those findings. In the Action's
+  field test on claim-ledger's push c595bd1, `EARLIER_SUFFIX = '; ' + join.EARLIER_NOTE` was read
+  only by the new `_taken` and `earlier`, and its obligation asked what they "do with the changed
+  `EARLIER_SUFFIX`", beside their own findings, which said what to test.
+  - **The join.** Its evidence is appended to the finding of the first code that reads one of its
+    names, in its own file first, then in line order, and its obligation goes with it. It runs
+    before the other joins.
+  - **What stays.** A name given a value that lists cases keeps the finding: a tuple, list, set,
+    or dict written out, or `frozenset`, `tuple`, `list`, `set`, or `dict` of one. Each item is a
+    case its readers handle, which their findings do not list, as in push 22f0904's new `LABELS`
+    and `FLAGGED`. So do a name the change did not add, a module finding with other evidence, and
+    a review question.
+  - **Where it changes output.** On the 180 development cases, no benchmark measure changes, and
+    they hold the same 468 findings and 380 cards, and 451 obligations where they held 453. In
+    four of them, a new constant's assignment joins its reader's finding instead of the named
+    finding on the same top-level code: rich's pull request 3845, urllib3's 5083, marshmallow's
+    2799, and packaging's 1457. Of the sixteen judged field analyses, only push c595bd1 changes.
+    They hold 130 findings where they held 131, 133 obligations where they held 134, and 114
+    cards where they held 115.
 - **Documentation:** the GitHub Action runs the deterministic analysis, and now says so.
   `docs/github-action.md` has a section on it: the action declares no credential or model input and
   installs the package without the `anthropic` extra, so an `ANTHROPIC_API_KEY` in the job's

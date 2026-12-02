@@ -25,7 +25,7 @@ from .coverage_map import (
     summarize,
 )
 from .errors import ErrorCode, WeaverError
-from .evidence_scenarios import Change, UnrunLine, changes_by_evidence, contexts_of
+from .evidence_scenarios import Change, Context, UnrunLine, changes_by_evidence, contexts_of
 from .git_diff import (
     ChangedFile,
     DiffCollection,
@@ -919,6 +919,63 @@ def _join_exception_to_raiser(
     return _join_findings(behaviors, obligations, reportable, joined, relink=False)
 
 
+def _join_covered_names_to_reader(
+    behaviors: list[BehaviorChange],
+    obligations: list[TestObligation],
+    reportable: list[_ScoredCandidate],
+    contexts: Mapping[str, Context],
+) -> tuple[list[BehaviorChange], list[TestObligation], list[_ScoredCandidate]]:
+    """A finding on a module's top-level code whose every name is one the change adds, read only
+    by code with a finding of its own, joins the first of those findings.
+
+    That code changed to read the names, and its findings say what it does with them. In the
+    Action's field test on claim-ledger, push c595bd1 added `EARLIER_SUFFIX`, which only the new
+    `_taken` and `earlier` read, and its finding asked what they do "with the changed"
+    `EARLIER_SUFFIX`, beside their own findings, which said what to test. The module finding's
+    evidence is appended to the finding of the first code that reads one of its names, in its own
+    file first, then in line order, and its obligation goes with it. A name given a value that
+    lists cases, a tuple, list, set, or dict written out, keeps the finding: each item is a case
+    its readers handle, which their findings do not list. So does a module finding with evidence
+    besides that assignment, and a review question.
+    """
+    by_node: dict[tuple[str, str], list[BehaviorChange]] = defaultdict(list)
+    for behavior in behaviors:
+        first = behavior.evidence[0]
+        by_node[(first.path, first.symbol or "<module>")].append(behavior)
+    joining = {
+        behavior.id
+        for behavior in behaviors
+        if (context := contexts.get(behavior.id)) is not None
+        and context.covering
+        and len(behavior.evidence) == 1
+        and behavior.presentation is not Presentation.REVIEW_QUESTION
+    }
+    joined: dict[str, str] = {}
+    for behavior in behaviors:
+        if behavior.id not in joining:
+            continue
+        path = behavior.evidence[0].path
+        # Top-level code of another module can read a name: a finding joining in turn takes none.
+        readers = [
+            other
+            for node in contexts[behavior.id].covering
+            for other in by_node.get(node, ())
+            if other.id not in joining
+        ]
+        if readers:
+            target = min(
+                readers,
+                key=lambda other: (
+                    other.evidence[0].path != path,
+                    other.evidence[0].path,
+                    _first_line(other.evidence[0]),
+                    other.evidence[0].symbol or "",
+                ),
+            )
+            joined[behavior.id] = target.id
+    return _join_findings(behaviors, obligations, reportable, joined, relink=False)
+
+
 def _first_line(evidence: Evidence) -> int:
     """The first line of what the evidence shows, on its new side if it has one."""
     lines = evidence.new_lines or evidence.old_lines
@@ -1232,6 +1289,7 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
         changed_lines=changed_lines,
     )
     changes = changes_by_evidence(deltas)
+    finding_contexts = contexts_of(behaviors, changes, call_graph)
     obligations, omitted_obligations = generate_obligations(
         behaviors,
         tests_by_behavior,
@@ -1240,10 +1298,14 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
         interpreted.suggestions,
         coverage_states,
         changes,
-        contexts_of(behaviors, changes, call_graph),
+        finding_contexts,
         unrun_lines=_unrun_lines(coverage, behaviors, deltas, collection),
     )
     coverage_summary = _coverage_summary(coverage, reportable, state, changed_lines)
+    # The contexts name findings as numbered before any join.
+    behaviors, obligations, reportable = _join_covered_names_to_reader(
+        behaviors, obligations, reportable, finding_contexts
+    )
     behaviors, obligations, reportable = _join_unknown_to_named(behaviors, obligations, reportable)
     behaviors, obligations, reportable = _join_declared_to_implementation(
         behaviors, obligations, reportable, changes

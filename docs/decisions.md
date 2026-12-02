@@ -1933,6 +1933,58 @@ them. What they decide is what `_judge` returns.
   `_judge`'s state transition joins its output contract, so the fourteen hold 120 findings where they
   held 121, 125 obligations where they held 126, and 105 cards where they held 106.
 
+## Output-affecting corrections (2026-12-02, a new constant its readers' findings cover)
+
+In the Action's field test on claim-ledger's push c595bd1, `tools/daily_use.py` added
+`EARLIER_SUFFIX = '; ' + join.EARLIER_NOTE`. Only the new `_taken` and `earlier` read it, and each
+had a finding of its own, whose obligation said what to test. Beside them, the module's finding
+asked to "clarify and characterize what `_taken` and `earlier` do with the changed
+`EARLIER_SUFFIX`", a constant that did not exist before the change.
+
+The 2026-11-19 entry left such a module the one obligation that names its readers: every name it
+writes is one the change adds, read only by symbols with findings of their own. Linked to its
+top-level call instead, it asked about code that runs only as the module is imported. The readers'
+findings are a third place for it, and the one that says what the code does with the name.
+
+**The correction** (`service._join_covered_names_to_reader`).
+- **Which findings.** A finding on a module's top-level code whose one piece of evidence is its
+  changed assignments, when every name they write is covered: the change adds it, and only symbols
+  with findings of their own read it (`Context.covered`, now with `Context.covering`, the symbols
+  that read them).
+- **The join.** It joins the finding of the first symbol that reads one of its names, in its own
+  file first, then in line order, as an exception class joins its raiser. Its evidence is appended
+  to that finding, and its obligation goes with it, kept only for another finding it covers. The
+  join runs once the obligations are written and before the other joins, while the findings keep
+  the numbers the call graph's contexts name them by.
+- **A value that lists cases keeps the finding** (`extract.lists_cases`, `SymbolSnapshot.listing`,
+  delta metadata `listed_names`). Such a value is a tuple, list, set, or dict written out with an
+  item, or `frozenset`, `tuple`, `list`, `set`, or `dict` called on one. Each item is a case its
+  readers handle, and their findings do not list the items. In claim-ledger's push 22f0904, the
+  module added `FLAGGED`, the set of patterns a count stands on, and `LABELS`, the tuple of labels
+  a reading by hand may give. Its obligation names the readers of both. A first version of this
+  correction joined it to `misplaced`, the first reader, which left only "Assert what the new
+  `misplaced` returns".
+- **What else stays.** A finding with a name the change did not add, or that a symbol without a
+  finding reads, a module finding with other evidence, and a review question.
+
+**Measured.**
+- **Development cases.** On the 180 development cases, no benchmark measure changes, and they hold
+  the same 468 findings and 380 cards, and 451 obligations where they held 453. In four cases, a
+  new constant's assignment, which used to join the named finding on the same top-level code, joins
+  its reader's finding instead:
+  - rich's pull request 3845: `_id_generator = count(getrandbits(24))` joins `Style.__init__`;
+  - urllib3's 5083: `_CONTENT_LENGTH_RE` and `_CHUNK_SIZE_RE` join `HTTPResponse._init_length`;
+  - marshmallow's 2799: the `TypeVar` `_ProcessorT` joins `Field._normalize_processors`;
+  - packaging's 1457: the sentinel `_UNSET` joins `Specifier.__replace__`.
+
+  In the last two, the obligation that asked what the readers do with the constant goes. In rich's
+  and urllib3's, it stays with the top-level call's finding, which it also covered. None of the
+  four constants lists cases.
+- **Field replay.** Of the sixteen judged field analyses, only push c595bd1 changes:
+  `EARLIER_SUFFIX` joins `earlier`, and its obligation goes. The sixteen hold 130 findings where
+  they held 131, 133 obligations where they held 134, and 114 cards where they held 115. Push
+  22f0904's `FLAGGED` and `LABELS` keep their finding.
+
 ## Output-affecting corrections (2026-11-13, a nested function's obligations)
 
 `SDW-RULE-NESTED` gives a function whose own code reads the same, and whose body changed only as the

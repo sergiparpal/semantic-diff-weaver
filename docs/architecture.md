@@ -94,7 +94,9 @@ key leads where it did. A module's changed top-level names are
 judged each on its own. A name whose value changed only in those texts, an f-string's prose
 included, takes that obligation even beside other changes, quoting the text that changed. A changed
 `__all__` asks what a star import binds. A name the module adds, read only by code with findings of
-its own, takes none, since those findings say what the code does with it. The rest name only their
+its own, takes none, since those findings say what the code does with it, and a module finding all
+of whose names are such joins the first of those findings once the obligations are written, unless
+a name is given a value that lists cases. The rest name only their
 own readers, and names no code reads are asked about apart. Reordered comparisons, assignments, or
 loops change no value and are read
 by their symbol's name; reordered conditions and calls are ordering changes. A changed loop is
@@ -303,31 +305,37 @@ ran (`service._unrun_lines`, `evidence_scenarios.with_unrun_lines`):
   obligation that comes first, when several findings of one symbol each ask for a test of their
   own.
 
-An added callable's obligation lists what its own code
-returns and raises, and every condition on the path to each, which extraction records for every
-callable, with what the local variables those values read are assigned and how the code then
-changes what they name. A private one with something to list keeps that obligation rather than
-joining its callers'. A scenario's texts fit the lengths the obligation's schema allows: a list
-too long for them defines fewer variables, then names fewer paths and outcomes, and any text still
-too long is cut where no code span is open, since an obligation that does not validate fails the
-whole analysis. Once the obligations are written, an unknown finding beside one that names a
-category, on the same symbol, joins it unless it is a review question: its evidence is appended to
-the named finding's, its obligations point to that finding, and findings and obligations are
-numbered again, so a scenario its evidence wrote stays word for word. The named finding keeps its
-summary, confidence, risk, and assumptions, and the summary, the change groups, and the baseline
-comparison read the joined findings. Then a finding on a method that only declares what its class's
-implementations define joins the finding on an implementation the same change touches. Such a
-method is a member of a `Protocol`, or an abstract method, whose body holds nothing but a
-docstring, `...`, `pass`, or a raise of `NotImplementedError`. The implementation is a method of the
-same name on a class that names the declaring class among its bases, or whose name holds the
-declaring class's name. The declaration's evidence is appended to the implementation's finding, and
-its obligations go with it. One with no such implementation stays, and its obligation asks to test
-it through each class that implements it. Last, a finding on an added exception class with nothing
-of its own joins the finding on code that raises it. Such a class names an exception among its
-bases, and its body holds nothing but a docstring, `...`, or `pass`, with no method and no
-decorator. Its evidence is appended to the finding of the first code that raises it, in its own
-file first, then in line order, and its obligation goes with it. That code adds a raise of the
-class, or is a callable the change adds whose outcomes raise it. One that no finding raises stays.
+An added callable's obligation lists what its own code returns and raises, and every condition on
+the path to each, which extraction records for every callable, with what the local variables those
+values read are assigned and how the code then changes what they name. A private one with something
+to list keeps that obligation rather than joining its callers'. A scenario's texts fit the lengths
+the obligation's schema allows: a list too long for them defines fewer variables, then names fewer
+paths and outcomes, and any text still too long is cut where no code span is open, since an
+obligation that does not validate fails the whole analysis. Once the obligations are written, a
+finding on a module's top-level code whose every name is one the change adds, read only by code with
+a finding of its own, joins the first of those findings, in its own file first, then in line order,
+and its obligation goes with it. A name given a value that lists cases keeps the finding: a tuple,
+list, set, or dict written out, or `frozenset`, `tuple`, `list`, `set`, or `dict` of one, whose
+items its readers' findings do not list. So do a module finding with other evidence and a review
+question. This join runs first, while the findings keep the numbers the call graph's contexts name
+them by. Then an unknown finding beside one that names a category, on the same symbol, joins it
+unless it is a review question: its evidence is appended to the named finding's, its obligations
+point to that finding, and findings and obligations are numbered again, so a scenario its evidence
+wrote stays word for word. The named finding keeps its summary, confidence, risk, and assumptions,
+and the summary, the change groups, and the baseline comparison read the joined findings. Then a
+finding on a method that only declares what its class's implementations define joins the finding on
+an implementation the same change touches. Such a method is a member of a `Protocol`, or an abstract
+method, whose body holds nothing but a docstring, `...`, `pass`, or a raise of
+`NotImplementedError`. The implementation is a method of the same name on a class that names the
+declaring class among its bases, or whose name holds the declaring class's name. The declaration's
+evidence is appended to the implementation's finding, and its obligations go with it. One with no
+such implementation stays, and its obligation asks to test it through each class that implements it.
+Last, a finding on an added exception class with nothing of its own joins the finding on code that
+raises it. Such a class names an exception among its bases, and its body holds nothing but a
+docstring, `...`, or `pass`, with no method and no decorator. Its evidence is appended to the
+finding of the first code that raises it, in its own file first, then in line order, and its
+obligation goes with it. That code adds a raise of the class, or is a callable the change adds whose
+outcomes raise it. One that no finding raises stays.
 
 **Candidate tests.** A run measured with per-test contexts also says which test executed each line:
 the coverage.py data file, `.coverage`, that `coverage_map.load_coverage_data` reads beside the
