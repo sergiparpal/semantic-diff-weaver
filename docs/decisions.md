@@ -526,10 +526,10 @@ three obligations, and now reports one refactor with nothing material, which the
 body equal to the old one once the variables it binds wear placeholders is that refactor, and
 each feature compared under the placeholders leaves a real change beside a rename standing alone.
 
-- **What the renaming covers.** `extract.local_renaming` walks a callable's body once and maps the
-  names its own scope binds to `_sdw_local_1`, `_sdw_local_2`, and so on, in the order the body
-  first binds them: the targets of its assignments, loops, context managers, and assignment
-  expressions. Nothing but introspection, or the message of an `UnboundLocalError`, reads such a
+- **What the renaming covers.** `extract.local_renaming` maps the names a callable's own scope
+  binds to `_sdw_local_1`, `_sdw_local_2`, and so on, in the order the body first binds them: the
+  targets of its assignments, loops, context managers, and assignment expressions, which the
+  extraction's own visit of the body gathers as it meets them. Nothing but introspection, or the message of an `UnboundLocalError`, reads such a
   name, so renaming one changes nothing a caller can see.
 - **What it leaves alone.** A parameter, which a caller may pass by name, and which makes a rename
   a signature change. A name declared `global` or `nonlocal`, which outlives the call. A name
@@ -567,15 +567,16 @@ each feature compared under the placeholders leaves a real change beside a renam
   the development cases, 195 bind a variable the renaming covers and none is equal under it; of
   the field's 56, 36 do and none is. So neither corpus holds this shape, and the probe and its
   neighbours are the fixtures: `tests/unit/test_renamed_locals.py`.
-- **What it costs in time.** The walk is one pass per callable whose inventory holds a binding,
-  dispatched on each node's class, and the replacement is one pass over a string: together about
-  19 ms where extraction of a 3,600-line file takes 300, roughly what the dump beside them costs.
-  Dispatching on the class rather than by `isinstance`, and walking into neither a name nor a
-  literal, took the walk from 38 ms to 14. Over six interleaved runs of `tests/performance`
-  against 0.29.0, five of the six tests read faster and the full deterministic pipeline reads
-  0.88 s against 0.78. Timed ten more times in turn, that one gives a median of 0.91 s against
-  1.00 and a minimum of 0.74 against 0.71: about 4% on the least noisy statistic, against the
-  2.0-second ceiling the test asserts.
+- **What it costs in time.** The first version walked every function body a second time, as #172
+  and #179 had before #173 and #180 moved their walks into the visit, and 0.29.1's timing run
+  caught it: the full deterministic pipeline took 0.82 seconds against 0.29.0's 0.78, slower in
+  five of six runs, and made about 9.31 million calls against 8.88 million. Its bindings are now
+  gathered as the extraction's own visit meets them, and only a definition nested in the body is
+  walked apart, for every name it stores. The same fixture makes about 8.99 million calls, 72% of
+  the added ones gone, and a 3,600-line file's extraction 4.08 million against 0.29.0's 4.02 and
+  4.23 before. The renaming of every function in 2,251 files, the standard library, the virtual
+  environment's site-packages, both field repositories, and this package, 38,847 functions of
+  which 17,157 rename a variable, is identical to the first version's, function by function.
 - **What it still cannot tell.** The comparison is per feature, and each side is read under its
   own order of first binding. A change that both reordered two bindings and moved a condition from
   one of them to the other would leave that condition reading the same under the placeholders, and

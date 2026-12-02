@@ -435,22 +435,6 @@ LOCAL_PLACEHOLDER = "_sdw_local_"
 # the name of a variable, so none of its names is renamed.
 INTROSPECTION_NAMES = frozenset({"eval", "exec", "locals", "vars"})
 
-# The nodes that bind a name a body can rename. A body whose inventory holds none of them binds
-# nothing, and is spared the walk `local_renaming` makes.
-BINDING_NODE_NAMES = frozenset(
-    {
-        "AnnAssign",
-        "Assign",
-        "AsyncFor",
-        "AsyncWith",
-        "AugAssign",
-        "For",
-        "NamedExpr",
-        "With",
-        "comprehension",
-    }
-)
-
 # The nodes a scope of its own runs, whose every binding is one `local_renaming` leaves alone.
 _SCOPE_NODES = frozenset(
     {
@@ -464,22 +448,6 @@ _SCOPE_NODES = frozenset(
         ast.SetComp,
     }
 )
-# The nodes that bind what they are given to a target, by class, as `_binding_targets` reads them.
-_BINDING_NODES = frozenset(
-    {
-        ast.AnnAssign,
-        ast.Assign,
-        ast.AsyncFor,
-        ast.AugAssign,
-        ast.For,
-        ast.NamedExpr,
-        ast.comprehension,
-        ast.withitem,
-    }
-)
-# The nodes that bind a name another comparison reads, or that declare one as outliving the call.
-_BLOCKING_NODES = frozenset({ast.ExceptHandler, ast.Global, ast.Nonlocal, ast.alias})
-
 # A `Name` of a dumped body, wearing as its `id` what the code calls it (see `body_dump`).
 _DUMPED_NAME = re.compile(r"Name\(id='([^']*)'")
 
@@ -497,19 +465,6 @@ def _parameter_nodes(node: ast.AST) -> Iterator[ast.arg]:
             yield single
 
 
-def _binding_targets(node: ast.AST) -> tuple[ast.expr | None, ...]:
-    """What a statement binds its value to, or nothing for a statement that binds no name."""
-    if isinstance(node, ast.Assign):
-        return tuple(node.targets)
-    if isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
-        return (node.target,)
-    if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
-        return (node.target,)
-    if isinstance(node, ast.withitem):
-        return (node.optional_vars,)
-    return ()
-
-
 def _target_names(*targets: ast.expr | None) -> Iterator[ast.Name]:
     """Each plain name a target binds, however the targets nest. An attribute or an item a target
     sets, `self.total` or `rows[0]`, binds no name of its own."""
@@ -524,7 +479,25 @@ def _target_names(*targets: ast.expr | None) -> Iterator[ast.Name]:
             pending.append(target.value)
 
 
-def local_renaming(node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, str]:
+# What a dumped body spells when it may read the name of a variable: a call of a builtin that reads
+# names as data, however it names the builtin, or the placeholder itself (see `body_dump`).
+_READS_NAMES = re.compile(
+    r"Name\(id='(?:"
+    + "|".join(sorted(INTROSPECTION_NAMES))
+    + r")'|attr='(?:"
+    + "|".join(sorted(INTROSPECTION_NAMES))
+    + r")'|Name\(id='"
+    + LOCAL_PLACEHOLDER
+)
+
+
+def local_renaming(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    *,
+    visitor: FeatureVisitor | None = None,
+    dump: str | None = None,
+    inventory: tuple[tuple[str, int], ...] | None = None,
+) -> dict[str, str]:
     """The names a function's own scope binds, each mapped to a placeholder, in the order it first
     binds them: what its body is compared under, so that renaming a variable reads as the refactor
     it is (see `fingerprint_without_local_names`).
@@ -539,60 +512,56 @@ def local_renaming(node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, st
     `locals`, or `vars`, however it names one, which read names as data, or that holds a `match`,
     whose patterns bind names this renaming would leave behind, keeps every name it is written
     with.
+
+    The names are those the extraction's own visit of the body gathered (see
+    `FeatureVisitor.bound`), and a definition nested in the body is walked apart, for every name
+    it binds: a walk of its own over every function body slowed the full-service timing fixture by
+    0.04 seconds. Given no visit, dump, or inventory, the body is read for each here.
     """
-    bindings: list[tuple[int, int, str]] = []
-    blocked = {parameter.arg for parameter in _parameter_nodes(node)}
-    pending: list[tuple[ast.AST, bool]] = [(statement, True) for statement in node.body]
-    # Dispatched on each node's class rather than by `isinstance`, and a name or a literal, which
-    # the walk meets most of all, holds nothing to walk into: extraction reads every callable of
-    # every changed file, where a walk of its own costs (see `FeatureVisitor.declared`).
-    while pending:
-        current, own = pending.pop()
-        kind = current.__class__
-        if kind is ast.Name:
-            name = current.id  # type: ignore[attr-defined]
-            if name in INTROSPECTION_NAMES or name.startswith(LOCAL_PLACEHOLDER):
-                return {}
-            continue
-        if kind is ast.Constant:
-            continue
-        if kind is ast.Attribute:
-            # `builtins.eval(...)` reads names as data as `eval(...)` does.
-            if current.attr in INTROSPECTION_NAMES:  # type: ignore[attr-defined]
-                return {}
-        if kind in _BINDING_NODES:
-            targets = _binding_targets(current)
-            if own:
-                bindings.extend(
-                    (found.lineno, found.col_offset, found.id) for found in _target_names(*targets)
-                )
-            else:
-                blocked.update(found.id for found in _target_names(*targets))
-        elif kind in _SCOPE_NODES:
-            if kind is not ast.Lambda:
-                held = getattr(current, "name", None)
-                if held is not None:
-                    blocked.add(held)
-            blocked.update(parameter.arg for parameter in _parameter_nodes(current))
-            own = False
-        elif kind in _BLOCKING_NODES:
-            if kind is ast.alias:
-                blocked.add(
-                    (current.asname or current.name).partition(".")[0]  # type: ignore[attr-defined]
-                )
-            elif kind is ast.ExceptHandler:
-                if current.name is not None:  # type: ignore[attr-defined]
-                    blocked.add(current.name)  # type: ignore[attr-defined]
-            else:
-                blocked.update(current.names)  # type: ignore[attr-defined]
-        elif kind is ast.Match:
-            return {}
-        pending.extend((child, own) for child in ast.iter_child_nodes(current))
+    if visitor is None:
+        visitor = FeatureVisitor(node)
+        visitor.visit(node)
+    if not visitor.bound:
+        return {}
+    body = list(node.body)
+    if inventory is None:
+        inventory = node_inventory(body)
+    if any(name == "Match" for name, _ in inventory):
+        return {}
+    if _READS_NAMES.search(body_dump(body) if dump is None else dump) is not None:
+        return {}
+    kept = {parameter.arg for parameter in _parameter_nodes(node)} | visitor.kept
+    kept |= visitor.declared or set()
+    for nested in visitor.nested:
+        _bound_within(nested, kept)
     renaming: dict[str, str] = {}
-    for _, _, name in sorted(bindings):
-        if name not in blocked and name not in renaming:
+    for _, _, name in sorted(visitor.bound):
+        if name not in kept and name not in renaming:
             renaming[name] = f"{LOCAL_PLACEHOLDER}{len(renaming) + 1}"
     return renaming
+
+
+def _bound_within(node: ast.AST, kept: set[str]) -> None:
+    """Add to `kept` every name a definition nested in a function binds, its own name included:
+    each is a binding the function's renaming leaves alone. Every target an assignment, a loop, a
+    context manager, an assignment expression, or a comprehension binds is a name it stores."""
+    for current in ast.walk(node):
+        kind = current.__class__
+        if kind is ast.Name:
+            if current.ctx.__class__ is ast.Store:  # type: ignore[attr-defined]
+                kept.add(current.id)  # type: ignore[attr-defined]
+        elif kind in _SCOPE_NODES:
+            held = getattr(current, "name", None)
+            if held is not None:
+                kept.add(held)
+            kept.update(parameter.arg for parameter in _parameter_nodes(current))
+        elif kind is ast.alias:
+            kept.add((current.asname or current.name).partition(".")[0])  # type: ignore[attr-defined]
+        elif kind is ast.ExceptHandler:
+            if current.name is not None:  # type: ignore[attr-defined]
+                kept.add(current.name)  # type: ignore[attr-defined]
+        elif kind is ast.Global or kind is ast.Nonlocal:
+            kept.update(current.names)  # type: ignore[attr-defined]
 
 
 def fingerprint_without_local_names(dump: str, renaming: Mapping[str, str]) -> str:
@@ -2767,18 +2736,44 @@ class FeatureVisitor(ast.NodeVisitor):
         # What `hints_of` reads, outside the lambdas it is inside of, how many.
         self.hints = HintNodes()
         self._lambdas = 0
+        # For a function, the names its own scope binds, each with the line and column it is bound
+        # at; the names its renaming leaves as they are, which a lambda or a comprehension inside
+        # it binds, or an `import` or an `except ... as` does; and the definitions nested in it,
+        # which the visit leaves for symbols of their own (see `local_renaming`).
+        self.bound: list[tuple[int, int, str]] = []
+        self.kept: set[str] = set()
+        self.nested: list[ast.AST] = []
+        self._comprehensions = 0
+
+    def _bind(self, *targets: ast.expr | None) -> None:
+        """Gather the names the targets bind: the function's own, or kept where a lambda or a
+        comprehension binds them in a scope of its own."""
+        if self.declared is None:
+            return
+        if self._lambdas or self._comprehensions:
+            self.kept.update(found.id for found in _target_names(*targets))
+        else:
+            self.bound.extend(
+                (found.lineno, found.col_offset, found.id) for found in _target_names(*targets)
+            )
+
+    def _visit_definition(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+    ) -> None:
+        """Visit the root's own body, and keep a definition nested in it for symbols of its own."""
+        if node is self.root:
+            self._visit_root_body(node.body)
+        else:
+            self.nested.append(node)
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        if node is self.root:
-            self._visit_root_body(node.body)
+        self._visit_definition(node)
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-        if node is self.root:
-            self._visit_root_body(node.body)
+        self._visit_definition(node)
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
-        if node is self.root:
-            self._visit_root_body(node.body)
+        self._visit_definition(node)
 
     def visit_Global(self, node: ast.Global) -> None:
         if self.declared is not None:
@@ -2789,6 +2784,8 @@ class FeatureVisitor(ast.NodeVisitor):
             self.declared.update(node.names)
 
     def visit_Lambda(self, node: ast.Lambda) -> None:
+        if self.declared is not None:
+            self.kept.update(parameter.arg for parameter in _parameter_nodes(node))
         self._lambdas += 1
         self.generic_visit(node)
         self._lambdas -= 1
@@ -2796,7 +2793,27 @@ class FeatureVisitor(ast.NodeVisitor):
     def visit_comprehension(self, node: ast.comprehension) -> None:
         if not self._lambdas:
             self.hints.tests.extend(node.ifs)
+        self._bind(node.target)
         self.generic_visit(node)
+
+    def _visit_comprehension_scope(self, node: ast.expr) -> None:
+        self._comprehensions += 1
+        self.generic_visit(node)
+        self._comprehensions -= 1
+
+    def visit_ListComp(self, node: ast.ListComp) -> None:
+        self._visit_comprehension_scope(node)
+
+    def visit_GeneratorExp(self, node: ast.GeneratorExp) -> None:
+        self._visit_comprehension_scope(node)
+
+    def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
+        self._bind(node.target)
+        self.generic_visit(node)
+
+    def visit_alias(self, node: ast.alias) -> None:
+        if self.declared is not None:
+            self.kept.add((node.asname or node.name).partition(".")[0])
 
     def visit_Subscript(self, node: ast.Subscript) -> None:
         if not self._lambdas:
@@ -2809,12 +2826,12 @@ class FeatureVisitor(ast.NodeVisitor):
     def visit_SetComp(self, node: ast.SetComp) -> None:
         if not self._lambdas and isinstance(node.elt, ast.Tuple):
             self.hints.keyed[id(node.elt)] = node.elt
-        self.generic_visit(node)
+        self._visit_comprehension_scope(node)
 
     def visit_DictComp(self, node: ast.DictComp) -> None:
         if not self._lambdas and isinstance(node.key, ast.Tuple):
             self.hints.keyed[id(node.key)] = node.key
-        self.generic_visit(node)
+        self._visit_comprehension_scope(node)
 
     def visit_Set(self, node: ast.Set) -> None:
         if not self._lambdas:
@@ -2876,6 +2893,8 @@ class FeatureVisitor(ast.NodeVisitor):
         if node.type is not None:
             self.texts[id(node.type)] = text
         self.handlers.append((text, node.lineno))
+        if self.declared is not None and node.name is not None:
+            self.kept.add(node.name)
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
@@ -2923,6 +2942,7 @@ class FeatureVisitor(ast.NodeVisitor):
         self.listing.append(lists_cases(value))
         self.items.append(listed_items(value))
         self.local.append(local_names(self.declared, *targets))
+        self._bind(*targets)
 
     def visit_Assign(self, node: ast.Assign) -> None:
         if isinstance(node.value, ast.Tuple):
@@ -2965,6 +2985,7 @@ class FeatureVisitor(ast.NodeVisitor):
             node.target,
             node.iter,
         )
+        self._bind(node.target)
         self.generic_visit(node)
 
     def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
@@ -2974,6 +2995,7 @@ class FeatureVisitor(ast.NodeVisitor):
             node.target,
             node.iter,
         )
+        self._bind(node.target)
         self.generic_visit(node)
 
     def visit_While(self, node: ast.While) -> None:
@@ -2988,11 +3010,13 @@ class FeatureVisitor(ast.NodeVisitor):
     def visit_With(self, node: ast.With) -> None:
         names = ", ".join(unparse_redacted(item.context_expr, 150) for item in node.items)
         self._record_context(names, node.lineno)
+        self._bind(*(item.optional_vars for item in node.items))
         self.generic_visit(node)
 
     def visit_AsyncWith(self, node: ast.AsyncWith) -> None:
         names = ", ".join(unparse_redacted(item.context_expr, 150) for item in node.items)
         self._record_context(names, node.lineno)
+        self._bind(*(item.optional_vars for item in node.items))
         self.generic_visit(node)
 
 
@@ -3125,8 +3149,8 @@ def snapshot_symbol(
         inputs = hints_of(node.name, visitor.hints, makers)
         # Only a body that binds a name has one to rename, and the dump its fingerprint was made
         # from is where the renaming is applied.
-        if any(name in BINDING_NODE_NAMES for name, _ in inventory):
-            renaming = local_renaming(node)
+        if visitor.bound:
+            renaming = local_renaming(node, visitor=visitor, dump=dump, inventory=inventory)
             if renaming:
                 without_local_names = fingerprint_without_local_names(dump, renaming)
         if typing is not None:
