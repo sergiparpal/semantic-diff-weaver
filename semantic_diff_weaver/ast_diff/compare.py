@@ -6,6 +6,7 @@ import builtins
 import re
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Sequence
+from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import Any, TypeVar
 
@@ -207,6 +208,66 @@ def make_structural_delta(
 
 def feature_texts(snapshot: SymbolSnapshot, feature: str) -> list[str]:
     return [text for text, _ in snapshot.features[feature]]
+
+
+@lru_cache(maxsize=512)
+def _renaming_pattern(names: tuple[str, ...]) -> re.Pattern[str]:
+    return re.compile(r"\b(?:" + "|".join(re.escape(name) for name in names) + r")\b")
+
+
+# A string literal a feature's text holds, which the renaming leaves as it is: prose that spells a
+# variable's name does not read it, and a key that spells one is a value of its own, so two texts
+# whose literals differ differ under the placeholders too.
+_QUOTED_TEXT = re.compile(r"'(?:[^'\\]|\\.)*'" + r'|"(?:[^"\\]|\\.)*"')
+
+
+def _under_placeholders(snapshot: SymbolSnapshot, feature: str) -> list[str]:
+    """A feature's values with the variables the body binds replaced by their placeholders,
+    outside the string literals the values hold (see `extract.local_renaming`)."""
+    pattern = _renaming_pattern(tuple(snapshot.local_renaming))
+    renaming = snapshot.local_renaming
+
+    def renamed(text: str) -> str:
+        return pattern.sub(lambda match: renaming[match.group(0)], text)
+
+    def under(text: str) -> str:
+        parts: list[str] = []
+        read = 0
+        for quoted in _QUOTED_TEXT.finditer(text):
+            parts.append(renamed(text[read : quoted.start()]))
+            parts.append(quoted.group(0))
+            read = quoted.end()
+        parts.append(renamed(text[read:]))
+        return "".join(parts)
+
+    return [under(text) for text in feature_texts(snapshot, feature)]
+
+
+def renamed_apart(old: SymbolSnapshot, new: SymbolSnapshot, feature: str) -> bool:
+    """Whether a feature's values differ in nothing but the names the two bodies give their own
+    variables: `total += item` beside `total += value`, where `item` became `value`.
+
+    Each side is read under its own placeholders, so that a real change beside a rename stands
+    alone: `item > 0` become `value >= 0` leaves the comparison changed, and the loop and the
+    assignment around it as they were.
+
+    Every variable both bodies bind must wear the same placeholder, which is to say that they
+    agree on the order the two bodies bind them in. Where a change bound a variable before the
+    others, or moved an assignment, one body's `item` and the other's wear different placeholders,
+    and a value that then reads the same under them says nothing about what the code does: the
+    values are compared as they are written.
+    """
+    if not old.local_renaming or not new.local_renaming:
+        return False
+    if old.local_renaming == new.local_renaming:
+        return False
+    if any(
+        placeholder != new.local_renaming[name]
+        for name, placeholder in old.local_renaming.items()
+        if name in new.local_renaming
+    ):
+        return False
+    return _under_placeholders(old, feature) == _under_placeholders(new, feature)
 
 
 def suppress_redundant_deltas(deltas: list[StructuralDelta]) -> list[StructuralDelta]:
@@ -421,6 +482,9 @@ def _append_call_delta(
     old_names = feature_texts(old, "calls")
     new_names = feature_texts(new, "calls")
     if old_names == new_names:
+        return
+    if renamed_apart(old, new, "calls"):
+        # The same calls, passing the same variables under new names.
         return
     kind = "call_order_change" if sorted(old_names) == sorted(new_names) else "call_change"
     removed, added = _changed_sides(old_names, new_names)
@@ -905,6 +969,9 @@ def _append_feature_deltas(
         new_values = feature_texts(new, feature)
         if old_values == new_values:
             continue
+        if renamed_apart(old, new, feature):
+            # Only what the body calls its own variables differs here.
+            continue
         effective_kind = (
             "condition_order_change"
             if feature == "conditions" and sorted(old_values) == sorted(new_values)
@@ -949,6 +1016,36 @@ def is_reworded(old: SymbolSnapshot, new: SymbolSnapshot) -> bool:
         and old.fingerprint_without_messages is not None
         and old.fingerprint_without_messages == new.fingerprint_without_messages
     )
+
+
+def only_locals_renamed(old: SymbolSnapshot, new: SymbolSnapshot) -> bool:
+    """Whether two bodies differ in nothing but the names they give the variables they bind.
+
+    `item` renamed to `value` throughout a function spells its every comparison, condition, loop,
+    and assignment anew, and changes nothing a caller can see: nothing but introspection, or the
+    message of an `UnboundLocalError`, reads such a name (see `extract.local_renaming`). A renamed
+    parameter is a signature change, since a caller may pass it by name, and is no rename of this
+    kind; neither is one beside a changed decorator, which reads the body it wraps.
+    """
+    return (
+        old.fingerprint != new.fingerprint
+        and old.signature == new.signature
+        and old.decorators == new.decorators
+        and old.fingerprint_without_local_names is not None
+        and old.fingerprint_without_local_names == new.fingerprint_without_local_names
+    )
+
+
+def renamed_locals(old: SymbolSnapshot, new: SymbolSnapshot) -> tuple[list[str], list[str]]:
+    """The variables the two bodies name differently, as each side spells them, paired in the
+    order the old body binds them."""
+    after = {placeholder: name for name, placeholder in new.local_renaming.items()}
+    pairs = [
+        (before, after[placeholder])
+        for before, placeholder in old.local_renaming.items()
+        if placeholder in after and after[placeholder] != before
+    ]
+    return [before for before, _ in pairs], [renamed for _, renamed in pairs]
 
 
 def is_redescribed(old: SymbolSnapshot, new: SymbolSnapshot) -> bool:
@@ -1181,6 +1278,19 @@ def _refactor_without_behavior(
             ", ".join(sorted(new.constants.keys() - old.constants.keys())) or None,
             materiality=0.0,
             constants_only=True,
+        )
+    if only_locals_renamed(old, new):
+        before, after = renamed_locals(old, new)
+        return make_structural_delta(
+            path,
+            old,
+            new,
+            hunk_id,
+            "structural_refactor",
+            ", ".join(before) or None,
+            ", ".join(after) or None,
+            materiality=0.0,
+            locals_renamed=True,
         )
     return None
 

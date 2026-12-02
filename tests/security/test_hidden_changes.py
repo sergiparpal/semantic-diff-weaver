@@ -352,3 +352,78 @@ def test_a_credential_past_the_cut_neither_shows_nor_moves_the_digest() -> None:
     assert texts[0] == texts[1]
     assert "…#" in texts[0]
     assert not any(token[4:] in text for token in tokens for text in texts)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "name", "reported"),
+    [
+        pytest.param(
+            "def route(request):\n    handler = request.handler\n    return eval('handler')\n",
+            "def route(request):\n    target = request.handler\n    return eval('handler')\n",
+            "route",
+            "assignment_change",
+            id="a-name-read-as-data",
+        ),
+        pytest.param(
+            "def allow(row):\n"
+            "    user = row\n"
+            "    if user['is_admin']:\n"
+            "        return True\n"
+            "    return False\n",
+            "def allow(row):\n"
+            "    account = row\n"
+            "    if account['is_staff']:\n"
+            "        return True\n"
+            "    return False\n",
+            "allow",
+            "condition_change",
+            id="a-key-renamed-with-the-variable",
+        ),
+        pytest.param(
+            "def pick(rows):\n"
+            "    item = rows[0]\n"
+            "    chosen = lambda item: item\n"
+            "    return chosen(rows[1])\n",
+            "def pick(rows):\n"
+            "    value = rows[0]\n"
+            "    chosen = lambda item: value\n"
+            "    return chosen(rows[1])\n",
+            "pick",
+            "assignment_change",
+            id="a-binding-a-nested-scope-shadows",
+        ),
+        pytest.param(
+            "def grant(user):\n"
+            "    allowed = user.roles\n"
+            "\n"
+            "    def widen():\n"
+            "        global allowed\n"
+            "        allowed = ['admin']\n"
+            "\n"
+            "    widen()\n"
+            "    return allowed\n",
+            "def grant(user):\n"
+            "    granted = user.roles\n"
+            "\n"
+            "    def widen():\n"
+            "        global allowed\n"
+            "        allowed = ['admin']\n"
+            "\n"
+            "    widen()\n"
+            "    return granted\n",
+            "grant",
+            "assignment_change",
+            id="a-name-that-outlives-the-call",
+        ),
+    ],
+)
+def test_a_change_beside_a_rename_is_no_rename(
+    old: str, new: str, name: str, reported: str
+) -> None:
+    """A rename of a variable a call binds anew is a refactor with nothing material. These are
+    changes that run differently, written to pass for one: a name read as data, a record's key
+    renamed with the variable that reads it, a binding a nested scope shadows, and one a nested
+    `global` keeps alive."""
+    deltas = _compare(old, new, name)
+    assert not any(item.metadata.get("locals_renamed") for item in deltas)
+    assert reported in [item.kind for item in deltas]

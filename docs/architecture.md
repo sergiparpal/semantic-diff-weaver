@@ -38,8 +38,16 @@ set aside and its `else` kept, where the file binds `TYPE_CHECKING` to typing's 
 nothing in it can rebind the name. A module whose other statements are the same is a refactor
 when its imports changed in step with the code using them — each name it newly imports read in
 the file, each name it stops importing mentioned nowhere — and so is a body that differs only in
-the prose of the messages it raises. So is a callable whose parameters' annotations alone
-changed, where nothing it is decorated with or defined in can read them and each changed one is
+the prose of the messages it raises, or in the names it gives the variables each call binds anew.
+Those names are renamed to placeholders, in the order the body first binds them, and the body is
+fingerprinted again under them: a parameter, which a caller may pass by name, a name declared
+`global` or `nonlocal`, one bound by an `import`, an `except ... as`, or a nested definition, and
+any name a scope inside the body binds keep what they are called, and a body that reads its names
+as data through `eval`, `exec`, `locals`, or `vars` is compared as it is written. Each feature is
+compared under the placeholders too, where both bodies bind their shared variables in the same
+order, so that a real change beside a rename stands alone: a boundary moved as `item` became
+`value` leaves the comparison changed and the loop and the assignment around it as they were. So
+is a callable whose parameters' annotations alone changed, where nothing it is decorated with or defined in can read them and each changed one is
 deferred or evaluates only the standard typing vocabulary; a module or a class without
 decorators, keywords, or bases from elsewhere whose annotations or type variables alone changed;
 and a module whose `__version__` string alone did. The

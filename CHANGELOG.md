@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **Findings:** renaming a variable a function binds is a refactor with nothing material, and a
+  real change beside such a rename stands alone. An outside review of 0.28.1 renamed `item` to
+  `value` throughout a function that sums the positive items of a list, and the analysis reported
+  a changed boundary at 0.897 and a changed output contract at 0.76, with three obligations, where
+  nothing a caller can see had changed.
+  - **The renaming.** A callable's body is fingerprinted again with the names its own scope binds
+    replaced by placeholders, in the order it first binds them. A parameter keeps its name, since
+    a caller may pass it by name and a rename there is a signature change, as do a name declared
+    `global` or `nonlocal`, one bound by an `import`, an `except ... as`, or a nested definition,
+    and any name a scope inside the body binds. A body that mentions `eval`, `exec`, `locals`, or
+    `vars`, or that holds a `match`, is compared as it is written.
+  - **The finding.** One `structural_refactor` with `materiality` 0.0, naming the variables each
+    side calls differently, under the new `SDW-RULE-REFACTOR-LOCALS`: hidden by default, like
+    every refactor, and reported as an omission.
+  - **Beside a real change.** Each feature is compared under the placeholders as well, where both
+    bodies bind their shared variables in the same order. `item > 0` become `value >= 0` now gives
+    what the boundary change alone gives, where before the rename added a changed loop,
+    assignment, and return beside it. A string literal keeps its text, so a key that changed with
+    the rename, or a message that names the variable it reports, is still reported.
+  - **Where it changes output.** Nowhere that is measured: on the 180 development cases and the
+    sixteen judged field analyses every analysis is byte for byte what it was, with the same 468
+    findings, 451 obligations, and 380 cards and recall at 242 of 243. Of the development cases'
+    321 changed symbol pairs, 195 bind a variable the renaming covers and none is equal under it.
+    Schema 1.5 and every golden are unchanged.
+
 - **Tests:** a Claude Code skill eval grader failed a right answer in the 0.29.0 run, and now
   passes it. In `unverified-candidates`, the pattern of `says-unverified` took "never run" but
   missed "the tool never ran the test", and now also matches "ran", as a whole word, after the same
