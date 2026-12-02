@@ -27,7 +27,11 @@ def test_a_module_variable_s_obligation_names_the_code_that_reads_it(repo_factor
     assert obligation["title"] == (
         "Clarify and characterize what `select` does with the changed `ROOTS`"
     )
-    assert obligation["when"] == "`select` is called with input the changed value decides"
+    # The item `ROOTS` gained is a case `select` handles, which a test passes.
+    assert obligation["when"] == (
+        "`select` is called with input the changed value decides, including each value `ROOTS` "
+        "gained, `'tools'`"
+    )
 
 
 def test_without_a_call_graph_the_variable_s_readers_stay_unnamed(repo_factory) -> None:

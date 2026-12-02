@@ -1190,7 +1190,7 @@
         "then": "Its outcome with the new value is asserted",
         "title": "Clarify and characterize the code that reads `ROOTS`",
         "type": "review",
-        "when": "Code that reads the new value runs"
+        "when": "Code that reads the new value runs, including each value `ROOTS` gained, `'reports'`"
       }
     ],
     "test_selection": {

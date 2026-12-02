@@ -338,7 +338,12 @@ def test_an_added_function_s_obligation_lists_each_outcome_on_its_branch() -> No
         "more case, or returns `{'on': record['on'], 'dish': record['dish']}` otherwise; "
         "`record` is `state.get('last_change')`"
     )
-    assert when == "`last_change` is called once for each outcome"
+    # What its tests decide by a field's absence or type: a record a test passes without them.
+    assert when == (
+        "`last_change` is called once for each outcome, including a case where "
+        "`record.get('dish')` is missing or `None`; and a case where `record.get('on')` is missing "
+        "or of another type"
+    )
     assert then == "Each outcome is asserted for the input leading to it"
 
 

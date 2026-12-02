@@ -618,6 +618,39 @@ def _listed_names(old: SymbolSnapshot, new: SymbolSnapshot) -> list[str]:
     return sorted(listed)
 
 
+def _gained_items(old: SymbolSnapshot, new: SymbolSnapshot) -> list[list[Any]]:
+    """For each variable that a changed assignment of the new side gives a value listing cases
+    (see `extract.listed_items`), the items no assignment of the old side gave it: at most
+    `MAX_CHANGED_VALUES` of them, how many, and whether the old side wrote the variable at all.
+    A name of Python's own, as `__all__` or `__slots__`, has none. None for a snapshot built
+    without that record."""
+    values = new.features["assignments"]
+    if not len(values) == len(new.assigned) == len(new.items):
+        return []
+    if not len(old.features["assignments"]) == len(old.assigned) == len(old.items):
+        return []
+    before: dict[str, set[str]] = {}
+    for written, items in zip(old.assigned, old.items, strict=True):
+        for name in written:
+            before.setdefault(name, set()).update(items)
+    remaining = Counter(
+        zip((text for text, _ in old.features["assignments"]), old.assigned, strict=True)
+    )
+    found: list[list[Any]] = []
+    for (text, _), written, items in zip(values, new.assigned, new.items, strict=True):
+        if remaining[(text, written)]:
+            remaining[(text, written)] -= 1
+            continue
+        for name in sorted(written):
+            if name.startswith("__") and name.endswith("__"):
+                # Python's own names: `__all__` has its scenario, `__slots__` lists no case.
+                continue
+            gained = [item for item in dict.fromkeys(items) if item not in before.get(name, ())]
+            if gained:
+                found.append([name, gained[:MAX_CHANGED_VALUES], len(gained), name in before])
+    return found
+
+
 def _changed_assignments(
     snapshot: SymbolSnapshot, other: SymbolSnapshot
 ) -> list[tuple[frozenset[str], tuple[str, tuple[str, ...]]]]:
@@ -776,6 +809,9 @@ def _assignment_metadata(old: SymbolSnapshot, new: SymbolSnapshot) -> dict[str, 
     listed = _listed_names(old, new)
     if listed:
         metadata["listed_names"] = listed
+    gained = _gained_items(old, new)
+    if gained:
+        metadata["gained_items"] = gained
     rekeyed = _rekeyed_values(old, new)
     if rekeyed:
         metadata["rekeyed"] = rekeyed[:MAX_CHANGED_VALUES]
