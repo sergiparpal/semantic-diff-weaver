@@ -1985,6 +1985,52 @@ findings are a third place for it, and the one that says what the code does with
   they held 131, 133 obligations where they held 134, and 114 cards where they held 115. Push
   22f0904's `FLAGGED` and `LABELS` keep their finding.
 
+## Output-affecting corrections (2026-12-02, what a new command prints)
+
+In the Action's field test on claim-ledger, five added callables printed what they did:
+- **Two commands.** `misplaced` (push 22f0904) and `earlier` (push c595bd1) each printed a report
+  and returned `0`, the exit status. Each obligation asked to assert what it returns: "it returns
+  `0`".
+- **Three helpers.** `_calibrate` (22f0904), `_by_configuration` (push 32ab858), and `_set_against`
+  (c595bd1) returned nothing and only printed. Two obligations asked what the caller "returns,
+  raises, or leaves". `_set_against` joined `earlier`'s obligation, which did not name it.
+
+An added callable's obligation read its outcomes alone, what its own code returns and raises
+(2026-11-14, an added callable's outcomes). A command's exit status tells no case from another, and
+what it prints is what a test of it checks.
+
+**The correction.**
+- **What extraction records** (`extract.callable_exits`, `SymbolSnapshot.printed` and
+  `printed_total`, an added callable's delta metadata `printed`). It records each call of the
+  callable's own code that prints:
+  - `print`, with what it prints, its arguments;
+  - `sys.stdout.write` or `sys.stderr.write`, with what it writes.
+
+  Each comes with the conditions on its path, as an exit does. At most `MAX_FUNCTION_PRINTS`, 12,
+  are kept, and all are counted. A generator records none, and nested code is code of its own.
+- **When its outcomes say little** (`evidence_scenarios.says_little`). It has none, as one that
+  returns only `None` has, or it returns one constant: a number, `True`, `False`, `None`, or a
+  string.
+- **The obligation.** Such a callable that prints is asserted by what it prints. "Assert what the
+  new `earlier` prints" lists each line it prints, with its conditions, and the constant it
+  returns. It asks that what it prints be asserted line by line, not only what it returns.
+  - **A private helper with callers** is exercised through them, and what it prints is asserted
+    through the first.
+  - **It keeps its own obligation** rather than joining its caller's (`weakly_anchored`).
+  - **A list too long for the text** names fewer lines, then says how many conditions a long path
+    has.
+- **What stays.** A callable whose outcomes tell cases apart keeps the obligation that lists them,
+  whether it prints or not. In push 6c00f52, claim-ledger's `main`, `ship`, and `verify` print and
+  return different values.
+
+**Measured.**
+- **Development cases.** On the 180 development cases, nothing changes, since none of their added
+  callables prints.
+- **Field replay.** Of the sixteen judged field analyses, three change, through exactly those five
+  findings. `misplaced` and `earlier` are asserted by what they print, and the three helpers list
+  what they print. `_set_against` takes an obligation of its own, so the sixteen hold 134
+  obligations where they held 133. Their 130 findings and 114 cards stay.
+
 ## Output-affecting corrections (2026-11-13, a nested function's obligations)
 
 `SDW-RULE-NESTED` gives a function whose own code reads the same, and whose body changed only as the

@@ -13,6 +13,9 @@ from ..models import LineRange
 ExitCondition = tuple[str, str]
 ExitPath = tuple[ExitCondition, ...]
 FunctionExit = tuple[str, str, ExitPath]
+# A line a callable's own code prints, as `callable_exits` records it: what it prints as code,
+# empty for an empty line, and the conditions on the path to the call, as an exit's.
+FunctionPrint = tuple[str, ExitPath]
 # A local variable an exit's value reads, as `callable_exits` records it: its name, each of its
 # assignments in the callable's own code, in order, and how many it has; and each statement of
 # that code that then changes the object it names in place, and how many. An assignment is how
@@ -182,6 +185,11 @@ class SymbolSnapshot:
     # the path leading there. And how many it has. None for a generator or any other symbol.
     exits: tuple[FunctionExit, ...] = ()
     exits_total: int = 0
+    # What a callable's own code prints, at most `MAX_FUNCTION_PRINTS` of the calls that do, each
+    # with the conditions on its path, and how many there are: `print(...)`, and
+    # `sys.stdout.write(...)` or `sys.stderr.write(...)`. None for a generator or any other symbol.
+    printed: tuple[FunctionPrint, ...] = ()
+    printed_total: int = 0
     # Each value its own code returns that calls through a table of callables written in place,
     # by its text in `features["returns"]`, with that table (see `extract.dispatch_table`).
     dispatches: dict[str, DispatchTable] = field(default_factory=dict)
