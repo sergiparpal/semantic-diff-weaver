@@ -573,6 +573,18 @@ needs the index of uses the entry below describes; the scenario now says that it
   for, and a delta outside it — a configuration file's, a document that could not be parsed, or a
   kind added to `compare.py` later — falls through to `taxonomy.py` as before, so a new kind is
   reported, if generically, until it is written for.
+- **What it costs in time, and how the timing misled.** Nothing: the one pass the pipeline gains,
+  `schema_changes_by_evidence` over the deltas, is a kind test per delta and takes 0.003
+  milliseconds over the 100 deltas of `test_full_deterministic_pipeline_near_default_limits`,
+  whose analysis reads 0.3906 seconds with it and 0.3941 without, in one process and ten times
+  each. `scripts/time_performance.py --runs 10 new=. old=<0.29.1>` nevertheless read the full
+  pipeline 0.12 seconds slower, and the selection of tests, which this change cannot touch, 0.13
+  slower; with the two trees' order swapped the selection read 0.13 **faster**, and three of the
+  six tests changed sign. Timed as two `git archive` trees instead, one with this change and one
+  without, every test is equal or within 0.02 seconds, and each reads a quarter faster than it did
+  from the working tree: 0.82 seconds for the full pipeline against 1.10. So a release's timing run
+  compares two archived trees, as `scripts/time_performance.py`'s own example does with a detached
+  worktree, and never the working tree against one of them.
 
 ## A rename of a function's own variables (2026-12-02)
 
