@@ -850,7 +850,7 @@ def _flat(text: str | None) -> str:
     return " ".join(CUT_DIGEST.sub("", text or "").split())
 
 
-def _quote(text: str | None, limit: int = MAX_QUOTE_CHARS) -> str:
+def quote(text: str | None, limit: int = MAX_QUOTE_CHARS) -> str:
     """A fragment of evidence as a code span, its whitespace collapsed and its length bounded."""
     shown = _flat(text)
     if len(shown) > limit:
@@ -858,14 +858,14 @@ def _quote(text: str | None, limit: int = MAX_QUOTE_CHARS) -> str:
     return code_span(shown or "∅")
 
 
-def _quote_pair(before: str, after: str, limit: int = MAX_QUOTE_CHARS) -> tuple[str, str]:
+def quote_pair(before: str, after: str, limit: int = MAX_QUOTE_CHARS) -> tuple[str, str]:
     """Two versions of one value, each cut around where they differ when either is too long.
 
     Cut at the end alone, a long `__all__` that gained a name read the same on both sides.
     """
     old, new = _flat(before), _flat(after)
     if max(len(old), len(new)) <= limit:
-        return _quote(old, limit), _quote(new, limit)
+        return quote(old, limit), quote(new, limit)
     shortest = min(len(old), len(new))
     prefix = 0
     while prefix < shortest and old[prefix] == new[prefix]:
@@ -880,7 +880,7 @@ def _quote_pair(before: str, after: str, limit: int = MAX_QUOTE_CHARS) -> tuple[
         end = len(text) - kept_suffix
         return f"{'…' if start else ''}{text[start:end]}{'…' if kept_suffix else ''}"
 
-    return _quote(around(old), limit), _quote(around(new), limit)
+    return quote(around(old), limit), quote(around(new), limit)
 
 
 def _series(items: Sequence[str]) -> str:
@@ -889,10 +889,10 @@ def _series(items: Sequence[str]) -> str:
     return f"{', '.join(items[:-1])}, and {items[-1]}"
 
 
-def _quotes(values: Sequence[str], total: int) -> str:
+def quotes(values: Sequence[str], total: int) -> str:
     """Up to `MAX_QUOTED_VALUES` distinct values, and how many more there are."""
     distinct = list(dict.fromkeys(values))
-    shown = [_quote(value) for value in distinct[:MAX_QUOTED_VALUES]]
+    shown = [quote(value) for value in distinct[:MAX_QUOTED_VALUES]]
     more = max(0, total - len(values)) + len(distinct) - len(shown)
     if more > 0:
         shown.append(f"{more} more")
@@ -935,7 +935,7 @@ def _unrun_clause(lines: Sequence[UnrunLine], quoted: int) -> str:
     clause = f"no test ran the changed {'line' if len(lines) == 1 else 'lines'} {places}"
     if not quoted:
         return clause
-    shown = [_quote(line.text, MAX_UNRUN_LINE_CHARS) for line in lines[:quoted]]
+    shown = [quote(line.text, MAX_UNRUN_LINE_CHARS) for line in lines[:quoted]]
     if len(lines) > quoted:
         shown.append(f"{len(lines) - quoted} more")
     return f"{clause}: {_series(shown)}"
@@ -953,33 +953,33 @@ def _line_numbers(numbers: Sequence[int]) -> str:
 
 
 def _raise_values(values: Sequence[str], total: int) -> str:
-    """What a raise change names, as `_quotes` names it, but a bare `raise` as what it does:
+    """What a raise change names, as `quotes` names it, but a bare `raise` as what it does:
     it raises again what its handler caught."""
     named = [value for value in values if value != BARE_RAISE]
     if len(named) == len(values):
-        return _quotes(values, total)
+        return quotes(values, total)
     rest = total - (len(values) - len(named))
     if rest <= 0:
         return RAISED_AGAIN
-    return f"{_quotes(named, rest)}, and {RAISED_AGAIN}"
+    return f"{quotes(named, rest)}, and {RAISED_AGAIN}"
 
 
 def _callers_within(callers: Sequence[str], room: int) -> str:
-    """The callers as `_quotes` names them, or the first and how many more where that takes more
+    """The callers as `quotes` names them, or the first and how many more where that takes more
     than `room` characters: a title holds less than a `given` does."""
-    named = _quotes(callers, len(callers))
+    named = quotes(callers, len(callers))
     if len(named) > room and len(callers) > 1:
-        return f"{_quote(callers[0])} and {len(callers) - 1} more"
+        return f"{quote(callers[0])} and {len(callers) - 1} more"
     return named
 
 
 def _subject(evidence: Evidence) -> str:
     symbol = evidence.symbol or "<module>"
     if symbol == "<module>":
-        return f"the top-level code of {_quote(evidence.path)}"
+        return f"the top-level code of {quote(evidence.path)}"
     if symbol.startswith("<"):
-        return _quote(evidence.path)
-    return _quote(symbol)
+        return quote(evidence.path)
+    return quote(symbol)
 
 
 def _sentence(text: str) -> str:
@@ -999,7 +999,7 @@ def _called(subject: str, evidence: Evidence) -> str:
     symbol = evidence.symbol or ""
     owner, _, name = symbol.rpartition(".")
     if name == "__init__" and owner:
-        return f"{_quote(owner)} is instantiated"
+        return f"{quote(owner)} is instantiated"
     return f"{subject} is called"
 
 
@@ -1030,7 +1030,7 @@ def _rekeyed_text(subject: str, rekeyed: Rekeyed) -> str:
     """What one changed assignment of a dict literal changed in it, key by key: the keys added,
     removed, and changed, each as code reads it."""
     told = [
-        f"{_quotes(rekeyed.paths(paths), total)} {verb}"
+        f"{quotes(rekeyed.paths(paths), total)} {verb}"
         for paths, total, verb in (
             (rekeyed.added, rekeyed.added_total, "added"),
             (rekeyed.removed, rekeyed.removed_total, "removed"),
@@ -1040,13 +1040,13 @@ def _rekeyed_text(subject: str, rekeyed: Rekeyed) -> str:
     ]
     # Each part may name two keys already, `a` and `b` added: a semicolon sets them apart.
     parts = told[0] if len(told) == 1 else "; ".join(told)
-    return f"{subject} now assigns {_quote(rekeyed.target)} with {parts}"
+    return f"{subject} now assigns {quote(rekeyed.target)} with {parts}"
 
 
 def _what_changed(subject: str, evidence: Evidence, change: Change) -> str:
     """`subject` now does what the change added, where it did what the change removed."""
     verb = _VERBS[change.kind]
-    named = _raise_values if change.kind == "raise_change" else _quotes
+    named = _raise_values if change.kind == "raise_change" else quotes
     if (change.removed_total, change.added_total) == (1, 1) and len(change.rekeyed) == 1:
         # One dict literal assigned anew: the keys say what changed in it, where a quote of the
         # value as far as recorded need not reach that.
@@ -1061,10 +1061,10 @@ def _what_changed(subject: str, evidence: Evidence, change: Change) -> str:
             # Each side is recorded only so far, and the two differ past it: quoted around where
             # they differ, both read the same.
             return (
-                f"{subject} now {verb.now} {_quote(change.added[0])} (it differs from what it "
+                f"{subject} now {verb.now} {quote(change.added[0])} (it differs from what it "
                 f"{verb.before} only past the part shown)"
             )
-        removed, added = _quote_pair(change.removed[0], change.added[0])
+        removed, added = quote_pair(change.removed[0], change.added[0])
     else:
         added = named(change.added, change.added_total)
         removed = named(change.removed, change.removed_total)
@@ -1082,10 +1082,10 @@ def _what_changed(subject: str, evidence: Evidence, change: Change) -> str:
     elif change.removed:
         return f"{subject} no longer {verb.now} {removed}"
     # The same values in another order, or a delta that recorded none.
-    return f"{subject} changed its {verb.noun}, now {_quote(evidence.new)}"
+    return f"{subject} changed its {verb.noun}, now {quote(evidence.new)}"
 
 
-def _scenario(
+def fitted_scenario(
     kind: ObligationType, title: str, given: str, when: str, then: str, relevance: int
 ) -> Scenario:
     """A scenario whose texts fit the obligation they become. Each scenario bounds what it
@@ -1141,12 +1141,12 @@ class _Finding:
         second: bool = False,
     ) -> Scenario:
         drop = SECOND_SCENARIO_RELEVANCE_DROP if second else 0
-        return _scenario(kind, title, given, when, then, max(0, self.relevance - drop))
+        return fitted_scenario(kind, title, given, when, then, max(0, self.relevance - drop))
 
 
 def _default_scenarios(found: _Finding) -> tuple[Scenario, ...]:
     name, before, after = found.change.defaults[0]
-    parameter, subject = _quote(name), found.subject
+    parameter, subject = quote(name), found.subject
     others = len(found.change.defaults) - 1
     also = f"; {others} more parameter default(s) changed too" if others else ""
     if name in found.change.optional_added:
@@ -1156,15 +1156,15 @@ def _default_scenarios(found: _Finding) -> tuple[Scenario, ...]:
         given = f"{parameter} is omitted, as every call written before it was added does"
         then = f"The result is the one {subject} gave before {parameter} was added"
     elif before is not None and after is not None:
-        old, new = _quote_pair(before, after)
+        old, new = quote_pair(before, after)
         given = f"{parameter} is omitted, so its new default {new} applies where {old} did"
         then = f"The result is the one the default {new} gives, not {old}"
     elif after is not None:
-        given = f"{parameter} is omitted, which its new default {_quote(after)} allows"
-        then = f"The result is the one the default {_quote(after)} gives"
+        given = f"{parameter} is omitted, which its new default {quote(after)} allows"
+        then = f"The result is the one the default {quote(after)} gives"
     else:
-        given = f"{parameter} is omitted, which its former default {_quote(before)} allowed"
-        then = f"The call now fails explicitly where it applied {_quote(before)}"
+        given = f"{parameter} is omitted, which its former default {quote(before)} allowed"
+        then = f"The call now fails explicitly where it applied {quote(before)}"
     omitted = found.scenario(
         ObligationType.REGRESSION,
         f"Verify omitted-input behavior of {subject} without {parameter}",
@@ -1176,17 +1176,17 @@ def _default_scenarios(found: _Finding) -> tuple[Scenario, ...]:
         return (omitted,)
     explicit = found.scenario(
         ObligationType.POSITIVE,
-        f"Verify {subject} with {parameter} passed as the former default {_quote(before)}",
-        f"{parameter} is passed explicitly as {_quote(before)}, what callers got by omitting it",
+        f"Verify {subject} with {parameter} passed as the former default {quote(before)}",
+        f"{parameter} is passed explicitly as {quote(before)}, what callers got by omitting it",
         found.called,
-        f"The result is the one {_quote(before)} gave before the change",
+        f"The result is the one {quote(before)} gave before the change",
         second=True,
     )
     return (omitted, explicit)
 
 
 def _signature_scenario(found: _Finding) -> Scenario:
-    old, new = _quote_pair(found.evidence.old or "", found.evidence.new or "")
+    old, new = quote_pair(found.evidence.old or "", found.evidence.new or "")
     if found.change.annotations_only:
         return found.scenario(
             ObligationType.REVIEW,
@@ -1337,7 +1337,7 @@ def _file_steps_scenario(found: _Finding) -> Scenario:
     """
     steps = found.change.file_steps
     shown = [
-        f"{_quote(name)} in {_quote(through)}" if through else _quote(name)
+        f"{quote(name)} in {quote(through)}" if through else quote(name)
         for _, name, through in steps[:MAX_LISTED_STEPS]
     ]
     more = found.change.file_steps_total - len(shown)
@@ -1452,21 +1452,21 @@ def _assignment_scenario(found: _Finding) -> Scenario:
         )
     module = (found.evidence.symbol or "<module>") == "<module>"
     if module and found.change.assigned_names and found.readers:
-        names = _quotes(found.change.assigned_names, len(found.change.assigned_names))
-        readers = _quotes(found.readers, len(found.readers))
+        names = quotes(found.change.assigned_names, len(found.change.assigned_names))
+        readers = quotes(found.readers, len(found.readers))
         verb = "does" if len(found.readers) == 1 else "do"
         return found.scenario(
             ObligationType.REGRESSION,
             f"Clarify and characterize what {readers} {verb} with the changed {names}",
             f"{found.changed}, which {readers} {'reads' if len(found.readers) == 1 else 'read'}",
             _including(
-                f"{_quote(found.readers[0])} is called with input the changed value decides",
+                f"{quote(found.readers[0])} is called with input the changed value decides",
                 _gained_phrases(found.change),
             ),
             "Its result under the new value is asserted",
         )
     if (module or found.change.symbol_kind == "class") and found.change.assigned_names:
-        names = _quotes(found.change.assigned_names, len(found.change.assigned_names))
+        names = quotes(found.change.assigned_names, len(found.change.assigned_names))
         return found.scenario(
             ObligationType.REVIEW,
             f"Clarify and characterize the code that reads {names}",
@@ -1484,7 +1484,7 @@ def _assignment_scenario(found: _Finding) -> Scenario:
 
 
 def _order_scenario(found: _Finding) -> Scenario:
-    before, after = _quote_pair(found.evidence.old or "", found.evidence.new or "")
+    before, after = quote_pair(found.evidence.old or "", found.evidence.new or "")
     if found.change.kind == "condition_order_change":
         return found.scenario(
             ObligationType.REGRESSION,
@@ -1563,7 +1563,7 @@ def outcomes_of(change: Change) -> list[_Outcome]:
 
 
 def _raised(caught: str) -> str:
-    return f"{_quote(caught)} is raised" if caught else "anything is raised"
+    return f"{quote(caught)} is raised" if caught else "anything is raised"
 
 
 def _path_text(path: ExitPath, summary: bool) -> str:
@@ -1574,29 +1574,29 @@ def _path_text(path: ExitPath, summary: bool) -> str:
         count = path[0][1] if path[0][0] == "deep" else str(len(path))
         return f"on a path through {count} conditions"
     parts = [
-        f"for an item of {_quote(test)}" if word == "for" else f"while {_quote(test)}"
+        f"for an item of {quote(test)}" if word == "for" else f"while {quote(test)}"
         for word, test in path
         if word in {"for", "while"}
     ]
-    cases = [_quote(test) for word, test in path if word == "case"]
+    cases = [quote(test) for word, test in path if word == "case"]
     if cases:
         parts.append(f"in the case {' and the case '.join(cases)}")
-    others = [_quote(test) for word, test in path if word == "other"]
+    others = [quote(test) for word, test in path if word == "other"]
     if others:
         parts.append(f"in a case other than {' or '.join(others)}")
     holds = [
-        _quote(test) if word == "if" else _raised(test)
+        quote(test) if word == "if" else _raised(test)
         for word, test in path
         if word in {"if", "except"}
     ]
     if holds:
         parts.append(f"when {' and '.join(holds)}")
-    fails = [_quote(test) for word, test in path if word == "else"]
+    fails = [quote(test) for word, test in path if word == "else"]
     if caught := list(dict.fromkeys(test for word, test in path if word == "try")):
         fails.append(
             "anything is raised"
             if "" in caught
-            else f"{' or '.join(_quote(item) for item in caught)} is raised"
+            else f"{' or '.join(quote(item) for item in caught)} is raised"
         )
     if fails:
         parts.append(f"unless {' or '.join(fails)}")
@@ -1607,9 +1607,9 @@ def _outcome_text(
     outcome: _Outcome, *, alone: bool, last: bool, branches: int, summary: bool
 ) -> str:
     if outcome.kind == "raise":
-        what = f"raises {_quote(outcome.value) if outcome.value else RAISED_AGAIN}"
+        what = f"raises {quote(outcome.value) if outcome.value else RAISED_AGAIN}"
     else:
-        what = f"returns {_quote(outcome.value)}"
+        what = f"returns {quote(outcome.value)}"
     if not outcome.paths:
         if alone:
             return what
@@ -1647,7 +1647,7 @@ def _outcomes_text(outcomes: Sequence[_Outcome], change: Change, room: int) -> s
     most `MAX_OUTCOMES`, the one reached with no condition kept, and how many exits there are when
     not all of them are named. Where that is longer, fewer paths and outcomes, and then how many
     conditions a long path has, are named, as a long signature and long tests need. The least of
-    them, which fits what any signature leaves, is what `_scenario` cuts where it would not."""
+    them, which fits what any signature leaves, is what `fitted_scenario` cuts where it would not."""
     texts = [
         listed + _definitions_text(change, *defined, listed)
         for listed in (_outcomes_at(outcomes, change, *detail) for detail in _OUTCOME_DETAIL)
@@ -1675,7 +1675,7 @@ def _definitions_text(change: Change, count: int, assignments: int, listed: str)
             len(item[1]) == item[2] == 1
             and not item[4]
             and item[1][0][0] == "item"
-            and f"for an item of {_quote(item[1][0][1])}" in listed
+            and f"for an item of {quote(item[1][0][1])}" in listed
         )
     ]
     return "".join(f"; {_definition_text(item, assignments)}" for item in defined[:count])
@@ -1687,18 +1687,18 @@ def _definition_text(definition: LocalDefinition, shown: int) -> str:
     name, assignments, total, changes, changed = definition
     texts = []
     for how, code, conditions in assignments[:shown]:
-        value = f"an item of {_quote(code)}" if how == "item" else _quote(code)
+        value = f"an item of {quote(code)}" if how == "item" else quote(code)
         if conditions and total > 1:
             value = f"{value} {_path_text(conditions, False)}"
         texts.append(value)
     if more := total - len(texts):
         texts.append(f"{more} more")
-    said = f"{_quote(name)} is {', or '.join(texts)}"
+    said = f"{quote(name)} is {', or '.join(texts)}"
     if changes:
         # What it names is then changed in place: `dict(state)` is not what is returned.
         how, code, conditions = changes[0]
         done = {"set": "is set", "delete": "is deleted", "call": "runs"}[how]
-        said = f"{said}, then {_quote(code)} {done}"
+        said = f"{said}, then {quote(code)} {done}"
         if conditions:
             said = f"{said} {_path_text(conditions, False)}"
         if more := changed - 1:
@@ -1748,7 +1748,7 @@ def says_little(outcomes: Sequence[_Outcome]) -> bool:
 
 
 def _printed_line(text: str, path: ExitPath, summary: bool) -> str:
-    shown = _quote(text) if text else "an empty line"
+    shown = quote(text) if text else "an empty line"
     return f"{shown} {_path_text(path, summary)}" if path else shown
 
 
@@ -1757,7 +1757,7 @@ def _printed_text(change: Change, outcomes: Sequence[_Outcome], room: int) -> st
     added callable's own code prints, each with the conditions on its path, and the one value it
     returns, in at most `room` characters. Where that is longer, fewer lines are named, and then
     how many conditions a long path has."""
-    returned = f", and returns {_quote(outcomes[0].value)}" if outcomes else ""
+    returned = f", and returns {quote(outcomes[0].value)}" if outcomes else ""
     lines = change.printed
     texts = []
     for count, summary in ((len(lines), False), (len(lines), True), (2, True), (1, True)):
@@ -1771,7 +1771,7 @@ def _printed_text(change: Change, outcomes: Sequence[_Outcome], room: int) -> st
 
 def _lifecycle_scenario(found: _Finding) -> Scenario:
     added = found.change.kind == "symbol_added"
-    shown = _quote(found.evidence.new if added else found.evidence.old)
+    shown = quote(found.evidence.new if added else found.evidence.old)
     if found.change.ambiguous:
         return found.scenario(
             ObligationType.REVIEW,
@@ -1789,9 +1789,9 @@ def _lifecycle_scenario(found: _Finding) -> Scenario:
     many = len(outcomes) > 1
     if added and found.callers and is_private(found.evidence.symbol or ""):
         # A private helper is tested through the code that calls it, whose input a test chooses.
-        callers = _quotes(found.callers, len(found.callers))
+        callers = quotes(found.callers, len(found.callers))
         verb = "calls" if len(found.callers) == 1 else "call"
-        caller = _quote(found.callers[0])
+        caller = quote(found.callers[0])
         lead = f"Exercise {'each outcome of ' if many else ''}the new {found.subject} through "
         title = lead + _callers_within(found.callers, MAX_OBLIGATION_TITLE_CHARS - len(lead))
         if printing:
@@ -1895,23 +1895,23 @@ def _undo_scenario(found: _Finding, *, second: bool = False) -> Scenario:
     caught, guarded, work, reported, raised = found.change.handled_failures[0]
     # One guarded step is the one to make fail. Of several, the test picks which, so the title
     # names none and the `when` lists them.
-    failing = _quote(guarded[0]) if len(guarded) == 1 else "its guarded code"
-    what = "an exception" if caught in BROAD_CATCHES else _quote(caught)
+    failing = quote(guarded[0]) if len(guarded) == 1 else "its guarded code"
+    what = "an exception" if caught in BROAD_CATCHES else quote(caught)
     steps = failing if len(guarded) == 1 else "the code its handler guards"
     raising = f"{steps} raises {what}"
     if len(guarded) > 1:
-        names = [_quote(name) for name in guarded]
+        names = [quote(name) for name in guarded]
         listed = f"{', '.join(names[:-1])}{',' if len(names) > 2 else ''} or {names[-1]}"
         raising = f"A step of the code its handler guards, such as {listed}, raises {what}"
-    undoing = _quotes(work, len(work))
+    undoing = quotes(work, len(work))
     again = raised == CAUGHT_AGAIN
-    gets = "the exception it caught" if again else _quote(raised)
+    gets = "the exception it caught" if again else quote(raised)
     others = len(found.change.handled_failures) - 1
     also = f"; {others} more such handler(s) changed too" if others else ""
     then = f"{undoing} {'runs' if len(work) == 1 else 'run'}, and the caller gets {gets}"
     if reported:
         then += (
-            f"; if {_quote(work[0])} fails too, that is reported and the caller still gets {gets}"
+            f"; if {quote(work[0])} fails too, that is reported and the caller still gets {gets}"
         )
     # The handler is what changed that the test is about: the symbol's other changes have their
     # own place, and a raise change beside it named a validation that it does not guard.
@@ -2049,10 +2049,10 @@ def _unnamed_scenario(found: _Finding) -> Scenario:
     """A change no structural rule names, told by the lines of the symbol's code that changed."""
     change = found.change
     if (change.removed_total, change.added_total) == (1, 1) and change.removed and change.added:
-        removed, added = _quote_pair(change.removed[0], change.added[0])
+        removed, added = quote_pair(change.removed[0], change.added[0])
     else:
-        added = _quotes(change.added, change.added_total)
-        removed = _quotes(change.removed, change.removed_total)
+        added = quotes(change.added, change.added_total)
+        removed = quotes(change.removed, change.removed_total)
     unnamed = f"{found.subject} changed in a way no rule names"
     if change.added and change.removed:
         given = f"{unnamed}: it now reads {added} where it read {removed}"
@@ -2081,7 +2081,7 @@ def _described_scenario(found: _Finding, names: Sequence[str] = ()) -> Scenario:
     that changed, around where it changed, which is what the test checks the agent follows.
     """
     names = tuple(names) or found.change.assigned_names
-    described = _quotes(names, len(names)) if names else found.subject
+    described = quotes(names, len(names)) if names else found.subject
     return found.scenario(
         ObligationType.INTERACTION,
         f"Check that an agent follows the changed description in {described}",
@@ -2101,12 +2101,12 @@ def _redescribed(found: _Finding, described: str) -> str:
         return found.changed
     before, after = change.described_texts[0]
     if before and after:
-        old, new = _quote_pair(before, after, MAX_DESCRIPTION_QUOTE_CHARS)
+        old, new = quote_pair(before, after, MAX_DESCRIPTION_QUOTE_CHARS)
         said = f"a description in {described} now reads {new} where it read {old}"
     elif after:
-        said = f"{described} gained the description {_quote(after, MAX_DESCRIPTION_QUOTE_CHARS)}"
+        said = f"{described} gained the description {quote(after, MAX_DESCRIPTION_QUOTE_CHARS)}"
     else:
-        said = f"{described} lost the description {_quote(before, MAX_DESCRIPTION_QUOTE_CHARS)}"
+        said = f"{described} lost the description {quote(before, MAX_DESCRIPTION_QUOTE_CHARS)}"
     more = max(change.described_total, len(change.described_texts)) - 1
     if more:
         said += f", and {more} more {'description' if more == 1 else 'descriptions'} changed"
@@ -2116,8 +2116,8 @@ def _redescribed(found: _Finding, described: str) -> str:
 def _exports_scenario(found: _Finding) -> Scenario:
     """What a star import of a module binds, now that its `__all__` lists other names."""
     change = found.change
-    gained = _quotes(change.exports_added, change.exports_added_total)
-    lost = _quotes(change.exports_removed, change.exports_removed_total)
+    gained = quotes(change.exports_added, change.exports_added_total)
+    lost = quotes(change.exports_removed, change.exports_removed_total)
     if change.exports_added and change.exports_removed:
         listed = f"`__all__` now lists {gained} where it listed {lost}"
     elif change.exports_added:
@@ -2126,7 +2126,7 @@ def _exports_scenario(found: _Finding) -> Scenario:
         listed = f"`__all__` no longer lists {lost}"
     return found.scenario(
         ObligationType.REGRESSION,
-        f"Assert the names a star import of {_quote(found.evidence.path)} binds",
+        f"Assert the names a star import of {quote(found.evidence.path)} binds",
         f"In {found.subject}, {listed}",
         "Code imports `*` from the module",
         "It binds each name `__all__` lists, and none it no longer lists",
@@ -2223,17 +2223,17 @@ def _declared_scenario(found: _Finding) -> Scenario:
     owner = (found.evidence.symbol or "").rpartition(".")[0]
     kind = found.change.kind
     if kind == "symbol_added":
-        declared = f"{found.subject} is new: {_quote(found.evidence.new)}"
+        declared = f"{found.subject} is new: {quote(found.evidence.new)}"
     elif kind == "signature_change":
-        before, after = _quote_pair(found.evidence.old or "", found.evidence.new or "")
+        before, after = quote_pair(found.evidence.old or "", found.evidence.new or "")
         declared = f"{found.subject} now declares {after} where it declared {before}"
     else:
         declared = f"{found.subject} changed"
     return found.scenario(
         ObligationType.REGRESSION,
         f"Exercise {found.subject} through each class that implements it",
-        f"{declared}, which {_quote(owner)} only declares, with no code of its own to run",
-        f"Each class that implements {_quote(owner)} is called through {found.subject}",
+        f"{declared}, which {quote(owner)} only declares, with no code of its own to run",
+        f"Each class that implements {quote(owner)} is called through {found.subject}",
         "What each returns, raises, or leaves is what the declaration promises",
     )
 
@@ -2245,12 +2245,12 @@ _CALLABLE_NAME = re.compile(r"[A-Za-z_][\w.]*")
 def _route_call(target: str, routes: Routes) -> str:
     """A route's callable called as the table's call calls it, `misplaced(args)`, as code."""
     callee = target if _CALLABLE_NAME.fullmatch(target) else f"({target})"
-    return _quote(f"{callee}({routes.arguments})")
+    return quote(f"{callee}({routes.arguments})")
 
 
 def _routed(pairs: Sequence[tuple[str, str]], total: int) -> str:
     """Routes as a table holds them, each a key to its callable, and how many more there are."""
-    shown = [f"{_quote(key)} to {_quote(target)}" for key, target in pairs[:MAX_QUOTED_VALUES]]
+    shown = [f"{quote(key)} to {quote(target)}" for key, target in pairs[:MAX_QUOTED_VALUES]]
     if total > len(shown):
         shown.append(f"{total - len(shown)} more")
     return _series(shown)
@@ -2263,27 +2263,27 @@ def _route_scenario(found: _Finding, routes: Routes) -> Scenario:
     and shape the scenario of a changed return asks for are that callable's: claim-ledger's `main`
     gained the route `'misplaced'`, and its test calls `main` with that command.
     """
-    subject, key = found.subject, _quote(routes.key)
+    subject, key = found.subject, quote(routes.key)
     calls, called = ("awaits", "awaited") if routes.awaited else ("calls", "called")
     told: list[str] = []
     if routes.added:
         told.append(f"now also routes {_routed(routes.added, routes.added_total)}")
     if routes.moved:
         moved = [
-            f"{_quote(name)} to {_quote(after)} where it routed it to {_quote(before)}"
+            f"{quote(name)} to {quote(after)} where it routed it to {quote(before)}"
             for name, before, after in routes.moved[:MAX_QUOTED_VALUES]
         ]
         if routes.moved_total > len(moved):
             moved.append(f"{routes.moved_total - len(moved)} more")
         told.append(f"now routes {_series(moved)}")
     if routes.removed:
-        lost = _quotes([name for name, _ in routes.removed], routes.removed_total)
+        lost = quotes([name for name, _ in routes.removed], routes.removed_total)
         told.append(f"no longer routes {lost}")
     # Each part may name two routes already, `'a'` to `x` and `'b'` to `y`: a comma sets them apart.
     parts = told[0] if len(told) == 1 else f"{', '.join(told[:-1])}, and {told[-1]}"
     given = f"{subject} {calls} what its table holds for {key}, and the table {parts}"
     if routes.fallback:
-        given += f"; a key it does not hold falls back to {_quote(routes.fallback)}"
+        given += f"; a key it does not hold falls back to {quote(routes.fallback)}"
     keys = [
         *(name for name, _ in routes.added),
         *(name for name, _, _ in routes.moved),
@@ -2291,8 +2291,8 @@ def _route_scenario(found: _Finding, routes: Routes) -> Scenario:
     ]
     total = routes.added_total + routes.moved_total + routes.removed_total
     if total == 1:
-        title = f"Assert the route {subject} takes for {_quote(keys[0])}"
-        when = f"{found.called} with input for which {key} is {_quote(keys[0])}"
+        title = f"Assert the route {subject} takes for {quote(keys[0])}"
+        when = f"{found.called} with input for which {key} is {quote(keys[0])}"
         if routes.added:
             target = _route_call(routes.added[0][1], routes)
             then = f"It {calls} {target} and returns what that returns"
@@ -2312,7 +2312,7 @@ def _route_scenario(found: _Finding, routes: Routes) -> Scenario:
             )
     else:
         title = f"Assert the route {subject} takes for each changed key"
-        when = f"{found.called} with input for which {key} is each of {_quotes(keys, total)}"
+        when = f"{found.called} with input for which {key} is each of {quotes(keys, total)}"
         unrouted = (
             f"falls back to {_route_call(routes.fallback, routes)}"
             if routes.fallback
@@ -2504,7 +2504,7 @@ def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
     if clock is not None:
         phrases.append(
             f"a call during which the date changes between its {clock[2]} reads of "
-            f"{_quote(clock[1])}"
+            f"{quote(clock[1])}"
         )
     for kind, ending in (
         ("falsy", "is `0` or empty"),
@@ -2514,7 +2514,7 @@ def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
         fields = [text for item_kind, text, _ in inputs if item_kind == kind]
         if not fields:
             continue
-        shown = [_quote(text) for text in fields[:MAX_QUOTED_VALUES]]
+        shown = [quote(text) for text in fields[:MAX_QUOTED_VALUES]]
         if more := len(fields) - len(shown):
             shown.append(f"{more} more")
         joined = (
@@ -2526,7 +2526,7 @@ def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
         phrases.append(f"a case where {joined} {ending}")
     key = next((text for kind, text, _ in inputs if kind == "key"), None)
     if key is not None:
-        parts = [_quote(part) for part in key.split("\n")]
+        parts = [quote(part) for part in key.split("\n")]
         phrases.append(
             f"two items that differ only in {parts[0]}, and two that differ only in {parts[1]}"
             if len(parts) == 2
@@ -2589,11 +2589,11 @@ def _gained_phrases(change: Change) -> list[str]:
     for name, items, total, existed in change.gained_items:
         if name not in names:
             continue
-        shown = [_quote(item) for item in items]
+        shown = [quote(item) for item in items]
         if more := total - len(shown):
             shown.append(f"{more} more")
         phrases.append(
-            f"each value {_quote(name)} {'gained' if existed else 'holds'}, {_series(shown)}"
+            f"each value {quote(name)} {'gained' if existed else 'holds'}, {_series(shown)}"
         )
     return phrases
 
@@ -2649,9 +2649,9 @@ def _nested_scenario(behavior: BehaviorChange, nested: Sequence[str], relevance:
     functions' names could take it past its bound.
     """
     subject = _subject(behavior.evidence[0])
-    names = _quotes(nested, len(nested))
+    names = quotes(nested, len(nested))
     noun = "function" if len(nested) == 1 else "functions"
-    return _scenario(
+    return fitted_scenario(
         ObligationType.REGRESSION,
         f"Assert the outcome of {subject} that depends on its changed nested {noun}",
         f"{subject} changed only as its nested {noun} {names} did",

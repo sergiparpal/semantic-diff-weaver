@@ -725,7 +725,7 @@ def _classify_decorator(
 # validation change — or alter what a response returns — an output contract change — so where
 # in the document it is decides: a parameter, a request body, or a standalone JSON Schema
 # validates input, while a response or a reusable component is what clients read.
-_VALIDATING_CONTEXTS = frozenset({"request", "schema"})
+VALIDATING_CONTEXTS = frozenset({"request", "schema"})
 _API_CLIENTS = "The API's clients are unavailable to static analysis."
 _SCHEMA_REFS = "References between schemas are compared as text and never resolved."
 _API_RULES: dict[str, Classification] = {
@@ -1011,7 +1011,7 @@ _API_CONTEXT_RULES: dict[str, tuple[Classification, Classification]] = {
 def _classify_api_schema(
     delta: StructuralDelta, rules: RulesConfig, combined: str
 ) -> Classification | None:
-    validating = delta.metadata.get("context") in _VALIDATING_CONTEXTS
+    validating = delta.metadata.get("context") in VALIDATING_CONTEXTS
     if delta.kind in _API_CONTEXT_RULES:
         for_input, for_output = _API_CONTEXT_RULES[delta.kind]
         return for_input if validating else for_output

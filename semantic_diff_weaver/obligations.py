@@ -30,6 +30,7 @@ from .models import (
     RulesConfig,
     TestObligation,
 )
+from .schema_scenarios import SchemaChange, schema_scenarios
 from .scoring import obligation_priority
 from .taxonomy import CATEGORY_PROFILES, Scenario
 from .textutil import canonical_phrase, split_code_spans
@@ -318,15 +319,17 @@ def generate_obligations(
     changes: Mapping[str, Change] | None = None,
     contexts: Mapping[str, Context] | None = None,
     unrun_lines: Mapping[str, Sequence[UnrunLine]] | None = None,
+    schema_changes: Mapping[str, SchemaChange] | None = None,
 ) -> tuple[list[TestObligation], int]:
     """Each behavior's scenarios, deduplicated, prioritized, and capped.
 
-    A behavior's scenarios quote what its evidence changed, by `changes`, when a Python delta
-    describes it; any other takes its category's scenarios. `contexts` says, by behavior ID, what
-    the call graph and the other findings say around it. A behavior whose scenario would say
-    little is linked to a stronger one's obligation instead (see `_folded`). `unrun_lines` says,
-    by behavior ID, which changed lines of its own code a coverage report says no test ran, and
-    its first test obligation names them (see `_name_unrun_lines`).
+    A behavior's scenarios quote what its evidence changed, by `changes` when a Python delta
+    describes it and by `schema_changes` when a delta of an API schema does; any other takes its
+    category's scenarios. `contexts` says, by behavior ID, what the call graph and the other
+    findings say around it. A behavior whose scenario would say little is linked to a stronger
+    one's obligation instead (see `_folded`). `unrun_lines` says, by behavior ID, which changed
+    lines of its own code a coverage report says no test ran, and its first test obligation names
+    them (see `_name_unrun_lines`).
     """
     generated: list[TestObligation] = []
     by_semantics: dict[tuple[str, str, str, CoverageStatus, tuple[str, ...]], TestObligation] = {}
@@ -339,8 +342,10 @@ def generate_obligations(
             candidate_tests.get(behavior.id, []), mapping_incomplete, grounded
         )
     contexts = contexts or {}
+    # A finding is on Python code or on a document, never on both, so the two never compete.
     quoting = {
         behavior.id: evidence_scenarios(behavior, changes or {}, contexts.get(behavior.id))
+        or schema_scenarios(behavior, schema_changes or {})
         for behavior in behaviors
     }
     weak = {
