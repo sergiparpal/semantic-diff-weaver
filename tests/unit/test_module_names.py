@@ -392,7 +392,9 @@ def test_two_values_alike_as_far_as_recorded_are_said_to_differ_past_it() -> Non
 
 def test_a_module_whose_every_name_is_covered_keeps_the_scenario_naming_their_readers() -> None:
     # Linked away, it joined the call of its top-level code, which runs only as the module is
-    # imported: no better than the readers it names.
+    # imported: no better than the readers it names. Once the obligations are written, the
+    # finding joins `Style.__init__`'s (test_covered_names_join_reader.py), and this obligation
+    # stays with the call's finding, which it covers too.
     path = "app/style.py"
     old = "class Style:\n    def __init__(self):\n        self.id = 0\n"
     new = (

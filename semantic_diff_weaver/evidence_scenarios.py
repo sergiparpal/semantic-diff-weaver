@@ -327,6 +327,9 @@ class Change:
     described_total: int = 0
     # The variables a changed assignment writes that no assignment of the old side wrote.
     added_names: tuple[str, ...] = ()
+    # The variables a changed assignment gives a value that lists cases: a tuple, list, set, or
+    # dict written out (see `extract.lists_cases`).
+    listed_names: tuple[str, ...] = ()
     # Whether its symbol is a method that only declares what the implementations of its class
     # define (see `extract.declares_only`), and the bases of a method's class.
     declared_only: bool = False
@@ -471,6 +474,7 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         described_texts=(texts := _text_pairs(metadata.get("described_texts"))),
         described_total=_count(metadata.get("described_total"), len(texts)),
         added_names=_strings(metadata.get("added_names")),
+        listed_names=_strings(metadata.get("listed_names")),
         exports_added=(gained := _strings(metadata.get("exports_added"))),
         exports_removed=(lost := _strings(metadata.get("exports_removed"))),
         exports_added_total=_count(metadata.get("exports_added_total"), len(gained)),
@@ -2301,6 +2305,11 @@ class Context:
     # does. In the Action's field test, each "former contract" obligation of such a callable asked
     # that a call no code makes still work, or fail explicitly.
     followed: tuple[str, ...] = ()
+    # When every variable the finding's top-level code writes is covered, and none is given a
+    # value that lists cases, the symbols, as (path, symbol), whose code reads them, those of its
+    # own module first: their findings say all the finding does, and it joins the first of them
+    # (`service._join_covered_names_to_reader`).
+    covering: tuple[tuple[str, str], ...] = ()
 
 
 NO_CONTEXT = Context()
@@ -2652,6 +2661,7 @@ def contexts_of(
         nested = _nested_in(behavior, kind, behaviors, nodes)
         read_by: tuple[tuple[str, tuple[str, ...]], ...] = ()
         covered: tuple[str, ...] = ()
+        covering: tuple[tuple[str, str], ...] = ()
         assignment = _module_assignment(behavior, changes)
         if assignment is not None and graph is not None:
             evidence, change = assignment
@@ -2668,9 +2678,22 @@ def contexts_of(
                 for name in change.added_names
                 if by_name.get(name) and all(node in others for node in by_name[name])
             )
+            if covered and set(covered) == set(change.assigned_names) and not change.listed_names:
+                # Nothing it writes says more than its readers' findings do. A value that lists
+                # cases does: each is one its readers handle, which their findings do not list.
+                covering = tuple(
+                    dict.fromkeys(node for name in change.assigned_names for node in by_name[name])
+                )
         if readers or callers or related or nested or read_by or followed:
             found[behavior.id] = Context(
-                readers, callers, tuple(dict.fromkeys(related)), nested, read_by, covered, followed
+                readers,
+                callers,
+                tuple(dict.fromkeys(related)),
+                nested,
+                read_by,
+                covered,
+                followed,
+                covering,
             )
     return found
 

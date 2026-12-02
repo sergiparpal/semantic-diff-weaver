@@ -648,6 +648,32 @@ def dict_keys(value: ast.expr | None) -> tuple[tuple[tuple[str, ...], str], ...]
     return tuple(found) if walk(value, ()) else ()
 
 
+# The builtins that make a collection of the one written out that they are handed.
+COLLECTION_BUILDERS = frozenset({"frozenset", "tuple", "list", "set", "dict"})
+
+
+def lists_cases(value: ast.expr | None) -> bool:
+    """Whether an assigned value lists cases: a tuple, list, set, or dict written out with an
+    item, or `frozenset`, `tuple`, `list`, `set`, or `dict` called on one.
+
+    Each item is a value the code reading it handles, a case a test of that code picks. In the
+    Action's field test on claim-ledger, a new `LABELS` tuple listed the labels a reading by hand
+    may give, which `_hand_labels` accepts, and a new `FLAGGED` set the patterns a count stands on.
+    A single value, as a string, a compiled pattern, or a sentinel, lists none.
+    """
+    if (
+        isinstance(value, ast.Call)
+        and isinstance(value.func, ast.Name)
+        and value.func.id in COLLECTION_BUILDERS
+        and len(value.args) == 1
+        and not value.keywords
+    ):
+        value = value.args[0]
+    if isinstance(value, ast.Dict):
+        return bool(value.keys)
+    return isinstance(value, (ast.Tuple, ast.List, ast.Set)) and bool(value.elts)
+
+
 TYPING_MODULES = frozenset({"typing", "typing_extensions"})
 
 
@@ -2286,6 +2312,7 @@ class FeatureVisitor(ast.NodeVisitor):
         self.on_instance: list[bool] = []
         self.descriptions: list[tuple[str, tuple[str, ...]]] = []
         self.keys: list[tuple[tuple[tuple[str, ...], str], ...]] = []
+        self.listing: list[bool] = []
         # The names a function's own code declares `global` or `nonlocal`, whose assignments
         # outlive the call; None for a module's or a class's body, all of whose names outlive it.
         # Gathered as the visit meets each declaration, which Python requires before any
@@ -2404,6 +2431,7 @@ class FeatureVisitor(ast.NodeVisitor):
         self.on_instance.append(_writes_on_instance(*targets))
         self.descriptions.append(described_value(value))
         self.keys.append(dict_keys(value))
+        self.listing.append(lists_cases(value))
         self.local.append(local_names(self.declared, *targets))
 
     def visit_Assign(self, node: ast.Assign) -> None:
@@ -2641,6 +2669,7 @@ def snapshot_symbol(
         on_instance=tuple(visitor.on_instance),
         descriptions=tuple(visitor.descriptions),
         keys=tuple(visitor.keys),
+        listing=tuple(visitor.listing),
         local=tuple(visitor.local),
         exports=exports,
         exits=exits,

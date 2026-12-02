@@ -598,6 +598,26 @@ def _changed_assignment_targets(old: SymbolSnapshot, new: SymbolSnapshot) -> lis
     return _changed_names(old, new, lambda snapshot: snapshot.assigned)
 
 
+def _listed_names(old: SymbolSnapshot, new: SymbolSnapshot) -> list[str]:
+    """The variables that the new side's changed assignments give a value listing cases (see
+    `extract.lists_cases`). None for a snapshot built without that record."""
+    values = new.features["assignments"]
+    if not len(values) == len(new.assigned) == len(new.listing):
+        return []
+    if len(old.features["assignments"]) != len(old.assigned):
+        return []
+    remaining = Counter(
+        zip((text for text, _ in old.features["assignments"]), old.assigned, strict=True)
+    )
+    listed: set[str] = set()
+    for (text, _), written, listing in zip(values, new.assigned, new.listing, strict=True):
+        if remaining[(text, written)]:
+            remaining[(text, written)] -= 1
+        elif listing:
+            listed.update(written)
+    return sorted(listed)
+
+
 def _changed_assignments(
     snapshot: SymbolSnapshot, other: SymbolSnapshot
 ) -> list[tuple[frozenset[str], tuple[str, tuple[str, ...]]]]:
@@ -753,6 +773,9 @@ def _assignment_metadata(old: SymbolSnapshot, new: SymbolSnapshot) -> dict[str, 
     added_names = [name for name in metadata["assigned_names"] if name not in written_before]
     if added_names:
         metadata["added_names"] = added_names
+    listed = _listed_names(old, new)
+    if listed:
+        metadata["listed_names"] = listed
     rekeyed = _rekeyed_values(old, new)
     if rekeyed:
         metadata["rekeyed"] = rekeyed[:MAX_CHANGED_VALUES]
