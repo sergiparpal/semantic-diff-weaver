@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.29.0 - 2026-12-02
+
+The input that tells a change's code from a plausible slip, and two corrections from the Action's
+field test. Where a finding's changed code reads something that calls for one, its first obligation
+names the input a test passes to tell that code from a plausible slip: a record's field that is
+`0`, empty, `None`, or missing; two items that differ in one part of a key; the date changing
+between two reads of the calendar clock; and each value a listing constant gained. A module's new
+constant that only code with findings of its own reads joins the first of those findings, unless
+its value lists cases. And an added callable whose outcomes tell nothing apart, such as a command
+that always returns `0`, is asserted by what it prints. On the 180 development cases no benchmark
+measure changes, and they hold the same 468 findings and 380 cards, and 451 obligations where they
+held 453. Replayed, the sixteen judged field analyses hold 130 findings where they held 131, the
+same 134 obligations, and 114 cards where they held 115. Twelve of their obligations name an input.
+Schema 1.5 is unchanged. One golden line changes: the corpus case `module constant` names the
+value `ROOTS` gained. CI's `hermes-current` job now tests Hermes v0.23.6.
 
 - **Obligations:** an obligation names the input that tells the changed code from a plausible
   slip, where the code reads something that calls for one. In the Action's field test, the
@@ -68,6 +82,15 @@
   renamed throughout a function reads as a changed boundary and a changed output, and a change to a
   reusable API schema reads as a response's and finds no test, even where only requests use it.
   `docs/configuration.md` now says the second. No code, schema, or behavior change.
+
+- **Tests:** CI tests Hermes v0.23.6, the current release, which came out on 2026-12-02. The
+  `hermes-current` job builds it from its tag, pinned to commit `a6d60eda`, with uv 0.13.5, which
+  its installer still pins. What the plugin and the install check read from Hermes is unchanged:
+  `agent/plugin_llm.py`, the install-time scanner, still `plugin-guard-v15`, the plugin manager's
+  discovery and listing, and the record of the committed dependency environment.
+  `PluginContext.register_tool` gains only an optional `default_platforms`.
+  `hermes plugins install --enable` still tries the enable once. `docs/decisions.md` records the
+  compatibility snapshot.
 
 ## 0.28.1 - 2026-11-30
 

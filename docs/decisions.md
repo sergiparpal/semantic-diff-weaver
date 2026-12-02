@@ -151,6 +151,26 @@ validate registration without requiring Hermes or a live model.
   loads in Hermes's dependency environment with both tools and analyzes a change with Pydantic
   2.14.1 and PyYAML 6.0.3, and entry-point and directory discovery pass.
 
+## Compatibility snapshot (2026-12-02)
+
+- Hermes v0.23.6 came out on 2026-12-02, 2,545 commits after v0.23.5 by GitHub's comparison, and
+  release 0.29.0's pre-check found it the same day. `hermes-current` moves to it: tag `v0.23.6`,
+  commit `a6d60eda2aa6d0bf59189a79647ca8e35600a141`, and uv 0.13.5, which its installer still pins.
+- Compared as text between the two tags, what the plugin and the install check read is unchanged:
+  - `agent/plugin_llm.py` and the install-time scanner, still `plugin-guard-v15` in
+    `hermes_cli/plugins_install_scan.py`, are identical. The module `tools.plugin_guard` that
+    forwards to it only drops its own folder from the path when run as a script.
+  - `PluginManager.discover_and_load`, `list_plugins`, and the skills it keeps are as before.
+    `PluginContext.register_tool` gains an optional `default_platforms`, which the plugin does not
+    pass.
+  - `hermes plugins install --enable` still tries the enable once, so the check keeps its one
+    retry of 2026-11-28. The record of the committed dependency environment is read as before.
+- An optional dependency now makes a plugin an environment of its own only when one of its extras
+  can add packages. This plugin still gets one, since its `pyproject.toml` declares a build system.
+- Hermes was not run locally first. The release pull request's `hermes-current` run installs it,
+  scans it, loads the plugin with both tools in the environment Hermes committed, and runs
+  discovery.
+
 ## Compatibility snapshot (2026-11-29)
 
 - Hermes v0.23.5 came out on 2026-11-28, 1,277 commits after v0.23.4 by GitHub's comparison, and
