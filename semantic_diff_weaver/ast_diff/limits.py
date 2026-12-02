@@ -68,6 +68,10 @@ MAX_CHANGED_CALL_CONTEXT_CHARS = 30
 MAX_FUNCTION_EXITS = 12
 MAX_EXIT_CHARS = 200
 MAX_EXIT_CONDITIONS = 4
+# How many of the calls a callable's own code makes to print its snapshot records, each with what
+# it prints, at most `MAX_EXIT_CHARS` of it, and its path, beside how many there are (see
+# `extract.callable_exits`).
+MAX_FUNCTION_PRINTS = 12
 # How many classes of its own file a class's bases are followed through to find an exception
 # among them (see `extract.extract_symbols`).
 MAX_EXCEPTION_BASE_DEPTH = 8

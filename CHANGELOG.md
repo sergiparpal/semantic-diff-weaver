@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Obligations:** an added callable whose outcomes tell nothing apart, and whose own code prints,
+  is asserted by what it prints. Its outcomes tell nothing apart when it has none, or returns one
+  constant, as a command's exit status. In the Action's field test on claim-ledger, the new
+  commands `misplaced` and `earlier` printed a report and returned `0`, and each obligation asked
+  to assert that it "returns `0`". Their helpers `_calibrate`, `_by_configuration`, and
+  `_set_against` only printed.
+  - **What extraction records.** What a callable's own code prints through `print`,
+    `sys.stdout.write`, or `sys.stderr.write`, each with the conditions on its path, at most
+    twelve of them, and how many there are.
+  - **The obligation.** "Assert what the new `earlier` prints" lists each line it prints, with its
+    conditions, and the constant it returns. It asks that what it prints be asserted line by line,
+    not only what it returns. A private helper that prints keeps an obligation of its own, through
+    its callers. A callable whose outcomes tell cases apart keeps the one that lists them.
+  - **Where it changes output.** On the 180 development cases, nothing changes. Of the sixteen
+    judged field analyses, exactly those five findings change, and they hold 134 obligations where
+    they held 133, one of them `_set_against`'s own.
 - **Findings:** a finding on a module's top-level code whose every name is one the change adds,
   read only by code with a finding of its own, joins the first of those findings. In the Action's
   field test on claim-ledger's push c595bd1, `EARLIER_SUFFIX = '; ' + join.EARLIER_NOTE` was read

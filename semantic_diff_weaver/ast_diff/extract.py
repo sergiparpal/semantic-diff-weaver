@@ -26,6 +26,7 @@ from .types import (
     ExitPath,
     FileStep,
     FunctionExit,
+    FunctionPrint,
     HandledFailure,
     LocalDefinition,
     ModuleReferences,
@@ -1455,11 +1456,33 @@ def function_exits(
 
 @dataclass(frozen=True)
 class CallableExits:
-    """A callable's exits as `function_exits` records them, and the local variables they read."""
+    """A callable's exits as `function_exits` records them, the local variables they read, and
+    what its own code prints."""
 
     exits: tuple[FunctionExit, ...]
     total: int
     definitions: tuple[LocalDefinition, ...]
+    printed: tuple[FunctionPrint, ...] = ()
+    printed_total: int = 0
+
+
+def _printed(call: ast.Call) -> list[ast.expr] | None:
+    """What a call prints, when it prints: the arguments of `print`, or what
+    `sys.stdout.write` or `sys.stderr.write` writes. None for any other call."""
+    func = call.func
+    if isinstance(func, ast.Name) and func.id == "print":
+        return list(call.args)
+    if (
+        isinstance(func, ast.Attribute)
+        and func.attr == "write"
+        and isinstance(func.value, ast.Attribute)
+        and func.value.attr in {"stdout", "stderr"}
+        and isinstance(func.value.value, ast.Name)
+        and func.value.value.id == "sys"
+        and len(call.args) == 1
+    ):
+        return list(call.args)
+    return None
 
 
 def callable_exits(
@@ -1501,9 +1524,19 @@ def callable_exits(
     changed: dict[str, list[tuple[str, ast.expr, ExitPath]]] = {}
     changes: dict[str, int] = {}
     declared: set[str] = set()
+    # What the code prints, and how many calls print.
+    printed: list[FunctionPrint] = []
+    printed_total = 0
 
     def code(expression: ast.AST) -> str:
         return known.get(id(expression)) or unparse_redacted(expression, limits.MAX_EXIT_CHARS)
+
+    def prints(arguments: list[ast.expr], path: ExitPath) -> None:
+        nonlocal printed_total
+        printed_total += 1
+        if len(printed) < limits.MAX_FUNCTION_PRINTS:
+            shown = ", ".join(code(item) for item in arguments)
+            printed.append((redact_text(shown, max_chars=limits.MAX_EXIT_CHARS), path))
 
     def caught(handler: ast.ExceptHandler) -> str:
         return code(handler.type) if handler.type else ""
@@ -1590,6 +1623,12 @@ def callable_exits(
             elif (
                 isinstance(statement, ast.Expr)
                 and isinstance(statement.value, ast.Call)
+                and (arguments := _printed(statement.value)) is not None
+            ):
+                prints(arguments, conditions_of(branches, around))
+            elif (
+                isinstance(statement, ast.Expr)
+                and isinstance(statement.value, ast.Call)
                 and isinstance(statement.value.func, ast.Attribute)
             ):
                 # A method called for what it does, its value unused: `state.pop('lock', None)`.
@@ -1645,7 +1684,7 @@ def callable_exits(
         record("return", "None", None, (), ())
     if not assigned:
         # What the values read matters only for a name the code assigns: most callables have none.
-        return CallableExits(tuple(found), total, ())
+        return CallableExits(tuple(found), total, (), tuple(printed), printed_total)
     reads = (name for value in values for name in _names_read(value))
     read = [name for name in dict.fromkeys(reads) if name in assigned]
     arguments = node.args
@@ -1674,7 +1713,7 @@ def callable_exits(
             )
             if len(definitions) == limits.MAX_DEFINED_LOCALS:
                 break
-    return CallableExits(tuple(found), total, tuple(definitions))
+    return CallableExits(tuple(found), total, tuple(definitions), tuple(printed), printed_total)
 
 
 def _names_read(expression: ast.expr) -> list[str]:
@@ -2595,6 +2634,8 @@ def snapshot_symbol(
     without_constants: str | None = None
     exits: tuple[FunctionExit, ...] = ()
     exits_total = 0
+    printed: tuple[FunctionPrint, ...] = ()
+    printed_total = 0
     definitions: tuple[LocalDefinition, ...] = ()
     exports: tuple[str, ...] = ()
     kinds: tuple[tuple[str, str], ...] | None = None
@@ -2621,6 +2662,7 @@ def snapshot_symbol(
         outputs = output_lines(node, inline=inline)
         walked = callable_exits(node, inline=inline, texts=visitor.texts)
         exits, exits_total, definitions = walked.exits, walked.total, walked.definitions
+        printed, printed_total = walked.printed, walked.printed_total
         if typing is not None:
             annotated = parameter_typing(node, typing)
             unread = annotations_unread(node, qualified_name, kind, typing)
@@ -2674,6 +2716,8 @@ def snapshot_symbol(
         exports=exports,
         exits=exits,
         exits_total=exits_total,
+        printed=printed,
+        printed_total=printed_total,
         dispatches=visitor.dispatches,
         definitions=definitions,
         docstring_only=not body_without_docstring(body),

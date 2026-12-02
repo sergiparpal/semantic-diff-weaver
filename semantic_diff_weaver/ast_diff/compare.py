@@ -1317,6 +1317,18 @@ def compare_symbol(
                     ]
                     for name, assignments, total, later, changed in new.definitions
                 ],
+                # And what it prints, on which path.
+                **(
+                    {
+                        "printed": [
+                            [shown, [list(condition) for condition in conditions]]
+                            for shown, conditions in new.printed
+                        ],
+                        "printed_total": new.printed_total,
+                    }
+                    if new.printed
+                    else {}
+                ),
             }
             if new.exits
             else {}

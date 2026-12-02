@@ -39,6 +39,7 @@ from .ast_diff.types import (
     FILE_STEP_KINDS,
     ExitPath,
     FunctionExit,
+    FunctionPrint,
     HandledFailure,
     LocalAssignment,
     LocalChange,
@@ -348,6 +349,10 @@ class Change:
     # it has.
     exits: tuple[FunctionExit, ...] = ()
     exits_total: int = 0
+    # What an added callable's own code prints, as `ast_diff` records it: each what a call
+    # prints and the conditions on its path; and how many calls print.
+    printed: tuple[FunctionPrint, ...] = ()
+    printed_total: int = 0
     # The local variables its exits' values read, each with its assignments, as `ast_diff`
     # records them.
     definitions: tuple[LocalDefinition, ...] = ()
@@ -484,6 +489,8 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         bare_exception=bool(metadata.get("bare_exception")),
         exits=(exits := _exits(metadata.get("exits"))),
         exits_total=_count(metadata.get("exits_total"), len(exits)),
+        printed=(printed := _printed(metadata.get("printed"))),
+        printed_total=_count(metadata.get("printed_total"), len(printed)),
         definitions=_definitions(metadata.get("definitions")),
         handled_failures=_handled(metadata.get("handled_failures")),
         file_steps=(steps := _file_steps(metadata.get("file_steps"))),
@@ -669,6 +676,20 @@ def _exits(value: object) -> tuple[FunctionExit, ...]:
         )
         if len(conditions) == len(item[2]):
             found.append((item[0], item[1], conditions))
+    return tuple(found)
+
+
+def _printed(value: object) -> tuple[FunctionPrint, ...]:
+    """What a delta's metadata records an added callable prints, each what a call prints and the
+    conditions on its path. One out of shape is dropped, as an exit is."""
+    if not isinstance(value, (list, tuple)):
+        return ()
+    found: list[FunctionPrint] = []
+    for item in value:
+        if isinstance(item, (list, tuple)) and len(item) == 2 and isinstance(item[0], str):
+            path = _path(item[1])
+            if path is not None:
+                found.append((item[0], path))
     return tuple(found)
 
 
@@ -1651,6 +1672,45 @@ def _outcomes_at(
     return f"it {joined}"
 
 
+# A value written as a constant: a number, `True`, `False`, `None`, or a string with no escape.
+_CONSTANT = re.compile(r"-?\d+(?:\.\d+)?|True|False|None|'[^'\\]*'|\"[^\"\\]*\"")
+
+
+def says_little(outcomes: Sequence[_Outcome]) -> bool:
+    """Whether an added callable's outcomes leave a test nothing to tell apart: none, as for one
+    that returns only `None`, or one constant it returns, as a command's exit status `0` is.
+
+    In the Action's field test on claim-ledger, the new commands `misplaced` and `earlier` each
+    printed a report and returned `0`, and each obligation asked to assert that it "returns `0`".
+    """
+    if not outcomes:
+        return True
+    (only, *others) = outcomes
+    return not others and only.kind == "return" and bool(_CONSTANT.fullmatch(only.value))
+
+
+def _printed_line(text: str, path: ExitPath, summary: bool) -> str:
+    shown = _quote(text) if text else "an empty line"
+    return f"{shown} {_path_text(path, summary)}" if path else shown
+
+
+def _printed_text(change: Change, outcomes: Sequence[_Outcome], room: int) -> str:
+    """`it prints `header`, `row` for an item of `rows`, and 2 more, and returns `0``: what an
+    added callable's own code prints, each with the conditions on its path, and the one value it
+    returns, in at most `room` characters. Where that is longer, fewer lines are named, and then
+    how many conditions a long path has."""
+    returned = f", and returns {_quote(outcomes[0].value)}" if outcomes else ""
+    lines = change.printed
+    texts = []
+    for count, summary in ((len(lines), False), (len(lines), True), (2, True), (1, True)):
+        shown = [_printed_line(text, path, summary) for text, path in lines[:count]]
+        if more := change.printed_total - len(shown):
+            shown.append(f"{more} more")
+        texts.append(f"it prints {_series(shown)}{returned}")
+    fitting = [text for text in texts if len(text) <= room]
+    return fitting[0] if fitting else texts[-1]
+
+
 def _lifecycle_scenario(found: _Finding) -> Scenario:
     added = found.change.kind == "symbol_added"
     shown = _quote(found.evidence.new if added else found.evidence.old)
@@ -1666,6 +1726,8 @@ def _lifecycle_scenario(found: _Finding) -> Scenario:
     # What its own code returns and raises, and on which branch: what a test of it asserts. A
     # field test judged noise every obligation that said only "with a representative input".
     outcomes = outcomes_of(found.change) if added else []
+    # What it prints, where what it returns tells nothing apart: a command's exit status `0`.
+    printing = added and bool(found.change.printed) and says_little(outcomes)
     many = len(outcomes) > 1
     if added and found.callers and is_private(found.evidence.symbol or ""):
         # A private helper is tested through the code that calls it, whose input a test chooses.
@@ -1674,6 +1736,16 @@ def _lifecycle_scenario(found: _Finding) -> Scenario:
         caller = _quote(found.callers[0])
         lead = f"Exercise {'each outcome of ' if many else ''}the new {found.subject} through "
         title = lead + _callers_within(found.callers, MAX_OBLIGATION_TITLE_CHARS - len(lead))
+        if printing:
+            given = f"{found.subject} is new: {shown}, and {callers} {verb} it; "
+            return found.scenario(
+                ObligationType.REGRESSION,
+                title,
+                given
+                + _printed_text(found.change, outcomes, MAX_OBLIGATION_TEXT_CHARS - len(given)),
+                f"{caller} runs with input that reaches {found.subject}",
+                f"What {found.subject} prints, through {caller}, is asserted line by line",
+            )
         if outcomes:
             given = f"{found.subject} is new: {shown}, and {callers} {verb} it; "
             return found.scenario(
@@ -1691,6 +1763,20 @@ def _lifecycle_scenario(found: _Finding) -> Scenario:
             f"{found.subject} is new: {shown}, and {callers} {verb} it",
             f"{caller} runs with input that reaches {found.subject}",
             f"What {caller} returns, raises, or leaves is asserted",
+        )
+    if printing:
+        given = f"{found.subject} is new: {shown}; "
+        paths = any(path for _, path in found.change.printed)
+        return found.scenario(
+            ObligationType.POSITIVE,
+            f"Assert what the new {found.subject} prints",
+            given + _printed_text(found.change, outcomes, MAX_OBLIGATION_TEXT_CHARS - len(given)),
+            f"{found.called} once for each path to what it prints"
+            if paths
+            else f"{found.called}, and what it prints is captured",
+            "What it prints is asserted line by line, not only what it returns"
+            if outcomes
+            else "What it prints is asserted line by line",
         )
     if added and outcomes:
         first = outcomes[0]
@@ -2474,11 +2560,13 @@ def weakly_anchored(
         # and says enough when some code reads them.
         return not context.readers
     # A private callable added with something to assert keeps its own obligation, which lists
-    # it: the code calling it says nothing of what it returns, as the field test's `_blend` did.
+    # it: the code calling it says nothing of what it returns, as the field test's `_blend` did,
+    # or of what it prints, as `_set_against` did, joined to the obligation of `earlier`.
     return (
         change.kind in LIFECYCLE_KINDS
         and is_private(evidence.symbol or "")
         and not outcomes_of(change)
+        and not change.printed
     )
 
 
