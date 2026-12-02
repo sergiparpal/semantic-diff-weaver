@@ -28,6 +28,7 @@ from .types import (
     FunctionExit,
     FunctionPrint,
     HandledFailure,
+    InputHint,
     LocalDefinition,
     ModuleReferences,
     SymbolReferences,
@@ -673,6 +674,213 @@ def lists_cases(value: ast.expr | None) -> bool:
     if isinstance(value, ast.Dict):
         return bool(value.keys)
     return isinstance(value, (ast.Tuple, ast.List, ast.Set)) and bool(value.elts)
+
+
+def listed_items(value: ast.expr | None) -> tuple[str, ...]:
+    """The items of a value that lists cases (see `lists_cases`), each as code, a dict's keys for a
+    dict, at most `MAX_LISTED_ITEMS`; none for any other value. A dict that unpacks another into it
+    lists the keys written."""
+    if not lists_cases(value):
+        return ()
+    if isinstance(value, ast.Call):
+        value = value.args[0]
+    elements = value.keys if isinstance(value, ast.Dict) else value.elts  # type: ignore[union-attr]
+    return tuple(
+        unparse_redacted(item, limits.MAX_EXIT_CHARS)
+        for item in elements[: limits.MAX_LISTED_ITEMS]
+        if item is not None
+    )
+
+
+# The calls that read the calendar's date or time: two reads in one call of a function can fall
+# on two days.
+CALENDAR_CLOCKS = (
+    "date.today",
+    "datetime.now",
+    "datetime.utcnow",
+    "datetime.today",
+    "timezone.now",
+)
+
+
+def _record_field(node: ast.AST) -> bool:
+    """Whether an expression reads a record's field by a key written as a constant: `t['seconds']`
+    or `row.get('session')`, on a name or an attribute chain."""
+    if isinstance(node, ast.Subscript):
+        return isinstance(node.slice, ast.Constant) and _chain(node.value) is not None
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        and bool(node.args)
+        and isinstance(node.args[0], ast.Constant)
+        and _chain(node.func.value) is not None
+    )
+
+
+def _record_of(node: ast.AST) -> str:
+    """The record a field read by `_record_field` reads, as code: `t` for `t['seconds']`."""
+    holder = node.value if isinstance(node, ast.Subscript) else node.func.value  # type: ignore[attr-defined]
+    return _chain(holder) or ""
+
+
+def _tested(test: ast.expr) -> list[ast.expr]:
+    """The parts of a test whose truth decides it: each operand of `and` and `or`, and what `not`
+    negates."""
+    if isinstance(test, ast.BoolOp):
+        return [part for value in test.values for part in _tested(value)]
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return _tested(test.operand)
+    return [test]
+
+
+def _absence(part: ast.expr) -> tuple[str, ast.expr] | None:
+    """The field whose absence a part of a test reads, and how: `none` for `x.get('k') is None`
+    or `is not None`, `type` for `isinstance(x.get('k'), T)`."""
+    if (
+        isinstance(part, ast.Compare)
+        and len(part.ops) == 1
+        and isinstance(part.ops[0], (ast.Is, ast.IsNot))
+        and isinstance(part.comparators[0], ast.Constant)
+        and part.comparators[0].value is None
+        and _record_field(part.left)
+    ):
+        return "none", part.left
+    if (
+        isinstance(part, ast.Call)
+        and isinstance(part.func, ast.Name)
+        and part.func.id == "isinstance"
+        and len(part.args) == 2
+        and _record_field(part.args[0])
+    ):
+        return "type", part.args[0]
+    return None
+
+
+def key_makers(tree: ast.AST) -> frozenset[str]:
+    """The names of the functions a file's code keys something by what they return: a call of one
+    is a set's element, a dict comprehension's key, or a subscript's index, or one is a `key=`."""
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        keys: list[ast.AST] = []
+        if isinstance(node, ast.SetComp):
+            keys.append(node.elt)
+        elif isinstance(node, ast.DictComp):
+            keys.append(node.key)
+        elif isinstance(node, ast.Subscript):
+            keys.append(node.slice)
+        elif isinstance(node, ast.keyword) and node.arg == "key":
+            if isinstance(node.value, ast.Name):
+                found.add(node.value.id)
+            elif isinstance(node.value, ast.Attribute):
+                found.add(node.value.attr)
+        for key in keys:
+            if isinstance(key, ast.Call):
+                if isinstance(key.func, ast.Name):
+                    found.add(key.func.id)
+                elif isinstance(key.func, ast.Attribute):
+                    found.add(key.func.attr)
+    return frozenset(found)
+
+
+def _composite(node: ast.Tuple) -> list[ast.expr]:
+    """The fields of one record a tuple holds, when it holds two or more: what the key it makes
+    tells records apart by."""
+    by_record: dict[str, list[ast.expr]] = {}
+    for item in node.elts:
+        if _record_field(item):
+            by_record.setdefault(_record_of(item), []).append(item)
+    return next((fields for fields in by_record.values() if len(fields) >= 2), [])
+
+
+def input_hints(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, makers: AbstractSet[str] = frozenset()
+) -> tuple[InputHint, ...]:
+    """What a callable's own code reads in a way that calls for a discriminating input, each with
+    its line, at most `MAX_INPUT_HINTS` (see `InputHint`). Nested functions, classes, and lambdas
+    are code of their own.
+
+    The Action's field test on claim-ledger and meal-manager named each in a change the change's
+    own tests did not cover: a turn of 0 seconds that `if t['seconds']` dropped; a commit whose
+    `turn_number` was missing, which `not isinstance(e.record.get('turn_number'), int)` let
+    through; two sessions with the same turn number, which `(row.get('session'),
+    row.get('turn_number'))` tells apart; and a meal registered as midnight passed between two
+    reads of `date.today()`.
+
+    A tuple keys something when it is a subscript's index, a set's element, a dict
+    comprehension's key, what an `in` test looks for, a name the code uses so, or what a function
+    returns that `makers` names (see `key_makers`).
+    """
+    nodes: list[ast.AST] = []
+    pending: list[ast.AST] = list(node.body)
+    while pending:
+        item = pending.pop()
+        if isinstance(item, _NESTED_SCOPES):
+            continue
+        nodes.append(item)
+        pending.extend(ast.iter_child_nodes(item))
+    keyed_names: set[str] = set()
+    keyed: dict[int, ast.Tuple] = {}
+    for item in nodes:
+        if isinstance(item, ast.Subscript):
+            if isinstance(item.slice, ast.Tuple):
+                keyed[id(item.slice)] = item.slice
+            elif isinstance(item.slice, ast.Name):
+                keyed_names.add(item.slice.id)
+        elif isinstance(item, ast.SetComp) and isinstance(item.elt, ast.Tuple):
+            keyed[id(item.elt)] = item.elt
+        elif isinstance(item, ast.DictComp) and isinstance(item.key, ast.Tuple):
+            keyed[id(item.key)] = item.key
+        elif isinstance(item, ast.Set):
+            keyed.update(
+                (id(element), element) for element in item.elts if isinstance(element, ast.Tuple)
+            )
+        elif isinstance(item, ast.Compare) and isinstance(item.ops[0], (ast.In, ast.NotIn)):
+            if isinstance(item.left, ast.Tuple):
+                keyed[id(item.left)] = item.left
+            elif isinstance(item.left, ast.Name):
+                keyed_names.add(item.left.id)
+    for item in nodes:
+        if isinstance(item, ast.Assign) and isinstance(item.value, ast.Tuple):
+            if any(
+                isinstance(target, ast.Name) and target.id in keyed_names for target in item.targets
+            ):
+                keyed[id(item.value)] = item.value
+        elif (
+            isinstance(item, ast.Return)
+            and isinstance(item.value, ast.Tuple)
+            and node.name in makers
+        ):
+            keyed[id(item.value)] = item.value
+    found: list[tuple[int, int, InputHint]] = []
+
+    def hint(kind: str, shown: ast.AST | str, at: ast.AST) -> None:
+        text = shown if isinstance(shown, str) else unparse_redacted(shown, limits.MAX_EXIT_CHARS)
+        found.append((at.lineno, at.col_offset, (kind, text, at.lineno)))  # type: ignore[attr-defined]
+
+    tests: list[ast.expr] = []
+    for item in nodes:
+        if isinstance(item, (ast.If, ast.While, ast.IfExp)):
+            tests.append(item.test)
+        elif isinstance(item, ast.comprehension):
+            tests.extend(item.ifs)
+        elif isinstance(item, ast.Call):
+            name = _chain(item.func) or ""
+            if any(name == clock or name.endswith(f".{clock}") for clock in CALENDAR_CLOCKS):
+                hint("clock", f"{name}()", item)
+    for test in tests:
+        for part in _tested(test):
+            if _record_field(part):
+                hint("falsy", part, part)
+            elif (absent := _absence(part)) is not None:
+                hint(absent[0], absent[1], part)
+    for tuple_node in keyed.values():
+        fields = _composite(tuple_node)
+        if fields:
+            parts = "\n".join(unparse_redacted(item, limits.MAX_EXIT_CHARS) for item in fields)
+            hint("key", parts, tuple_node)
+    found.sort(key=lambda item: (item[0], item[1]))
+    return tuple(item for _, _, item in found[: limits.MAX_INPUT_HINTS])
 
 
 TYPING_MODULES = frozenset({"typing", "typing_extensions"})
@@ -2352,6 +2560,7 @@ class FeatureVisitor(ast.NodeVisitor):
         self.descriptions: list[tuple[str, tuple[str, ...]]] = []
         self.keys: list[tuple[tuple[tuple[str, ...], str], ...]] = []
         self.listing: list[bool] = []
+        self.items: list[tuple[str, ...]] = []
         # The names a function's own code declares `global` or `nonlocal`, whose assignments
         # outlive the call; None for a module's or a class's body, all of whose names outlive it.
         # Gathered as the visit meets each declaration, which Python requires before any
@@ -2471,6 +2680,7 @@ class FeatureVisitor(ast.NodeVisitor):
         self.descriptions.append(described_value(value))
         self.keys.append(dict_keys(value))
         self.listing.append(lists_cases(value))
+        self.items.append(listed_items(value))
         self.local.append(local_names(self.declared, *targets))
 
     def visit_Assign(self, node: ast.Assign) -> None:
@@ -2605,6 +2815,7 @@ def snapshot_symbol(
     *,
     type_checking: frozenset[str] = frozenset(),
     typing: TypingContext | None = None,
+    makers: AbstractSet[str] = frozenset(),
 ) -> SymbolSnapshot:
     """A symbol as the comparison reads it. A module's or a class's own statements are taken as
     they run: the code of an `if TYPE_CHECKING:` block, spelled as one of `type_checking`, is no
@@ -2636,6 +2847,7 @@ def snapshot_symbol(
     exits_total = 0
     printed: tuple[FunctionPrint, ...] = ()
     printed_total = 0
+    inputs: tuple[InputHint, ...] = ()
     definitions: tuple[LocalDefinition, ...] = ()
     exports: tuple[str, ...] = ()
     kinds: tuple[tuple[str, str], ...] | None = None
@@ -2663,6 +2875,7 @@ def snapshot_symbol(
         walked = callable_exits(node, inline=inline, texts=visitor.texts)
         exits, exits_total, definitions = walked.exits, walked.total, walked.definitions
         printed, printed_total = walked.printed, walked.printed_total
+        inputs = input_hints(node, makers)
         if typing is not None:
             annotated = parameter_typing(node, typing)
             unread = annotations_unread(node, qualified_name, kind, typing)
@@ -2712,6 +2925,8 @@ def snapshot_symbol(
         descriptions=tuple(visitor.descriptions),
         keys=tuple(visitor.keys),
         listing=tuple(visitor.listing),
+        items=tuple(visitor.items),
+        inputs=inputs,
         local=tuple(visitor.local),
         exports=exports,
         exits=exits,
@@ -2857,12 +3072,16 @@ def extract_symbols(source: str, budget: AstBudget | None = None) -> list[Symbol
     type_checking = type_checking_spellings(tree) if "TYPE_CHECKING" in source else frozenset()
     typing = typing_context(tree, type_checking)
     owners = _method_owners(tree)
+    # The functions whose returned tuples the file keys something by.
+    makers = key_makers(tree)
     # The last names of each class's bases, by the class's name, as the file defines them so far.
     bases_of: dict[str, tuple[str, ...]] = {}
     for name, kind, node in _symbol_nodes(tree.body):
         if len(symbols) >= effective_budget.max_symbols_per_file:
             raise AstResourceLimit("symbol budget exceeded")
-        snapshot = snapshot_symbol(node, name, kind, type_checking=type_checking, typing=typing)
+        snapshot = snapshot_symbol(
+            node, name, kind, type_checking=type_checking, typing=typing, makers=makers
+        )
         owner = owners.get(id(node))
         if owner is not None and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             snapshot.owner_bases = _bases(owner)

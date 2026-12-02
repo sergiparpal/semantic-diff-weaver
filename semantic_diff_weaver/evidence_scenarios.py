@@ -353,6 +353,13 @@ class Change:
     # prints and the conditions on its path; and how many calls print.
     printed: tuple[FunctionPrint, ...] = ()
     printed_total: int = 0
+    # What its symbol's changed code reads that calls for a discriminating input, as `ast_diff`
+    # records it (see `ast_diff.analyze.changed_inputs`): each a kind, what it reads, and, for the
+    # calendar clock, how many reads.
+    inputs: tuple[tuple[str, str, int], ...] = ()
+    # Each variable a changed assignment gives a value listing cases, with the items it gained, at
+    # most `MAX_CHANGED_VALUES`, how many, and whether the old side wrote the variable.
+    gained_items: tuple[tuple[str, tuple[str, ...], int, bool], ...] = ()
     # The local variables its exits' values read, each with its assignments, as `ast_diff`
     # records them.
     definitions: tuple[LocalDefinition, ...] = ()
@@ -491,6 +498,8 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         exits_total=_count(metadata.get("exits_total"), len(exits)),
         printed=(printed := _printed(metadata.get("printed"))),
         printed_total=_count(metadata.get("printed_total"), len(printed)),
+        inputs=_inputs(metadata.get("inputs")),
+        gained_items=_gained(metadata.get("gained_items")),
         definitions=_definitions(metadata.get("definitions")),
         handled_failures=_handled(metadata.get("handled_failures")),
         file_steps=(steps := _file_steps(metadata.get("file_steps"))),
@@ -676,6 +685,52 @@ def _exits(value: object) -> tuple[FunctionExit, ...]:
         )
         if len(conditions) == len(item[2]):
             found.append((item[0], item[1], conditions))
+    return tuple(found)
+
+
+# The kinds of what a changed code reads that calls for a discriminating input.
+_INPUT_KINDS = frozenset({"falsy", "none", "type", "key", "clock"})
+
+
+def _inputs(value: object) -> tuple[tuple[str, str, int], ...]:
+    """What a delta's metadata records its symbol's changed code reads that calls for a
+    discriminating input: each a kind, what it reads, and a count for the clock. One out of shape
+    is dropped."""
+    if not isinstance(value, (list, tuple)):
+        return ()
+    found: list[tuple[str, str, int]] = []
+    for item in value:
+        if not (
+            isinstance(item, (list, tuple))
+            and len(item) in {2, 3}
+            and item[0] in _INPUT_KINDS
+            and isinstance(item[1], str)
+            and item[1]
+        ):
+            continue
+        count = item[2] if len(item) == 3 else 0
+        if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+            found.append((item[0], item[1], count))
+    return tuple(found)
+
+
+def _gained(value: object) -> tuple[tuple[str, tuple[str, ...], int, bool], ...]:
+    """The items a delta's metadata records each listing variable gained, each the variable, the
+    items, how many, and whether the old side wrote it. One out of shape is dropped."""
+    if not isinstance(value, (list, tuple)):
+        return ()
+    found: list[tuple[str, tuple[str, ...], int, bool]] = []
+    for item in value:
+        if (
+            isinstance(item, (list, tuple))
+            and len(item) == 4
+            and isinstance(item[0], str)
+            and isinstance(item[1], (list, tuple))
+            and item[1]
+            and all(isinstance(part, str) for part in item[1])
+            and isinstance(item[3], bool)
+        ):
+            found.append((item[0], tuple(item[1]), _count(item[2], len(item[1])), item[3]))
     return tuple(found)
 
 
@@ -1404,7 +1459,10 @@ def _assignment_scenario(found: _Finding) -> Scenario:
             ObligationType.REGRESSION,
             f"Clarify and characterize what {readers} {verb} with the changed {names}",
             f"{found.changed}, which {readers} {'reads' if len(found.readers) == 1 else 'read'}",
-            f"{_quote(found.readers[0])} is called with input the changed value decides",
+            _including(
+                f"{_quote(found.readers[0])} is called with input the changed value decides",
+                _gained_phrases(found.change),
+            ),
             "Its result under the new value is asserted",
         )
     if (module or found.change.symbol_kind == "class") and found.change.assigned_names:
@@ -1413,7 +1471,7 @@ def _assignment_scenario(found: _Finding) -> Scenario:
             ObligationType.REVIEW,
             f"Clarify and characterize the code that reads {names}",
             found.changed,
-            "Code that reads the new value runs",
+            _including("Code that reads the new value runs", _gained_phrases(found.change)),
             "Its outcome with the new value is asserted",
         )
     return found.scenario(
@@ -2424,7 +2482,9 @@ def evidence_scenarios(
     if picked is None:
         return (_nested_scenario(behavior, context.nested, relevance),) if context.nested else ()
     evidence, change = picked
-    scenarios = _scenarios_of(_found(behavior, evidence, change, relevance, context))
+    scenarios = _with_inputs(
+        _scenarios_of(_found(behavior, evidence, change, relevance, context)), change
+    )
     beside = _beside_the_return(behavior, changes, evidence, change)
     if beside is None:
         return scenarios
@@ -2433,6 +2493,109 @@ def evidence_scenarios(
     # joined it to the return's.
     second = _found(behavior, *beside, max(0, relevance - SECOND_SCENARIO_RELEVANCE_DROP), context)
     return (*scenarios, *_scenarios_of(second)[:1])
+
+
+def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
+    """What a test passes to tell the change's code from a plausible slip, from what the code
+    reads (see `Change.inputs`): the clock first, then the fields whose truth, being `None`, or
+    type decides a test, then a key's parts."""
+    phrases: list[str] = []
+    clock = next((item for item in inputs if item[0] == "clock"), None)
+    if clock is not None:
+        phrases.append(
+            f"a call during which the date changes between its {clock[2]} reads of "
+            f"{_quote(clock[1])}"
+        )
+    for kind, ending in (
+        ("falsy", "is `0` or empty"),
+        ("none", "is `None`"),
+        ("type", "is missing or of another type"),
+    ):
+        fields = [text for item_kind, text, _ in inputs if item_kind == kind]
+        if not fields:
+            continue
+        shown = [_quote(text) for text in fields[:MAX_QUOTED_VALUES]]
+        if more := len(fields) - len(shown):
+            shown.append(f"{more} more")
+        joined = (
+            " or ".join(shown) if len(shown) <= 2 else f"{', '.join(shown[:-1])}, or {shown[-1]}"
+        )
+        if kind == "none" and all(".get(" in text for text in fields):
+            # A field read with `get` is `None` when the record lacks it too.
+            ending = "is missing or `None`"
+        phrases.append(f"a case where {joined} {ending}")
+    key = next((text for kind, text, _ in inputs if kind == "key"), None)
+    if key is not None:
+        parts = [_quote(part) for part in key.split("\n")]
+        phrases.append(
+            f"two items that differ only in {parts[0]}, and two that differ only in {parts[1]}"
+            if len(parts) == 2
+            else f"two items that differ only in one of {_series(parts)}"
+        )
+    return phrases
+
+
+# What leads the inputs a scenario's input names to tell the code from a plausible slip, which the
+# obligations merge apart from (see `base_when`).
+INCLUDING = ", including "
+
+
+def base_when(when: str) -> str:
+    """A scenario's input without the inputs `_including` named in it: two findings on one test
+    whose evidence names different inputs still ask for one test."""
+    return when.split(INCLUDING, 1)[0]
+
+
+def _including(when: str, phrases: Sequence[str]) -> str:
+    """`when`, with as many of `phrases` as the obligation's text allows, from the first. A phrase
+    may list values with commas, so two are joined with a semicolon."""
+    for count in range(len(phrases), 0, -1):
+        shown = list(phrases[:count])
+        joined = shown[0] if count == 1 else f"{'; '.join(shown[:-1])}; and {shown[-1]}"
+        longer = f"{when}{INCLUDING}{joined}"
+        if len(longer) <= MAX_OBLIGATION_TEXT_CHARS:
+            return longer
+    return when
+
+
+def _with_inputs(scenarios: tuple[Scenario, ...], change: Change) -> tuple[Scenario, ...]:
+    """The scenarios, the first's input naming what tells the change's code from a plausible
+    slip, where its symbol's changed code reads something that calls for it.
+
+    In the Action's field test, the change's own tests covered what each obligation asked, and
+    what they missed was such an input: a turn of 0 seconds, a commit with no `turn_number`, two
+    sessions with one turn number, and a meal registered as midnight passed. Of a changed
+    symbol's findings, each names what its own evidence quotes: a raise the change moved says
+    nothing of the clock a changed comparison reads. An added symbol's names them all.
+    """
+    inputs = change.inputs
+    if change.kind != "symbol_added":
+        quoted = " ".join((*change.added, *change.removed))
+        inputs = tuple(
+            item for item in inputs if any(part in quoted for part in item[1].split("\n"))
+        )
+    phrases = _input_phrases(inputs)
+    if not scenarios or not phrases:
+        return scenarios
+    first = scenarios[0]
+    return (replace(first, when=_including(first.when, phrases)), *scenarios[1:])
+
+
+def _gained_phrases(change: Change) -> list[str]:
+    """Each value a module's listing variable gained, or holds when it is new: the cases its
+    readers handle, which a test passes one by one (see `extract.listed_items`)."""
+    names = set(change.assigned_names)
+    phrases = []
+    for name, items, total, existed in change.gained_items:
+        if name not in names:
+            continue
+        shown = [_quote(item) for item in items]
+        if more := total - len(shown):
+            shown.append(f"{more} more")
+        phrases.append(
+            f"each value {_quote(name)} {'gained' if existed else 'holds'}, {_series(shown)}"
+        )
+    return phrases
 
 
 def _found(

@@ -2031,6 +2031,72 @@ what it prints is what a test of it checks.
   what they print. `_set_against` takes an obligation of its own, so the sixteen hold 134
   obligations where they held 133. Their 130 findings and 114 cards stay.
 
+## Output-affecting corrections (2026-12-02, the input that tells a change apart)
+
+In the Action's field test, the changes came with tests of their own, and those covered what most
+obligations asked. What the tests missed, in the notes on the judged analyses, was often one input
+that tells the changed code from a plausible slip:
+- **A field whose truth decides a test.** In claim-ledger's push 32ab858, a turn of 0 seconds:
+  `timed = [t for t in answered if t['seconds']]` reads `0` as missing.
+- **A field whose absence or type decides a test.** In push edf8501, a commit of the same
+  `turn_id` with no `turn_number`, which `not isinstance(e.record.get('turn_number'), int)` lets
+  through.
+- **The parts of a key.** In push c595bd1, two sessions with the same turn number, which
+  `(row.get('session'), row.get('turn_number'))` tells apart.
+- **The calendar clock read twice.** In meal-manager's pull request 68, a meal registered as
+  midnight passes between two reads of `date.today()`.
+- **The values a listing constant gained.** In pushes 22f0904 and 241128f, each label a new or
+  longer `LABELS` tuple holds.
+
+A survey of the shapes of code behind such notes found these five, and more that are left for
+later: a filter of several conditions, the first of several items winning, an exact type test, a
+numeric threshold in new code, ties in an order, and items grouped by a key.
+
+**The correction.**
+- **What extraction records** (`extract.input_hints`, `SymbolSnapshot.inputs`). For each callable,
+  what its own code reads that calls for such an input, each with its line:
+  - `falsy`: a record's field, `x['k']` or `x.get('k')`, whose truth decides a test of an `if`, a
+    `while`, a conditional expression, or a comprehension;
+  - `none` and `type`: one whose being `None`, or whose type through `isinstance`, does;
+  - `key`: the fields of one record that a tuple keys something by. The tuple is a subscript's
+    index, a set's element, a dict comprehension's key, what an `in` test looks for, a name used
+    so, or what a function returns that the file keys something by (`extract.key_makers`);
+  - `clock`: a read of the calendar's date or time, `date.today()` or `datetime.now()`.
+
+  At most `MAX_INPUT_HINTS`, 12, are kept. Nested code is code of its own.
+- **What a delta carries** (`ast_diff.analyze.changed_inputs`, delta metadata `inputs`). Each
+  delta of a symbol carries the hints on lines of its own code the diff changed, each once. The
+  clock counts once there are two reads, either of them changed.
+- **A listing constant's new items** (`extract.listed_items`, `SymbolSnapshot.items`, delta
+  metadata `gained_items`). For each variable a module's changed assignment gives a value that
+  lists cases, the items no assignment of the old side gave it. A name of Python's own, such as
+  `__all__` or `__slots__`, has none.
+- **The obligation** (`evidence_scenarios._with_inputs`). The first scenario of a finding names
+  the inputs in its input: "`latency` runs with input that reaches `_by_configuration`, including
+  a case where `t['route']`, `t['seconds']`, or 1 more is `0` or empty".
+  - A changed symbol's finding names only those its own evidence quotes. A raise the change moved
+    says nothing of the clock a changed comparison reads.
+  - An added symbol's finding names them all.
+  - A module's obligation names each value a listing variable gained, or holds when it is new.
+- **The merge.** Two findings that ask for one test still share its obligation when their inputs
+  differ (`base_when`). The obligation keeps the input that names more.
+
+**Measured.**
+- **Development cases.** On the 180 development cases, no benchmark measure changes, and they hold
+  the same 468 findings, 451 obligations, and 380 cards. Three obligations in two cases name an
+  input:
+  - limits's pull request 249: `result.get('expiresAt')` or `result['previousCount']` is `0` or
+    empty, in both `get_sliding_window` methods;
+  - humanize's 465: each separator table gained `'tr_TR'`.
+- **Field replay.** Of the sixteen judged field analyses, seven change, through twelve obligations,
+  and their 130 findings, 134 obligations, and 114 cards stay. Six of the twelve name the input a
+  note asked for: the 0-second turn, the missing `turn_number`, the two sessions with one turn
+  number, the midnight between two reads, and the labels of `LABELS` in both pushes. The other
+  six name a route's model and prompt version, `what['route']` being `None`, a missing
+  `claim_id`, and the keys `VERDICT_TABLE` gained.
+- **The measure is in sample.** The shapes came from these notes. The field's next judgments are
+  the test that is not.
+
 ## Output-affecting corrections (2026-11-13, a nested function's obligations)
 
 `SDW-RULE-NESTED` gives a function whose own code reads the same, and whose body changed only as the

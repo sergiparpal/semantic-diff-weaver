@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Obligations:** an obligation names the input that tells the changed code from a plausible
+  slip, where the code reads something that calls for one. In the Action's field test, the
+  changes' own tests covered what most obligations asked, and what they missed was often such an
+  input: a turn of 0 seconds that `if t['seconds']` dropped, a commit with no `turn_number`, two
+  sessions with one turn number, a meal registered as midnight passed between two reads of
+  `date.today()`, and each label a `LABELS` tuple gained.
+  - **What it names.** A case where a record's field whose truth decides a test is `0` or empty,
+    or one whose being `None` or type decides it is missing. Two items that differ only in one
+    part of a key that a tuple of a record's fields makes. A call during which the date changes
+    between two reads of the calendar clock. Each value a module's listing constant gained.
+  - **Where.** The first obligation of a finding, in its input: "…, including a case where
+    `t['seconds']` is `0` or empty". A changed symbol's finding names only what its evidence
+    quotes. Two findings that ask for one test still share its obligation.
+  - **Where it changes output.** On the 180 development cases, no benchmark measure, finding,
+    obligation count, or card changes, and three obligations in two cases name an input. Of the
+    sixteen judged field analyses, seven change through twelve obligations, six of them naming
+    the input a note on them asked for.
 - **Obligations:** an added callable whose outcomes tell nothing apart, and whose own code prints,
   is asserted by what it prints. Its outcomes tell nothing apart when it has none, or returns one
   constant, as a command's exit status. In the Action's field test on claim-ledger, the new

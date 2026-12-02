@@ -12,6 +12,7 @@ from .evidence_scenarios import (
     Change,
     Context,
     UnrunLine,
+    base_when,
     evidence_scenarios,
     primary_kind,
     weakly_anchored,
@@ -406,7 +407,7 @@ def generate_obligations(
             # that said nowhere which of them a test should call.
             key = (
                 canonical_phrase(scenario.given),
-                canonical_phrase(scenario.when),
+                canonical_phrase(base_when(scenario.when)),
                 canonical_phrase(scenario.then),
                 coverage,
                 files if scenario in quoting[behavior.id] else (),
@@ -419,7 +420,7 @@ def generate_obligations(
             test = (
                 scenario.type,
                 canonical_phrase(scenario.title),
-                canonical_phrase(scenario.when),
+                canonical_phrase(base_when(scenario.when)),
                 canonical_phrase(scenario.then),
                 coverage,
                 files,
@@ -428,12 +429,14 @@ def generate_obligations(
             if existing is None and quoted:
                 existing = _same_test(scenario.given, by_test.get(test, ()))
             if existing is not None:
-                # Of one test written twice, the Given that quotes more says it.
+                # Of one test written twice, the Given that quotes more says it, and the input
+                # that names more inputs to pass.
                 richer = (
                     scenario.given
                     if _quotes(existing.given) < _quotes(scenario.given)
                     else existing.given
                 )
+                fuller = max(existing.when, scenario.when, key=len)
                 existing.behavior_change_ids = sorted(
                     set([*existing.behavior_change_ids, behavior.id])
                 )
@@ -450,6 +453,7 @@ def generate_obligations(
                     existing.origin = scenario_origin
                 if key not in by_semantics:
                     existing.given = richer
+                existing.when = fuller
                 existing.confidence = max(existing.confidence, behavior.confidence)
                 if position == 0:
                     first_obligation.setdefault(behavior.id, existing)
