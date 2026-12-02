@@ -266,3 +266,95 @@ def test_a_skeleton_for_an_api_obligation_goes_beside_its_candidate(repo_factory
     assert skeleton["path"] == "tests/test_openapi.py" and skeleton["new_file"] is True
     assert skeleton["test"].startswith("test_delete_orders_id")
     assert "tests/test_orders.py::test_delete_order" in result["patch"]
+
+
+# The review of 0.28.1 removed `pending` from the values `POST /orders` accepts, written inline
+# and through a reusable component, and read the obligations each gave (`docs/decisions.md`,
+# "False findings left for later").
+ENUM_API = """openapi: 3.0.3
+info: {{title: Shop, version: "1"}}
+paths:
+  /orders:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:{inline}
+      responses:
+        "201": {{description: Created}}
+{components}"""
+INLINE_ENUM = """
+              type: object
+              required: [status]
+              properties:
+                status: {{type: string, enum: {values}}}"""
+REFERENCED_ENUM = ' {$ref: "#/components/schemas/Order"}'
+ENUM_COMPONENT = """components:
+  schemas:
+    Order:
+      type: object
+      required: [status]
+      properties:
+        status: {{type: string, enum: {values}}}
+"""
+POST_TESTS = (
+    "def test_post_order(client):\n"
+    "    assert client.post('/orders', json={'status': 'pending'}).status_code == 201\n"
+)
+
+
+def _inline_enum(values: str) -> str:
+    return ENUM_API.format(inline=INLINE_ENUM.format(values=values), components="")
+
+
+def _referenced_enum(values: str) -> str:
+    return ENUM_API.format(inline=REFERENCED_ENUM, components=ENUM_COMPONENT.format(values=values))
+
+
+def _obligations(analysis: dict[str, Any]) -> list[dict[str, Any]]:
+    return analysis["test_obligations"]
+
+
+def test_an_enum_a_request_body_lost_asks_for_the_request_that_carries_it(repo_factory) -> None:
+    envelope = _analysis(
+        repo_factory,
+        {
+            "openapi.yaml": _inline_enum('["pending", "shipped"]'),
+            "tests/test_orders.py": POST_TESTS,
+        },
+        {"openapi.yaml": _inline_enum('["shipped"]')},
+    )
+    analysis = envelope["analysis"]
+    assert _findings(analysis) == {("openapi.yaml", "POST /orders"): "validation_change"}
+    (obligation,) = _obligations(analysis)
+    assert obligation["when"] == 'A request to `POST /orders` carries `status` as `"pending"`'
+    assert obligation["then"] == ("It is rejected, and the error the operation reports is asserted")
+    assert [(item["path"], item["symbol"]) for item in obligation["candidate_existing_tests"]] == [
+        ("tests/test_orders.py", "test_post_order")
+    ]
+    assert 'carries `status` as `"pending"`' in envelope["markdown"]
+
+
+def test_the_same_enum_in_a_component_asks_at_the_operations_that_use_it(repo_factory) -> None:
+    envelope = _analysis(
+        repo_factory,
+        {
+            "openapi.yaml": _referenced_enum('["pending", "shipped"]'),
+            "tests/test_orders.py": POST_TESTS,
+        },
+        {"openapi.yaml": _referenced_enum('["shipped"]')},
+    )
+    analysis = envelope["analysis"]
+    # The side a component is used on is unread, so the finding is still an output contract's;
+    # its obligation says so, and asks for the test on whichever side the operations use it.
+    assert _findings(analysis) == {("openapi.yaml", "Order"): "output_contract_change"}
+    (obligation,) = _obligations(analysis)
+    assert obligation["given"].endswith(
+        "Which operations use `Order`, and on which side, is unread: a reference is compared as "
+        "text and never resolved"
+    )
+    assert obligation["when"] == (
+        'A request or response of an operation that uses `Order` carries `status` as `"pending"`'
+    )
+    assert "where the operations using `Order` validate it" in obligation["then"]

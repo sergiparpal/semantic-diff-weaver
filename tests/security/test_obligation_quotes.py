@@ -87,3 +87,81 @@ def test_a_skeleton_of_an_obligation_quoting_hostile_code_carries_it_only_in_com
     # A test's name comes from the title's prose, never from the code it quotes.
     assert all(re.fullmatch(r"test_[a-z0-9_]+", name) for name in names)
     assert not any(MARKER.casefold() in name for name in names)
+
+
+# A document is untrusted too: a route, a property name, and a value of an `enum` are all text a
+# repository chooses, and an API schema finding's obligations quote them.
+HOSTILE_SCHEMA = {
+    "openapi": "3.0.3",
+    "info": {"title": "Shop", "version": "1"},
+    "paths": {
+        "/orders": {
+            "post": {
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    f"status {HOSTILE}": {
+                                        "type": "string",
+                                        "enum": ["pending", f"shipped {HOSTILE}"],
+                                    }
+                                },
+                            }
+                        }
+                    },
+                },
+                "responses": {"201": {"description": "Created"}},
+            }
+        }
+    },
+}
+
+
+def _hostile_schema(values: list[str]) -> str:
+    document = json.loads(json.dumps(HOSTILE_SCHEMA))
+    schema = document["paths"]["/orders"]["post"]["requestBody"]["content"]["application/json"]
+    schema["schema"]["properties"][f"status {HOSTILE}"]["enum"] = values
+    return json.dumps(document, indent=2) + "\n"
+
+
+def test_a_hostile_api_schema_is_quoted_only_inside_code_spans(repo_factory) -> None:
+    repo, base, head = repo_factory(
+        {"openapi.json": _hostile_schema(["pending", f"shipped {HOSTILE}"])},
+        {"openapi.json": _hostile_schema([f"shipped {HOSTILE}"])},
+    )
+    envelope = analyze(
+        {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "both"}
+    )
+    obligations = envelope["analysis"]["test_obligations"]
+    # The value the `enum` lost is quoted, so the test is not vacuous.
+    assert any(MARKER in item["when"] for item in obligations), obligations
+    lines = envelope["markdown"].splitlines()
+    assert [line for line in lines if OBLIGATION_LINE.match(line) and MARKER in line]
+    for line in lines:
+        if not OBLIGATION_LINE.match(line):
+            continue
+        prose = "".join(part for part, code in split_code_spans(line) if not code)
+        for text in OUTSIDE_A_SPAN:
+            assert text not in prose, (text, line)
+
+
+def test_a_credential_in_a_schema_value_is_redacted_in_its_obligation(repo_factory) -> None:
+    secret = f"ghp_{'a' * 36}"
+    repo, base, head = repo_factory(
+        {"openapi.json": _hostile_schema(["pending", secret])},
+        {"openapi.json": _hostile_schema([secret])},
+    )
+    envelope = analyze(
+        {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "both"}
+    )
+    texts = [
+        text
+        for item in envelope["analysis"]["test_obligations"]
+        for text in (item["title"], item["given"], item["when"], item["then"])
+    ]
+    assert any("[REDACTED]" in text for text in texts), texts
+    assert not any(secret in text for text in texts)
+    assert secret not in envelope["markdown"]

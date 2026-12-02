@@ -518,6 +518,62 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## An API schema finding's obligations, written from its evidence (2026-12-02)
+
+The review's second probe below is half fixed: an `enum` that lost `"pending"` from the request
+body of `POST /orders` asked for "an input at the changed validation condition", and for one the
+change made valid where it made none; it now asks for a request that carries `status` as
+`"pending"`, and for the error the operation reports. A category's scenarios name no symbol and no
+value, and they are written for Python — a changed response status asked that "the changed
+callable returns" a value — while the delta holds the operation, the place in the document, and
+the value on each side. `schema_scenarios.py` writes them from that, as `evidence_scenarios.py`
+writes a Python finding's. What stays unfixed is the side a reusable component is used on, which
+needs the index of uses the entry below describes; the scenario now says that it is unread.
+
+- **The side of the wire decides what a test can do.** Every delta already records it, for the
+  classification: a request is sent and validated, a response is read by a client, a standalone
+  JSON Schema validates whatever document it is given, and a reusable component is used by
+  operations the comparison does not follow. A request's scenario sends a value and asks what the
+  operation answers; a response's reads one and asks what the client does with it; a standalone
+  schema's names the validator rather than an operation, which it has none of.
+- **A component says that its uses are unread.** Its Given ends with it, its When speaks of "a
+  request or response of an operation that uses `Order`", and its Then asks for the rejection
+  where the operations validate it and for the value's absence where they return it. The finding
+  is still classified as a response's, which is the false finding the entry below keeps: the
+  scenario no longer reads as though that were known.
+- **What each kind quotes.** An `enum` names the values it gained and lost, parsed back from the
+  two lists the delta shows, and asks for one of each; where a list was cut or redacted past
+  parsing, the lists stand for the values. `required` names the properties it gained and lost,
+  which the delta already recorded. A bound asks for a value at the new bound and one past it,
+  naming the keyword that sets it. A `pattern` or `format` asks for a value the former accepted
+  and one the new does. A `default` asks what omitting the field gives, and for the former default
+  passed explicitly. A property added asks for a request that omits it — rejected where it is
+  required, as it was before where it is not — and one that carries it; a property removed asks
+  whether a request that still sends it is rejected or ignored. A `$ref` that moved asks for a
+  value the former schema fit, and says that what the two schemas differ by is unread. A keyword
+  no rule names quotes what it reads on each side and asks what it changes. An operation's own
+  shape — a parameter, a request body, a response, a media type, the security it requires, where
+  the API is served from — asks for the request or the client that meets it.
+- **The field is the path of keys down to the change.** `compare._compare_schema` now records it
+  on each delta it makes, `status` or `address.city`, since the location it already recorded is
+  for reading, not for sending: a scenario needs the field by itself to say what a request
+  carries. The two "required" deltas of an operation name `required` as their keyword, so that the
+  place reads as the parameter or body it is about rather than ending in the word.
+- **Both halves of a pair are said.** A response added beside one removed, or a property added
+  beside one removed, is one finding, and its primary evidence alone left the other half
+  unmentioned where the category's two scenarios had covered the contract loosely. The paired
+  kind's first scenario now follows the primary's, at the relevance a second scenario of one
+  finding takes.
+- **What is quoted is what the delta shows.** Each side is the delta's own text with the place it
+  repeats stripped, already redacted and bounded by `deltas.shown`, and the values of an `enum`
+  are parsed back from that text rather than from the document, so nothing a scenario quotes was
+  read again. A list longer than the delta shows does not parse, and the fallback scenario quotes
+  the lists as they came.
+- **A kind with no scenario keeps its category's.** `SCENARIO_KINDS` is the set the module writes
+  for, and a delta outside it — a configuration file's, a document that could not be parsed, or a
+  kind added to `compare.py` later — falls through to `taxonomy.py` as before, so a new kind is
+  reported, if generically, until it is written for.
+
 ## A rename of a function's own variables (2026-12-02)
 
 The review's first probe below, rebuilt here, is fixed: renaming `item` to `value` throughout
@@ -640,6 +696,10 @@ nearly riskless by construction.
   `enum` before and after, so its obligations could be written from its evidence, as
   `evidence_scenarios.py` writes a Python finding's: here, that a request with `status: "pending"`
   is now rejected. This follows no reference, so it can come before the fix below, and serves it.
+  **Built on 2026-12-02**, as the section above records: every kind of API schema delta now writes
+  its scenarios from its evidence, and a component's says that which operations use it, and on
+  which side, is unread. The reading of a component as a response, and the candidate tests it
+  finds none of, are what the fix below would still change.
 - **That fix would be an index of uses within the document.** Built once from the document's own
   references, through other components too, it says which operations reach each component, and on
   which side. Cycle-safe and bounded like the comparison, it inlines nothing, so references that

@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+- **Obligations:** an API schema finding's obligations are written from its own evidence. An
+  outside review of 0.28.1 removed `pending` from the values `POST /orders` accepts, and the
+  analysis asked for "an input at the changed validation condition", and for an input the change
+  made valid where it made none. It now asks for a request that carries `status` as `"pending"`,
+  and for the error the operation reports. `docs/decisions.md` kept the probe under "False
+  findings left for later (2026-12-01)"; this is the half of it that needs no reference resolved.
+  - **The side of the wire decides what a test can do.** Every delta already records it, for the
+    classification: a request's scenario sends a value and asks what the operation answers, a
+    response's reads one and asks what the client does with it, and a standalone JSON Schema's
+    names the validator rather than an operation, which it has none of.
+  - **A component says that its uses are unread.** A `$ref` is compared as text, so which
+    operations reach a reusable schema, and on which side, is unknown: its Given says so, its
+    When speaks of a request or response of an operation that uses it, and its Then asks for the
+    rejection where they validate it and for the value's absence where they return it. The
+    finding is still classified as a response's, which is the false finding the entry keeps.
+  - **What each kind quotes.** An `enum` names the values it gained and lost, parsed back from
+    the lists the delta shows, and asks for one of each; `required` the properties it gained and
+    lost; a bound either side of the new bound, with the keyword that sets it; a `pattern` or
+    `format` a value the former accepted and one the new does; a `default` what omitting the
+    field gives, and the former default passed explicitly; a property added or removed what a
+    request that omits it, or still sends it, now gets. A `$ref` that moved says that what the
+    two schemas differ by is unread, and a keyword no rule names quotes what it reads on each
+    side. An operation's own shape — a parameter, a request body, a response, a media type, the
+    security it requires, where the API is served from — asks for the request or the client that
+    meets it. A finding whose evidence holds both halves of a pair, a response added and one
+    removed, says both.
+  - **The field a test sends.** `schema_diff/compare.py` records on each delta within a schema
+    the path of keys down to what changed, `status` or `address.city`, since the location it
+    already recorded is for reading rather than for sending.
+  - **Where it changes output.** One analysis of the 180 development cases: psf/black#5643
+    changes `black.schema.json`, and its two category scenarios become one that names the field
+    and says the two lists differ past what the delta shows. The cases hold 468 findings and 380
+    cards as before and 450 obligations where they held 451, with recall at 242 of 243 and
+    precision at 58.3%. The sixteen judged field analyses hold no API schema, so nothing there
+    moves. Schema 1.5 and every golden are unchanged.
+
 ## 0.29.1 - 2026-12-02
 
 A rename of a function's own variables, which an outside review of 0.28.1 found reported as a

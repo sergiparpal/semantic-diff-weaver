@@ -10,7 +10,9 @@ and `x-` extensions change no behavior, so nothing reads them.
 
 Each delta names where in the document it is, and whether that place is part of a request, a
 response, a reusable component, or a standalone JSON Schema: one change means different things
-there, so the classification reads it.
+there, so the classification reads it. A delta within a schema also names the path of keys down
+to what changed, `status` or `address.city`, which is the field a test sends or reads (see
+`schema_scenarios`).
 """
 
 from __future__ import annotations
@@ -145,10 +147,20 @@ def _compare_schema(
         return
     location = _location(prefix, pointer)
     if old is ABSENT:
-        deltas.add(symbol, "schema_added", ABSENT, new, location=location, context=context)
+        deltas.add(
+            symbol, "schema_added", ABSENT, new, location=location, context=context, pointer=pointer
+        )
         return
     if new is ABSENT:
-        deltas.add(symbol, "schema_removed", old, ABSENT, location=location, context=context)
+        deltas.add(
+            symbol,
+            "schema_removed",
+            old,
+            ABSENT,
+            location=location,
+            context=context,
+            pointer=pointer,
+        )
         return
     if depth > MAX_SCHEMA_DEPTH or not isinstance(old, dict) or not isinstance(new, dict):
         # A boolean JSON Schema, a malformed one, or one nested past the bound, as a whole.
@@ -160,6 +172,7 @@ def _compare_schema(
             location=location,
             context=context,
             keyword="schema",
+            pointer=pointer,
         )
         return
 
@@ -174,6 +187,7 @@ def _compare_schema(
                 location=_location(prefix, pointer, keyword),
                 context=context,
                 keyword=keyword,
+                pointer=pointer,
             )
 
     keyword_delta("$ref", "schema_ref_change")
@@ -194,6 +208,7 @@ def _compare_schema(
             location=_location(prefix, pointer, "required"),
             context=context,
             keyword="required",
+            pointer=pointer,
             became_required=sorted(new_required - old_required),
             became_optional=sorted(old_required - new_required),
         )
@@ -209,6 +224,7 @@ def _compare_schema(
             ABSENT,
             location=_location(prefix, _child(pointer, name)),
             context=context,
+            pointer=_child(pointer, name),
             required=name in old_required,
         )
     for name in sorted(new_properties.keys() - old_properties.keys()):
@@ -219,6 +235,7 @@ def _compare_schema(
             new_properties[name],
             location=_location(prefix, _child(pointer, name)),
             context=context,
+            pointer=_child(pointer, name),
             required=name in new_required,
         )
     for name in sorted(old_properties.keys() & new_properties.keys()):
@@ -405,6 +422,7 @@ def _compare_parameters(
                 after.get("required", False),
                 location=f"parameter {key} required",
                 context="request",
+                keyword="required",
                 required=after.get("required") is True,
             )
         _compare_schema(
@@ -442,6 +460,7 @@ def _compare_request_body(symbol: str, old: Any, new: Any, deltas: Deltas) -> No
             new.get("required", False),
             location="request body required",
             context="request",
+            keyword="required",
         )
     _compare_ref(symbol, old, new, location="request body", context="request", deltas=deltas)
     _compare_content(

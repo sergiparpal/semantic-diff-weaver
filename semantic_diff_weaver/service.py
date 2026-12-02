@@ -65,6 +65,7 @@ from .path_policy import (
 )
 from .renderer import render_transport
 from .schema_diff import DocumentAnalysis, analyze_schemas, analyze_settings
+from .schema_scenarios import schema_changes_by_evidence
 from .scoring import advisory_verdict, confidence_score, score_risk
 from .selection import select_tests
 from .semantic_candidates import (
@@ -1300,6 +1301,7 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
         changes,
         finding_contexts,
         unrun_lines=_unrun_lines(coverage, behaviors, deltas, collection),
+        schema_changes=schema_changes_by_evidence(deltas),
     )
     coverage_summary = _coverage_summary(coverage, reportable, state, changed_lines)
     # The contexts name findings as numbered before any join.

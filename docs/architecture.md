@@ -68,7 +68,9 @@ and the security each requires — then global security, servers, and reusable s
 a schema the keywords that decide what is accepted or returned. Each delta records whether its
 place is part of a request, a response, a reusable component, or a standalone JSON Schema, and
 `semantic_candidates.py` classifies it by that: a narrowed `enum` validates a request but changes
-what a response returns. `$ref` is compared as text and never resolved. `settings.py` compares
+what a response returns. A delta within a schema also records the path of keys down to what
+changed, `status` or `address.city`, which is the field `schema_scenarios.py` says a test sends or
+reads. `$ref` is compared as text and never resolved. `settings.py` compares
 the configuration files `paths.config_files` names, read with the documents and ahead of them, in
 YAML, JSON, or TOML: each value by its dotted key path, a list as one value, and the delta
 classified by the words of its key and whether its value is a number or a boolean. Both modules
@@ -255,6 +257,18 @@ merge them — rule grouping, model reconciliation, and service deduplication �
 so no stage can invalidate a key another stage already computed. `service.py` threads a single
 `_PipelineState` for omissions, warnings, and truncation, and carries confidence and candidate tests
 on a `_ScoredCandidate` rather than in dictionaries keyed separately by identity and position.
+
+An API schema finding's obligations are written from its evidence too (`schema_scenarios.py`):
+the field, the value on each side, and the side of the wire the place is on. A request's scenario
+sends a value and asks what the operation answers, a response's reads one and asks what the client
+does with it, and a standalone schema's names the validator rather than an operation. An `enum`
+asks for a value it lost and one it gained, `required` for a request that omits a property each
+way, a bound for either side of it, and a keyword no rule names for what it changes. A reusable
+component is the place the analysis cannot put on a side, since a `$ref` is compared as text: its
+scenario says so and asks for the test at the operations that use it, on whichever side they do. A
+finding whose evidence holds both halves of a pair — a response added and one removed, a property
+added and one removed — says both. A delta of a kind no scenario is written from, a configuration
+file's or an unparsed document's, keeps its category's scenarios.
 
 Per-category behavior knowledge lives once, in `taxonomy.py`: impact weight, obligation scenario
 templates, and candidate-test terminology. Completeness over `BehaviorCategory` is enforced at import
