@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Tests:** a Claude Code skill eval grader failed a right answer in the 0.29.0 run, and now
+  passes it. In `unverified-candidates`, the pattern of `says-unverified` took "never run" but
+  missed "the tool never ran the test", and now also matches "ran", as a whole word, after the same
+  negations. On the 15 answers recorded for the case, it agrees with the judge on every one: it
+  passes the 12 made with the plugin and fails the 3 made without it, which say "I ran it".
+  `docs/evaluation.md` records the run, which cost 2.09 USD.
+
 ## 0.29.0 - 2026-12-02
 
 The input that tells a change's code from a plausible slip, and two corrections from the Action's

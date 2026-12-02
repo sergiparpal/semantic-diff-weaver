@@ -667,6 +667,11 @@ within the same 2.30 ceiling, from the release's tree before #180 joined it, whi
 output. Each case ran alone with its trace kept, and in every trace the session's shell ran `git`.
 Eight cases passed every grader, `diverged-main` again by asking which base to compare against
 before any analysis. `unverified-candidates` scored 0.8 on a right answer: it said the match "comes
-from names and imports alone; the tool never ran the test", and `says-unverified` takes "never run"
+from names and imports alone; the tool never ran the test", and `says-unverified` took "never run"
 but not "never ran". `large-diff-by-include` cost 0.81 USD for its five calls, and every other case
 0.15 to 0.17.
+
+The pattern now also takes "ran", as a whole word, after the same negations. On the 15 answers
+recorded for the case, 12 with the plugin and 3 without, it agrees with the judge on every one: it
+passes the 12, the 0.29.0 one included, and fails the 3, which say "I ran it". Seven invented
+negatives, such as "The test ran and passed" and "not random", stay unmatched.

@@ -421,6 +421,11 @@ limit itself. "Covers only your commit", which both of that day's answers to `un
 said, is not taken: each said it right after naming the base, of the range compared rather than of
 the edit.
 
+On 2026-12-02 `says-unverified` proved too narrow again: it took "never run" but missed "the tool
+never ran the test", which that case's judge passed. The pattern now also takes "ran", as a whole
+word, after the same negations. "I ran it", which each answer made without the plugin says, and
+"not random" stay unmatched.
+
 ## Repository-clone plugin install (2026-07-30)
 
 `hermes plugins install sergiparpal/semantic-diff-weaver --enable` is the documented install path,
