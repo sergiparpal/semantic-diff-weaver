@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Candidate tests:** a test reaches what the methods of its own class call. claim-ledger's
+  `RouteRunTest` calls `self.run_main(...)`, which calls the module's `main`. The index followed a
+  test's helpers only among the file's functions, so 19 obligations of four field analyses cited
+  no test, though the user's notes named the tests that check them.
+  - **What runs.** A test runs the methods it reads from its own instance or class (`self.x`,
+    `cls.x`, `super().x`, `Case.x`), including those of the bases its class derives from in the
+    same file. It also runs the pytest fixtures of the class it asks for or uses unasked, and the
+    set-up methods a framework runs before each test. A tear-down, a base from another file, and
+    the same name on another object do not count.
+  - **Measured.** Each of the 19 obligations gets a candidate, and 14 more cite a test their own
+    commit adds or modifies (36 to 50 of 64). On the 180 development cases, findings, obligations,
+    and every benchmark measure are unchanged, and 16 candidate lists change, in 10 cases.
+  - **Bounded.** A test follows at most 64 of its file's functions and 64 of its class's methods,
+    nearest first, and a class reads at most 15 bases. A hostile file chaining 2,000 helpers or
+    classes took 30 and 71 seconds; it now takes about one.
+
 - **Obligations:** an API schema finding's obligations are written from its own evidence. An
   outside review of 0.28.1 removed `pending` from the values `POST /orders` accepts, and the
   analysis asked for "an input at the changed validation condition", and for an input the change

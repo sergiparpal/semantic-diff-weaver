@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import math
 import re
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache, lru_cache
@@ -75,6 +75,12 @@ MAX_TEST_INDEX_FILES = 500
 # The routes a test requests: string literals that are a path or a URL. Bounded per test.
 MAX_ROUTES_PER_TEST = 20
 MAX_ROUTE_CHARS = 200
+# A test follows at most this many of its file's helpers, and as many of its class's methods,
+# nearest first. A suite's tests use a few; a file chaining thousands, each calling the last,
+# made reading their reach quadratic: 30 seconds for 2,000 helpers, 71 for 2,000 classes.
+MAX_TEST_HELPERS = 64
+# A test class reads at most this many classes of its file: itself and its bases, nearest first.
+MAX_TEST_CLASS_BASES = 16
 OPERATION_SYMBOL_RE = re.compile(r"(GET|PUT|POST|DELETE|OPTIONS|HEAD|PATCH|TRACE) (/\S*)")
 HTTP_METHOD_NAMES = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
 MAX_TEST_INDEX_BYTES = 8 * 1024 * 1024
@@ -98,7 +104,8 @@ class IndexedTest:
     # Modules the test's file runs as a program, as `python -m` or `runpy` does, as written.
     modules_run: frozenset[str] = frozenset()
     # Identifiers the test uses together with those of the same file's helpers and fixtures it
-    # names: `run_args_from(...)` reaches `cli.main` although the test never spells `main`.
+    # names, and of the methods of its class it runs: `run_args_from(...)` and
+    # `self.run_main(...)` reach `cli.main` although the test never spells `main`.
     reach_names: frozenset[str] = frozenset()
     # The attributes among them, which alone call a method on an instance the test holds.
     reach_attributes: frozenset[str] = frozenset()
@@ -106,11 +113,12 @@ class IndexedTest:
     # import Cart` binds `Cart` to `shop.Cart`, and `add_dish = _load_handler("add_dish")`
     # binds `add_dish` to `src.handlers.add_dish.HANDLER`.
     bound: frozenset[tuple[str, str]] = frozenset()
-    # Attribute chains rooted at a name, in the test and the same-file helpers it names:
-    # `_repos_mod.JsonFridgeRepository` is what the module `_repos_mod` stands for binds.
+    # Attribute chains rooted at a name, in the test, the same-file helpers it names, and the
+    # methods of its class it runs: `_repos_mod.JsonFridgeRepository` is what the module
+    # `_repos_mod` stands for binds.
     reach_chains: frozenset[str] = frozenset()
-    # The URL paths the test and the same-file helpers it names write out, `/orders/1`, for
-    # an API operation's route to be matched against.
+    # The URL paths the test, the same-file helpers it names, and the methods of its class it
+    # runs write out, `/orders/1`, for an API operation's route to be matched against.
     routes: frozenset[str] = frozenset()
 
 
@@ -551,15 +559,179 @@ def _attributes(node: ast.AST) -> frozenset[str]:
 
 
 def _helpers_named(names: frozenset[str], helpers: Mapping[str, frozenset[str]]) -> set[str]:
-    """The same-file helpers and fixtures code names, with those they name in turn."""
-    pending = [name for name in names if name in helpers]
+    """The same-file helpers and fixtures code names, with those they name in turn: nearest
+    first, in an order that does not depend on hashing, and at most `MAX_TEST_HELPERS`."""
+    pending = deque(sorted(name for name in names if name in helpers))
     visited: set[str] = set()
-    while pending:
-        helper = pending.pop()
+    while pending and len(visited) < MAX_TEST_HELPERS:
+        helper = pending.popleft()
         if helper not in visited:
             visited.add(helper)
-            pending.extend(name for name in helpers[helper] if name in helpers)
+            pending.extend(sorted(name for name in helpers[helper] if name in helpers))
     return visited
+
+
+# The methods a framework runs before each test of a class, which the test never names:
+# unittest's, Django's class-wide data, and pytest's for the tests of a class. A tear-down only
+# cleans up after the test, and stays out.
+SETUP_METHODS = frozenset(
+    {"setUp", "asyncSetUp", "setUpClass", "setUpTestData", "setup_method", "setup_class"}
+)
+
+
+def _decorator_name(node: ast.expr) -> str | None:
+    """A decorator's last name: `fixture` for `@pytest.fixture(autouse=True)`."""
+    target = node.func if isinstance(node, ast.Call) else node
+    if isinstance(target, ast.Attribute):
+        return target.attr
+    return target.id if isinstance(target, ast.Name) else None
+
+
+def _fixture_kind(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
+    """`"autouse"` for a pytest fixture that each test of its class uses unasked, `"fixture"`
+    for one a test asks for by naming it as a parameter, and None for any other method."""
+    kind = None
+    for decorator in node.decorator_list:
+        if _decorator_name(decorator) != "fixture":
+            continue
+        kind = "fixture"
+        if isinstance(decorator, ast.Call) and any(
+            keyword.arg == "autouse"
+            and isinstance(keyword.value, ast.Constant)
+            and keyword.value.value is True
+            for keyword in decorator.keywords
+        ):
+            return "autouse"
+    return kind
+
+
+def _own_attributes(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, classes: frozenset[str]
+) -> frozenset[str]:
+    """The attributes a method reads from its own instance or class: `self.run_main(...)`,
+    `cls.make(...)`, `super().setUp()`, and `Case.invoke(...)` for a class named in `classes`.
+
+    The receiver is the method's first parameter, whatever it is called, except in a static
+    method, which has none. The same name on any other object is another object's.
+    """
+    receivers = set(classes)
+    positional = [*node.args.posonlyargs, *node.args.args]
+    if positional and not any(
+        _decorator_name(decorator) == "staticmethod" for decorator in node.decorator_list
+    ):
+        receivers.add(positional[0].arg)
+    return frozenset(
+        child.attr
+        for child in ast.walk(node)
+        if isinstance(child, ast.Attribute)
+        and (
+            (isinstance(child.value, ast.Name) and child.value.id in receivers)
+            or (
+                isinstance(child.value, ast.Call)
+                and isinstance(child.value.func, ast.Name)
+                and child.value.func.id == "super"
+            )
+        )
+    )
+
+
+def _requested(node: ast.FunctionDef | ast.AsyncFunctionDef) -> frozenset[str]:
+    """The fixtures a method asks for: its parameters after the first, its receiver."""
+    positional = [*node.args.posonlyargs, *node.args.args]
+    return frozenset(argument.arg for argument in [*positional[1:], *node.args.kwonlyargs])
+
+
+def _owners(body: list[ast.stmt]) -> dict[int, ast.ClassDef]:
+    """The class each method of the file's classes is defined in, by the method's identity."""
+    owners: dict[int, ast.ClassDef] = {}
+    pending = [node for node in body if isinstance(node, ast.ClassDef)]
+    while pending:
+        owner = pending.pop()
+        for node in owner.body:
+            if isinstance(node, ast.ClassDef):
+                pending.append(node)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                owners[id(node)] = owner
+    return owners
+
+
+class _ClassCode:
+    """What a test class runs of its own code: the methods that are no tests, its own and those
+    of the classes of the same file it derives from.
+
+    `self.run_main(...)` calling the module's `main` is the test's call as much as a same-file
+    function's would be. Followed only through the file's functions, every test that reached
+    `main` this way had no candidate.
+    """
+
+    def __init__(self, owner: ast.ClassDef, classes: Mapping[str, ast.ClassDef]) -> None:
+        methods: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = defaultdict(list)
+        names: set[str] = set()
+        pending = deque([owner])
+        seen: set[int] = set()
+        while pending and len(seen) < MAX_TEST_CLASS_BASES:
+            current = pending.popleft()
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            names.add(current.name)
+            for node in current.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not (
+                    node.name.startswith("test")
+                ):
+                    methods[node.name].append(node)
+            # A base imported from another file is not followed, nor one defined in a class.
+            pending.extend(
+                classes[base.id]
+                for base in current.bases
+                if isinstance(base, ast.Name) and base.id in classes
+            )
+        # Every definition of a name along the bases, as an override may call the one it hides.
+        self.methods = {name: tuple(nodes) for name, nodes in methods.items()}
+        self.names = frozenset(names)
+        everything = [method for nodes in self.methods.values() for method in nodes]
+        self._own = {id(method): _own_attributes(method, self.names) for method in everything}
+        self._asked = {id(method): _requested(method) for method in everything}
+        self._fixtures = frozenset(
+            name
+            for name, nodes in self.methods.items()
+            if any(_fixture_kind(method) for method in nodes)
+        )
+        self._unasked = tuple(
+            name
+            for name, nodes in self.methods.items()
+            if name in SETUP_METHODS or any(_fixture_kind(method) == "autouse" for method in nodes)
+        )
+
+    def reached(
+        self, test: ast.FunctionDef | ast.AsyncFunctionDef
+    ) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+        """The methods a test runs: those it and they read from the instance or the class, the
+        fixtures they ask for, and those that run before each test unasked. Nearest first, in
+        an order that does not depend on hashing, and at most `MAX_TEST_HELPERS` names."""
+        pending = deque(
+            [
+                *sorted(name for name in _own_attributes(test, self.names) if name in self.methods),
+                *sorted(name for name in _requested(test) if name in self._fixtures),
+                *self._unasked,
+            ]
+        )
+        visited: set[str] = set()
+        found: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+        while pending and len(visited) < MAX_TEST_HELPERS:
+            name = pending.popleft()
+            if name in visited:
+                continue
+            visited.add(name)
+            for method in self.methods[name]:
+                found.append(method)
+                pending.extend(
+                    sorted(item for item in self._own[id(method)] if item in self.methods)
+                )
+                pending.extend(
+                    sorted(item for item in self._asked[id(method)] if item in self._fixtures)
+                )
+        return found
 
 
 def _test_functions(
@@ -634,10 +806,38 @@ def _index_source(path: str, source: str) -> list[IndexedTest]:
     }
     helpers = {name: _code_names(node) for name, node in helper_nodes.items()}
     helper_chains = {name: _chains(node) for name, node in helper_nodes.items()}
+    # A test in a class runs the class's own code too, which only the class's methods show.
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    owners = _owners(tree.body)
+    class_code: dict[int, _ClassCode] = {}
+    # What each method a test runs uses, read once however many of the class's tests run it.
+    method_facts: dict[
+        int, tuple[frozenset[str], frozenset[str], frozenset[str], frozenset[str]]
+    ] = {}
+
+    def facts(
+        method: ast.FunctionDef | ast.AsyncFunctionDef,
+    ) -> tuple[frozenset[str], frozenset[str], frozenset[str], frozenset[str]]:
+        if id(method) not in method_facts:
+            method_facts[id(method)] = (
+                _code_names(method),
+                _attributes(method),
+                _chains(method),
+                _routes(method),
+            )
+        return method_facts[id(method)]
+
     indexed: list[IndexedTest] = []
     for symbol, node in tests:
         body_text = redact_text(ast.unparse(node), max_chars=4000)
-        names = _code_names(node)
+        methods: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+        if (owner := owners.get(id(node))) is not None:
+            if id(owner) not in class_code:
+                class_code[id(owner)] = _ClassCode(owner, classes)
+            methods = class_code[id(owner)].reached(node)
+        used = [facts(method) for method in methods]
+        # The file's helpers the class's methods name are the test's as much as those it names.
+        names = _code_names(node).union(*(item[0] for item in used))
         named_helpers = _helpers_named(names, helpers)
         own = list(ast.walk(node))
         loaded, bound = dynamic.scan(own, {**file_bound, **_static_bindings(own)})
@@ -652,14 +852,17 @@ def _index_source(path: str, source: str) -> list[IndexedTest]:
                 modules_run=modules_run,
                 reach_names=names.union(*(helpers[helper] for helper in named_helpers)),
                 reach_attributes=_attributes(node).union(
-                    *(_attributes(helper_nodes[helper]) for helper in named_helpers)
+                    *(item[1] for item in used),
+                    *(_attributes(helper_nodes[helper]) for helper in named_helpers),
                 ),
                 bound=frozenset(bound.items()),
                 reach_chains=_chains(node).union(
-                    *(helper_chains[helper] for helper in named_helpers)
+                    *(item[2] for item in used),
+                    *(helper_chains[helper] for helper in named_helpers),
                 ),
                 routes=_routes(node).union(
-                    *(_routes(helper_nodes[helper]) for helper in named_helpers)
+                    *(item[3] for item in used),
+                    *(_routes(helper_nodes[helper]) for helper in named_helpers),
                 ),
             )
         )

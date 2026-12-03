@@ -158,12 +158,12 @@ document under a `test_roots` entry is a fixture, left out as `test_file`.
 `unsupported_extension`, as every file that is not Python was before.
 
 A change to an operation maps to the tests that request its route: a test whose string literals,
-or those of the same-file helpers it calls, write out a path the route template matches after any
-base path, and more strongly one that also calls the operation's method by name, as
-`client.delete(...)`. A change to a reusable schema gets no candidate test, since `$ref` is never
-followed to the operations that use it. For the same reason it is read as a response's, an output
-contract change, even where only requests use it; `docs/decisions.md`, 2026-12-01, keeps the shape
-of a fix.
+or those of the same-file helpers and the methods of its class it runs, write out a path the route
+template matches after any base path, and more strongly one that also calls the operation's method
+by name, as `client.delete(...)`. A change to a reusable schema gets no candidate test, since
+`$ref` is never followed to the operations that use it. For the same reason it is read as a
+response's, an output contract change, even where only requests use it; `docs/decisions.md`,
+2026-12-01, keeps the shape of a fix.
 
 ## Configuration files
 

@@ -10,6 +10,8 @@ from semantic_diff_weaver.git_diff import ChangeHistory, GitTreeEntry
 from semantic_diff_weaver.models import LineRange, MappingRule, WeaverConfig
 from semantic_diff_weaver.semantic_candidates import build_candidates
 from semantic_diff_weaver.test_mapper import (
+    MAX_TEST_CLASS_BASES,
+    MAX_TEST_HELPERS,
     Executed,
     IndexedTest,
     TestIndex,
@@ -897,6 +899,379 @@ def test_a_private_helper_no_test_reaches_has_no_candidate() -> None:
 def test_what_another_module_or_a_decorator_may_call_keeps_the_test_file(symbol: str) -> None:
     """A public function has callers elsewhere; a decorator may register a private one."""
     assert reach_reasons(symbol) == {"<module>": FILE_ONLY}
+
+
+CLASS_TESTS = """import unittest
+
+import cli
+
+
+class CliTest(unittest.TestCase):
+    def run_main(self, *argv):
+        return cli.main(list(argv))
+
+    def test_a_command_line_is_parsed(self):
+        self.assertEqual(self.run_main("--pr", "7"), 0)
+"""
+
+
+def test_a_test_reaches_what_the_methods_of_its_class_call() -> None:
+    """`self.run_main(...)` calls `cli.main` as a same-file function would.
+
+    Followed only through the file's functions, the test reached nothing, and `_parser`, a
+    private helper no test reached, had no candidate. claim-ledger's `RouteRunTest` and
+    `DailyUseCase` reach their module's `main` this way, and 19 obligations had no test.
+    """
+    [test] = _index_source("tests/test_cli.py", CLASS_TESTS)
+    assert {"run_main", "cli", "main"} <= test.reach_names
+    assert reach_reasons("_parser", CLASS_TESTS) == {
+        "CliTest.test_a_command_line_is_parsed": [*FILE_ONLY, REACHED]
+    }
+
+
+BASE_CLASS = """import unittest
+
+import cli
+
+
+class CliCase(unittest.TestCase):
+    def run_main(self, *argv):
+        return cli.main(list(argv))
+
+
+class CliTest(CliCase):
+    def test_a_command_line_is_parsed(self):
+        self.assertEqual(self.run_main("--pr", "7"), 0)
+"""
+
+SET_UP = """import unittest
+
+import cli
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        self.code = cli.main(["--pr", "7"])
+
+    def test_a_command_line_is_parsed(self):
+        self.assertEqual(self.code, 0)
+"""
+
+OVERRIDE = """import unittest
+
+import cli
+
+
+class CliCase(unittest.TestCase):
+    def run_main(self, *argv):
+        return cli.main(list(argv))
+
+
+class CliTest(CliCase):
+    def run_main(self, *argv):
+        return super().run_main("--pr", *argv)
+
+    def test_a_command_line_is_parsed(self):
+        self.assertEqual(self.run_main("7"), 0)
+"""
+
+STATIC = """import unittest
+
+import cli
+
+
+class CliTest(unittest.TestCase):
+    @staticmethod
+    def invoke(*argv):
+        return cli.main(list(argv))
+
+    def test_a_command_line_is_parsed(self):
+        self.assertEqual(CliTest.invoke("--pr", "7"), 0)
+"""
+
+CLASS_SET_UP = """import unittest
+
+import cli
+
+
+class CliTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.code = cls.invoke("--pr", "7")
+
+    @classmethod
+    def invoke(cls, *argv):
+        return cli.main(list(argv))
+
+    def test_a_command_line_is_parsed(self):
+        self.assertEqual(self.code, 0)
+"""
+
+CHAINED = """import unittest
+
+import cli
+
+
+def invoke(argv):
+    return cli.main(argv)
+
+
+class CliTest(unittest.TestCase):
+    def run_main(this, *argv):
+        return this._main(list(argv))
+
+    def _main(self, argv):
+        return invoke(argv)
+
+    def test_a_command_line_is_parsed(self):
+        self.assertEqual(self.run_main("--pr", "7"), 0)
+"""
+
+FIXTURE = """import pytest
+
+import cli
+
+
+class TestCli:
+    @pytest.fixture
+    def code(self):
+        return cli.main(["--pr", "7"])
+
+    def test_a_command_line_is_parsed(self, code):
+        assert code == 0
+"""
+
+AUTOUSE = """import pytest
+
+import cli
+
+
+class TestCli:
+    @pytest.fixture(autouse=True)
+    def _run(self):
+        self.code = cli.main(["--pr", "7"])
+
+    def test_a_command_line_is_parsed(self):
+        assert self.code == 0
+"""
+
+
+NESTED = """import cli
+
+
+class TestCli:
+    class TestParsing:
+        def run_main(self, *argv):
+            return cli.main(list(argv))
+
+        def test_a_command_line_is_parsed(self):
+            assert self.run_main("--pr", "7") == 0
+"""
+
+
+@pytest.mark.parametrize(
+    ("tests", "symbol"),
+    [
+        (NESTED, "TestCli.TestParsing.test_a_command_line_is_parsed"),
+        (BASE_CLASS, "CliTest.test_a_command_line_is_parsed"),
+        (SET_UP, "CliTest.test_a_command_line_is_parsed"),
+        (OVERRIDE, "CliTest.test_a_command_line_is_parsed"),
+        (STATIC, "CliTest.test_a_command_line_is_parsed"),
+        (CLASS_SET_UP, "CliTest.test_a_command_line_is_parsed"),
+        (CHAINED, "CliTest.test_a_command_line_is_parsed"),
+        (FIXTURE, "TestCli.test_a_command_line_is_parsed"),
+        (AUTOUSE, "TestCli.test_a_command_line_is_parsed"),
+    ],
+    ids=[
+        "nested",
+        "base-class",
+        "set-up",
+        "override",
+        "static",
+        "class-set-up",
+        "chained",
+        "fixture",
+        "autouse",
+    ],
+)
+def test_a_test_runs_the_code_of_its_class_however_it_reaches_it(tests: str, symbol: str) -> None:
+    """A method of a class nested in another, of a same-file base class, one run before each test
+    unasked, one an override hides, one called on the class, one the receiver calls by another
+    name, one calling the file's helper, and a pytest fixture of the class, asked for or used by
+    every test."""
+    assert reach_reasons("_parser", tests) == {symbol: [*FILE_ONLY, REACHED]}
+
+
+SHARED = """import unittest
+
+import cli
+
+
+class CliTest(unittest.TestCase):
+    \"\"\"Both tests run `main` through one helper.\"\"\"
+
+    argv = ("--pr", "7")
+
+    def run_main(self):
+        return cli.main(list(self.argv))
+
+    def test_a_command_line_is_parsed(self):
+        self.assertEqual(self.run_main(), 0)
+
+    def test_it_is_parsed_again(self):
+        self.assertEqual(self.run_main(), 0)
+"""
+
+
+def test_the_tests_of_a_class_each_run_what_it_gives_them() -> None:
+    """The class is read once and each method once, however many of its tests run them, and
+    what the class holds besides its methods, a docstring and an attribute, is no method."""
+    assert reach_reasons("_parser", SHARED) == {
+        "CliTest.test_a_command_line_is_parsed": [*FILE_ONLY, REACHED],
+        "CliTest.test_it_is_parsed_again": [*FILE_ONLY, REACHED],
+    }
+
+
+OTHER_RECEIVER = """import unittest
+
+import cli
+
+
+class Runner:
+    def run_main(self, *argv):
+        return cli.main(list(argv))
+
+
+class CliTest(unittest.TestCase):
+    def run_main(self, *argv):
+        return 0
+
+    def test_a_command_line_is_parsed(self):
+        self.assertEqual(Runner().run_main("--pr", "7"), 0)
+"""
+
+TEAR_DOWN = """import unittest
+
+import cli
+
+
+class CliTest(unittest.TestCase):
+    def tearDown(self):
+        cli.main(["--pr", "7"])
+
+    def test_a_command_line_is_parsed(self):
+        self.assertTrue(cli)
+"""
+
+IMPORTED_BASE = """import unittest
+
+import base
+import cli
+
+
+class CliTest(base.CliCase):
+    def test_a_command_line_is_parsed(self):
+        self.assertEqual(self.run_main("--pr", "7"), 0)
+"""
+
+UNASKED_FIXTURE = """import pytest
+
+import cli
+
+
+class TestCli:
+    @pytest.fixture
+    def code(self):
+        return cli.main(["--pr", "7"])
+
+    def test_a_command_line_is_parsed(self):
+        assert cli
+"""
+
+OTHER_CLASS = """import unittest
+
+import cli
+
+
+class CliCase(unittest.TestCase):
+    def run_main(self, *argv):
+        return cli.main(list(argv))
+
+
+class CliTest(unittest.TestCase):
+    def test_a_command_line_is_parsed(self):
+        self.assertEqual(self.run_main("--pr", "7"), 0)
+"""
+
+
+@pytest.mark.parametrize(
+    "tests",
+    [OTHER_RECEIVER, TEAR_DOWN, IMPORTED_BASE, UNASKED_FIXTURE, OTHER_CLASS],
+    ids=["other-receiver", "tear-down", "imported-base", "unasked-fixture", "other-class"],
+)
+def test_a_test_does_not_run_what_its_class_does_not_give_it(tests: str) -> None:
+    """The same name on another object is that object's, a tear-down only cleans up, a base
+    imported from another file is not read, a fixture no test asks for does not run, and a class
+    the test's does not derive from lends it nothing: `_parser` stays unreached."""
+    assert reach_reasons("_parser", tests) == {}
+
+
+CYCLE = """import unittest
+
+import cli
+
+
+class CliTest(CliCase):
+    def test_a_command_line_is_parsed(self):
+        self.assertEqual(self.run_main("--pr", "7"), 0)
+
+
+class CliCase(CliTest):
+    def run_main(self, *argv):
+        return cli.main(list(argv))
+"""
+
+
+def test_a_cycle_of_bases_ends() -> None:
+    """Two classes deriving from each other, or one from itself, which no interpreter runs but a
+    file may say: each class is read once, and its methods still count."""
+    assert reach_reasons("_parser", CYCLE) == {
+        "CliTest.test_a_command_line_is_parsed": [*FILE_ONLY, REACHED]
+    }
+    loop = "class Loop(Loop):\n    def helper(self):\n        return self.helper()\n\n"
+    [test] = _index_source(
+        "tests/test_loop.py", f"{loop}    def test_it(self):\n        self.helper()\n"
+    )
+    assert {"helper", "self"} <= test.reach_names
+
+
+def test_a_test_follows_its_nearest_helpers_up_to_the_limit() -> None:
+    """Each helper calls the next: the test follows the one it names, then those it names in
+    turn, and stops after `MAX_TEST_HELPERS`, whose own call is named but not followed."""
+    count = MAX_TEST_HELPERS + 10
+    source = "".join(f"def helper{i}():\n    return helper{i + 1}()\n\n\n" for i in range(count))
+    [test] = _index_source("tests/test_far.py", f"{source}def test_it():\n    helper0()\n")
+    assert {name for name in test.reach_names if name.startswith("helper")} == {
+        f"helper{i}" for i in range(MAX_TEST_HELPERS + 1)
+    }
+
+
+def test_a_test_class_reads_its_nearest_bases_up_to_the_limit() -> None:
+    """Each class derives from the one before it, and each method calls its base's: the test
+    class reads itself and its nearest bases, `MAX_TEST_CLASS_BASES` in all."""
+    count = MAX_TEST_CLASS_BASES + 5
+    source = "class C0:\n    def step0(self):\n        return 0\n" + "".join(
+        f"\n\nclass C{i}(C{i - 1}):\n    def step{i}(self):\n        return self.step{i - 1}()\n"
+        for i in range(1, count)
+    )
+    last = count - 1
+    test = f"\n\nclass CTest(C{last}):\n    def test_it(self):\n        self.step{last}()\n"
+    [indexed] = _index_source("tests/test_deep.py", source + test)
+    # Read: CTest and the 15 nearest bases, whose methods step{last} .. step{last - 14} run; the
+    # last of them names step{last - 15}, which no class read defines.
+    assert {name for name in indexed.reach_names if name.startswith("step")} == {
+        f"step{i}" for i in range(count - MAX_TEST_CLASS_BASES, count)
+    }
 
 
 def test_without_a_test_that_loads_the_module_nothing_is_ruled_untested() -> None:
