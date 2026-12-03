@@ -24,6 +24,7 @@ from semantic_diff_weaver.evidence_scenarios import (
 from semantic_diff_weaver.models import (
     BehaviorCategory,
     BehaviorChange,
+    CandidateTest,
     Evidence,
     ObligationType,
     Origin,
@@ -1004,6 +1005,41 @@ def test_a_weak_finding_joins_the_obligation_of_a_stronger_one_on_its_symbol() -
         # Nothing stronger speaks for `g`, so its own scenario stays.
         "Assert what `g` computes from its changed assignment": ["bc-003"],
     }
+
+
+def test_the_tests_of_the_finding_an_obligation_speaks_for_come_first() -> None:
+    """The weak finding joins the obligation of the stronger one, which its first test was chosen
+    for: by name, the joined finding's tests took every place in the same file."""
+    strong = _evidence_behavior(1, BehaviorCategory.UNKNOWN, "condition_change")
+    weak = _evidence_behavior(2, BehaviorCategory.DEPENDENCY_INTERACTION, "call_change")
+    changes = {
+        "ev-001": Change(kind="condition_change", added=("ready",), added_total=1),
+        "ev-002": Change(kind="call_change", added=("next(counter)",), added_total=1),
+    }
+
+    def candidate(symbol: str) -> CandidateTest:
+        return CandidateTest(
+            path="tests/test_m.py",
+            symbol=symbol,
+            match_score=0.65,
+            match_reasons=["direct module or symbol import"],
+        )
+
+    candidates = {
+        "bc-001": [candidate("test_waits_until_ready")],
+        "bc-002": [candidate(f"test_{name}") for name in ("counts", "a", "b", "c", "d")],
+    }
+    obligations, _ = generate_obligations(
+        [strong, weak], candidates, False, WeaverConfig().rules, changes=changes
+    )
+    (shared,) = (item for item in obligations if item.behavior_change_ids == ["bc-001", "bc-002"])
+    assert [item.symbol for item in shared.candidate_existing_tests] == [
+        "test_waits_until_ready",
+        "test_counts",
+        "test_a",
+        "test_b",
+        "test_c",
+    ]
 
 
 def test_alike_quotes_in_two_files_stay_two_obligations() -> None:

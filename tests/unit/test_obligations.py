@@ -390,3 +390,104 @@ def test_pooled_candidates_of_equal_score_take_turns_between_test_files() -> Non
             ("tests/test_escalations.py", "test_1"),
             ("tests/test_provenance.py", "test_every_root_is_named"),
         ]
+
+
+def _candidate(path: str, symbol: str, score: float = 0.65) -> CandidateTest:
+    return CandidateTest(
+        path=path,
+        symbol=symbol,
+        match_score=score,
+        match_reasons=["direct module or symbol import"],
+    )
+
+
+def _pooled(candidate_tests: dict[str, list[CandidateTest]]) -> list[tuple[str, str]]:
+    """The candidates of the obligations that boundary behaviors with these mappings share."""
+    obligations, _ = generate_obligations(
+        [behavior(BehaviorCategory.BOUNDARY, index=int(key[3:])) for key in candidate_tests],
+        candidate_tests,
+        False,
+        WeaverConfig().rules,
+    )
+    assert all(item.behavior_change_ids == sorted(candidate_tests) for item in obligations)
+    pooled = {
+        tuple((item.path, item.symbol) for item in obligation.candidate_existing_tests)
+        for obligation in obligations
+    }
+    assert len(pooled) == 1
+    return list(pooled.pop())
+
+
+def test_pooled_candidates_keep_the_order_each_mapping_gave() -> None:
+    """Pooled by name, a test lost the place its mapping gave it.
+
+    `mask_secrets` shared its obligation with its helper `_tokens`. Its mapping put first the test
+    that calls it, but five tests reaching `_tokens` through `build` came first by name, in the
+    same file and at the same score, and took every place.
+    """
+    own = _candidate("tests/test_record.py", "SecretMaskTest.test_masking_never_raises")
+    through_build = [
+        _candidate("tests/test_record.py", f"BuildTest.test_{name}")
+        for name in ("hooks", "drops", "keeps", "masks", "writes")
+    ]
+    assert _pooled({"bc-001": [own], "bc-002": through_build}) == [
+        ("tests/test_record.py", "SecretMaskTest.test_masking_never_raises"),
+        ("tests/test_record.py", "BuildTest.test_hooks"),
+        ("tests/test_record.py", "BuildTest.test_drops"),
+        ("tests/test_record.py", "BuildTest.test_keeps"),
+        ("tests/test_record.py", "BuildTest.test_masks"),
+    ]
+
+
+def test_the_first_choices_of_every_mapping_come_before_any_second() -> None:
+    """Within a turn, the files come in the order their findings joined, not by name."""
+    mappings = {
+        f"bc-{index:03d}": [
+            _candidate(f"tests/test_{name}.py", f"test_{rank}") for rank in range(3)
+        ]
+        for index, name in ((1, "c"), (2, "b"), (3, "a"))
+    }
+    assert _pooled(mappings) == [
+        ("tests/test_c.py", "test_0"),
+        ("tests/test_b.py", "test_0"),
+        ("tests/test_a.py", "test_0"),
+        ("tests/test_c.py", "test_1"),
+        ("tests/test_b.py", "test_1"),
+    ]
+
+
+def test_a_test_two_mappings_choose_takes_its_better_place() -> None:
+    """The second finding's first choice comes among the first choices, though the first finding's
+    third.
+    """
+    shared = _candidate("tests/test_b.py", "test_shared")
+    first = [
+        _candidate("tests/test_a.py", "test_first"),
+        _candidate("tests/test_a.py", "test_second"),
+        shared,
+    ]
+    second = [shared, _candidate("tests/test_b.py", "test_other")]
+    assert _pooled({"bc-001": first, "bc-002": second}) == [
+        ("tests/test_a.py", "test_first"),
+        ("tests/test_b.py", "test_shared"),
+        ("tests/test_a.py", "test_second"),
+        ("tests/test_b.py", "test_other"),
+    ]
+
+
+def test_a_mapping_chooses_among_the_tests_of_each_score() -> None:
+    """A mapping whose first choice scored higher still has a first choice at the next score."""
+    first = [
+        _candidate("tests/test_a.py", "test_best", 0.9),
+        _candidate("tests/test_a.py", "test_zeta", 0.6),
+    ]
+    second = [
+        _candidate("tests/test_a.py", "test_alpha", 0.6),
+        _candidate("tests/test_a.py", "test_beta", 0.6),
+    ]
+    assert _pooled({"bc-001": first, "bc-002": second}) == [
+        ("tests/test_a.py", "test_best"),
+        ("tests/test_a.py", "test_zeta"),
+        ("tests/test_a.py", "test_alpha"),
+        ("tests/test_a.py", "test_beta"),
+    ]

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Candidate tests:** an obligation that findings share lists their tests in the order each
+  finding's mapping gave them. claim-ledger's `mask_secrets` shares its obligation with its helper
+  `_tokens`, and five tests reaching `_tokens` through `build` came first by name and took every
+  place from the test that calls `mask_secrets` itself.
+  - **The order.** The candidates are pooled once every finding has joined the obligation, from
+    each finding's own mapping. Among equal scores the test files still take turns. Within a file,
+    and among the files of one turn, each mapping's first choice comes before any mapping's second,
+    and the finding that wrote the obligation comes first. An obligation that one finding wrote
+    twice keeps that finding's order, which pooling it with itself had sorted by name.
+  - **Measured.** On the field, `mask_secrets`'s obligation lists three of `SecretMaskTest`'s
+    tests, the one calling it first, and 51 of 64 obligations cite a test their own commit adds or
+    modifies, up from 50. On the 180 development cases, findings, obligations, cards, and every
+    benchmark measure are unchanged. 65 candidate lists change, in 51 cases, and the obligations
+    citing a test of their own change go from 178 to 179 of 343.
+
 - **Candidate tests:** a test reaches what the methods of its own class call. claim-ledger's
   `RouteRunTest` calls `self.run_main(...)`, which calls the module's `main`. The index followed a
   test's helpers only among the file's functions, so 19 obligations of four field analyses cited
