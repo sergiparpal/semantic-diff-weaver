@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.30.0 - 2026-12-04
+
+An API schema finding's obligations, written from its own evidence, and the tests that the Action's
+field test found its obligations not citing. A finding on an API schema asks for what a test sends
+or reads on the side of the wire its change is on: removing `pending` from the values `POST /orders`
+accepts asks for a request that carries `status` as `"pending"`, and for the error the operation
+reports. A test reaches what the methods of its own class call, and an obligation that findings
+share lists their tests in the order each finding's mapping gave them. On the 180 development cases
+no benchmark measure changes, and they hold the same 468 findings and 380 cards, and 450 obligations
+where they held 451. Replayed, the twenty judged field analyses hold the same 196 findings, 198
+obligations, and 176 cards, each obligation worded as it was. The 43 of those obligations that cited
+no test each cite one now, which narrows their findings' test gap: 47 risk scores drop, and no risk
+level or verdict changes. 145 obligations cite a test their own change adds or modifies, where 94
+did. Schema 1.5 and every golden are unchanged.
 
 - **Candidate tests:** an obligation that findings share lists their tests in the order each
   finding's mapping gave them. claim-ledger's `mask_secrets` shares its obligation with its helper

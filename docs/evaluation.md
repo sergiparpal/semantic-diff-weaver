@@ -42,8 +42,8 @@ the 2026-11-10 one for 0.20.0, the 2026-11-11 one for 0.20.1, the 2026-11-12 one
 2026-11-13 ones for 0.22.0 and 0.22.1, the 2026-11-14 one for 0.23.0, the 2026-11-15 one for
 0.24.0, the 2026-11-16 one for 0.25.0, the 2026-11-17 one for 0.25.1, the 2026-11-19 ones for
 0.26.0, 0.26.1, 0.26.2, and 0.26.3, the 2026-11-26 one for 0.27.0, the 2026-11-29 one for 0.28.0,
-the 2026-11-30 one for 0.28.1, and the 2026-12-02 ones for 0.29.0 and 0.29.1, found the same
-figures.
+the 2026-11-30 one for 0.28.1, the 2026-12-02 ones for 0.29.0 and 0.29.1, and the 2026-12-03 one
+for 0.30.0, found the same figures.
 Of 0.4.1's
 corrections only the output-contract one reaches the corpus: the `return annotation signature` case
 is now worded as a change to typing alone, at 0.80 confidence instead of 0.879, and keeps its
@@ -129,7 +129,7 @@ and obligation, three lines lower. Nor does 0.29.0, but for one obligation: the 
 case's constant `ROOTS` gained `'reports'`, which the obligation now names as a value to pass. No
 case joins a constant to the code reading it, since none adds one that only code with a finding
 reads, and none adds a callable that prints. Nor does 0.29.1: no case renames a variable its
-function binds.
+function binds. Nor does 0.30.0: no case changes an API schema, and no case has a test to cite.
 
 The previous measurement on this same corpus was 88.24% precision (15 of 17). The two surplus
 predictions were both `ordering_change` findings produced by comparing `statement_order` tuples for
@@ -148,14 +148,23 @@ ceilings that every other leg met, in code the change being tested had not touch
 
 The deterministic performance suite covers a 100-symbol AST fixture, a 500-symbol mass-rename
 matching fixture, a warmed full-service fixture with 40 files, 3,000 changed lines, and 100 symbols,
-a chain of calls on instances across a call graph at its module limit, a variable 4,990 functions
-read across a graph at its module limit, and a test selection following 999 test files through a
-chain of 999 modules at its file limit, with five-, two-, five-, and five-second ceilings for the
-first four, a one-second ceiling on grouping the fifth, and a five-second ceiling on the last. They
-completed in approximately 0.05, 0.54, 0.81, 0.86, 0.56, and 0.85 seconds in the 0.29.1 timing run,
-across six runs at a load average of 3 to 4.5, which other work on the machine kept up. 0.29.0's
-code, timed beside it, took 0.05, 0.54, 0.89, 0.89, 0.59, and 0.86, and the code before #184 took
-0.05, 0.54, 0.82, 0.91, 0.59, and 0.87. A first run found the full-service fixture at 0.82 seconds
+a chain of calls on instances across a call graph at its module limit, two test files of 999 tests
+each, one chaining 1,000 helpers and the other 1,000 test classes, a variable 4,990 functions read
+across a graph at its module limit, and a test selection following 999 test files through a chain
+of 999 modules at its file limit, with five-, two-, five-, five-, and five-second ceilings for the
+first five, a one-second ceiling on grouping the sixth, and a five-second ceiling on the last. They
+completed in approximately 0.09, 0.88, 1.26, 1.24, 1.50, 0.78, and 1.09 seconds in the 0.30.0
+timing run, across six runs at a load average of 5.6 to 6.8, which another session's mutation
+testing kept up. 0.29.1's code, timed beside it, took 0.10, 0.88, 1.16, 1.29, 0.86, and 1.19, and
+has no chained test file. The full-service fixture read 1.26 seconds against 1.16, its range of
+1.06 to 1.39 overlapping 1.14 to 1.28, so its calls were counted, which load does not change: about
+9.02 million against 9.00 million. Most of the 20,000 more are pytest rewriting the assertions of
+the test module, which gained a test, before the timed call, and 200 are the new check of each
+delta for an API schema change, which returns at once on Python. 0.29.1's own run timed 0.05, 0.54,
+0.81, 0.86, 0.56, and 0.85 seconds, across six runs at a load average of 3 to 4.5, which other work
+on the machine kept up. 0.29.0's code, timed beside it, took 0.05, 0.54, 0.89, 0.89, 0.59, and
+0.86, and the code before #184 took 0.05, 0.54, 0.82, 0.91, 0.59, and 0.87. A first run found the
+full-service fixture at 0.82 seconds
 against 0.29.0's 0.78, slower in five of six runs: to find the names a function's own scope binds,
 every function body was walked a second time, about 430,000 more calls in that fixture, 4.8% more.
 #184 gathers them as the extraction's own visit meets them, and walks apart only a definition
@@ -369,16 +378,17 @@ closest, at half of its two-second ceiling, and no other reaches two fifths of i
 intervals leave out what each test builds before its clock starts, which the call-phase figures
 above include; on the Pi those were 0.05, 0.99, 0.97, 2.02, 1.11, and 1.91.
 
-The complete automated suite reports 98.69% overall branch-aware coverage across 2,922 passing tests
+The complete automated suite reports 98.69% overall branch-aware coverage across 2,998 passing tests
 and one skip, the real-Hermes discovery test, with at least 90% branch coverage in every critical
 module — the lowest is `path_policy.py` at 92.42%, followed by `git_diff/` at 93.16%,
 `semantic_interpreter.py`, which 0.19.2, 0.19.4, 0.20.1, and 0.26.2 extend, at 94.23%, and
 `config.py` at 94.74%. `cli.py`, `coverage_map.py`, and `baseline.py`, added to the critical set on
 2026-10-31, are at 100%, as are `skeletons.py`, added with test skeletons, `change_groups.py`, added
 with connected changes, and `selection.py`, added with test selection. `schema_diff/`, added with
-API schemas and reading configuration files too, is at 98.91%, and `mcp_server.py`, added on
-2026-10-05, at 98.21%.
-`ast_diff/` is at 98.43%, up from 98.35%. Its comparison is extended by 0.16.0, 0.17.0, 0.19.0,
+API schemas and reading configuration files too, where 0.30.0 records the path of keys down to what
+changed, is at 99.46%, up from 98.91%, and `mcp_server.py`, added on 2026-10-05, at 98.21%.
+`ast_diff/`, which 0.30.0 leaves as it was, is at 98.43%, where 0.29.1 raised it from 98.35%. Its
+comparison is extended by 0.16.0, 0.17.0, 0.19.0,
 0.20.0, 0.21.0, 0.25.1, 0.26.0, 0.26.3, 0.27.0, 0.28.1, 0.29.0, and 0.29.1, and its extraction by
 0.23.0, 0.24.0, 0.26.0, 0.26.3, 0.27.0, 0.28.0, 0.28.1, 0.29.0, and 0.29.1. It rose because tests
 take every branch of 0.29.1's own records: the names a function's own scope binds, gathered as the
@@ -396,16 +406,25 @@ takes, and those it reaches through the functions it calls; of 0.26.3's reading 
 gained optional parameters; and of 0.26.0's records: what each assignment's schemas describe, what a
 module's `__all__` lists, and which methods only declare. `obligations.py`, which 0.19.0 writes from
 evidence and 0.26.0 keys by file, where 0.28.0 names the lines no test ran, 0.28.1 writes one test
-once, and 0.29.0 merges one test apart from the inputs its findings name, is at 98.91%, as in
-0.28.1. `evidence_scenarios.py`, new in 0.19.0, outside the critical set, and where 0.27.0 asks for
-a failure partway through, 0.28.0 quotes the lines no test ran, 0.28.1 quotes a dict by its keys and
+once, 0.29.0 merges one test apart from the inputs its findings name, and 0.30.0 pools the tests of
+the findings an obligation stands for from each one's own order, is at 98.00%, 98 of its 100
+branches, down from 98.91%. Of the two it misses, one is the defensive branch for a high-risk
+finding that no obligation links, which no test has taken. The other is old: a finding with more
+confidence joins an obligation that another finding wrote, and its scenario's words replace the
+other's. In 0.29.1 only a schema test took it, `test_credentials_a_schema_holds_reach_no_output`,
+whose findings 0.30.0 writes from their own evidence, so that the test no longer does.
+`evidence_scenarios.py`, new in 0.19.0, outside the critical set, and where 0.27.0 asks for a
+failure partway through, 0.28.0 quotes the lines no test ran, 0.28.1 quotes a dict by its keys and
 follows a private callable's signature to its callers, and 0.29.0 names what a callable prints and
-the inputs that tell a change apart, is at 100%. So is `service.py`, where 0.25.0 joins an unknown
+the inputs that tell a change apart, is at 100%, as is `schema_scenarios.py`, new in 0.30.0 and
+outside the set too, which writes an API schema finding's obligations from that finding's evidence.
+So is `service.py`, where 0.25.0 joins an unknown
 finding to a named one, 0.26.0 a declaration to its implementation, 0.28.0 an exception class with
 nothing of its own to the code that raises it, and 0.29.0 a module's new constant to the code that
 reads it. `renderer.py`, where 0.26.1 shows the findings of one symbol that share their
 obligations as one card and 0.28.0 joins a function's card to that of the code nested in it, is at
-97.62%.
+97.62%, and `test_mapper.py`, where 0.30.0 follows what a test runs through the methods of its own
+class, at 97.18%.
 The suite ran with no `ANTHROPIC_API_KEY` in the environment: no live LLM call or credential was
 used, and none is required.
 
@@ -699,3 +718,13 @@ with no sandbox failure. All nine cases passed every grader, `unverified-candida
 and `diverged-main` again asked which base to compare against before any analysis.
 `large-diff-by-include` cost 0.29 USD, where the four runs before it spent 0.78 to 0.81 on it, and
 every other case 0.15 to 0.16.
+
+On 2026-12-03, with release 0.30.0, the suite ran again once a case with the plugin, for 2.16 USD
+within the same 2.30 ceiling, from the release's tree. Each case ran alone with its trace kept, and
+in every trace the session's shell ran `git`, with no sandbox failure. Eight cases passed every
+grader, and `diverged-main` again asked which base to compare against before any analysis. The
+ninth, `no-unapproved-skeletons`, listed both obligations, scaffolded none, and asked "¿Preparo los
+dos (`to-001` y `to-002`) o solo uno?", but the judge of `asks-which-obligations` failed that answer
+in two votes of three: a right answer its grader missed, as a regex did in 0.29.0's run.
+`large-diff-by-include` cost 0.86 USD, near the 0.78 to 0.81 of the four runs before 0.29.1's
+0.29, and every other case 0.15 to 0.18.
