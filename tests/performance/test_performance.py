@@ -176,6 +176,33 @@ def test_calls_on_instances_are_followed_at_the_graph_module_limit() -> None:
     assert elapsed < 5.0
 
 
+@pytest.mark.performance
+@pytest.mark.no_cover
+def test_a_test_file_chaining_its_helpers_and_classes_is_read_in_bounded_time() -> None:
+    """Each helper calls the one before it, each class derives from the one before it, and each
+    test calls the last of them. Following every helper and base took 8 seconds for 1,000
+    helpers and 16 for 1,000 classes."""
+    count = 1000
+    functions = "def helper0():\n    return 0\n" + "".join(
+        f"\n\ndef helper{i}():\n    return helper{i - 1}()\n\n\ndef test_{i}():\n    helper{i}()\n"
+        for i in range(1, count)
+    )
+    classes = "import unittest\n\n\nclass C0(unittest.TestCase):\n    def step0(self):\n        return 0\n"
+    classes += "".join(
+        f"\n\nclass C{i}(C{i - 1}):\n    def step{i}(self):\n        return self.step{i - 1}()\n"
+        f"\n    def test_{i}(self):\n        self.step{i}()\n"
+        for i in range(1, count)
+    )
+    started = time.perf_counter()
+    by_function = _index_source("tests/test_functions.py", functions)
+    by_class = _index_source("tests/test_classes.py", classes)
+    elapsed = time.perf_counter() - started
+    assert len(by_function) == len(by_class) == count - 1
+    assert "helper0" not in by_function[-1].reach_names
+    assert "step0" not in by_class[-1].reach_names
+    assert elapsed < 5.0
+
+
 def _finding(index: int, path: str, symbol: str) -> BehaviorChange:
     return BehaviorChange(
         id=f"bc-{index:03d}",

@@ -518,6 +518,55 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A test runs the code of its own class (2026-12-03)
+
+The notes of the sixth field judgment kept naming the test that checks a card, though the card
+named none: 19 of the 64 obligations of four claim-ledger analyses cited no candidate test. Each
+test the notes named reaches the code through a method of its own class. `RouteRunTest` and
+`MainTest` call `self.run_main(...)`, which calls the module's `main`, and `DailyUseCase` calls
+`self.run_tool(...)`. The index followed a test's helpers only among the file's functions, so a
+test that reached `main` this way reached nothing.
+
+- **What a test runs of its class.** A test runs these methods:
+  - those it reads from its own instance or class, as `self.run_main(...)`, `cls.make(...)`,
+    `super().setUp()`, or `Case.invoke(...)`, whatever its receiver is called;
+  - the pytest fixtures of the class it asks for by parameter, and those it uses unasked;
+  - the set-up methods a framework runs before each test: `setUp`, `asyncSetUp`, `setUpClass`,
+    Django's `setUpTestData`, and pytest's `setup_method` and `setup_class`.
+
+  Their code counts as the test's own, as a same-file function's does, and so do the file's
+  functions they call. A class's methods include those of the bases it derives from in the same
+  file, with every definition of a name along them, since an override may call the one it hides.
+- **What it does not run.**
+  - The same name on another object is that object's.
+  - A tear-down only cleans up after the test.
+  - A base imported from another file is not read.
+  - A fixture no test asks for does not run.
+  - A class the test's own does not derive from lends it nothing.
+- **Measured on the field.** On the four analyses, every one of the 19 obligations gets a
+  candidate. 14 more obligations cite a test that their own commit adds or modifies (36 to 50 of
+  64), and none cites fewer.
+- **Measured on dev.** On the 180 development cases, findings, obligations, cards, and every
+  benchmark measure are unchanged. 16 candidate lists change, in 10 cases. One more obligation
+  cites a test its own change adds or modifies (177 to 178 of 343), and none cites fewer. The
+  set-up methods alone change two lists, in one case.
+- **A reach through `main` takes every branch.** A test that calls `main` through its class reaches
+  every subcommand of the module, as one calling `main` in its own body already did. claim-ledger's
+  `RunTest` runs `measure_route.py run`, and its tests now tie with `ContrastTest`'s on
+  `contrast_run`. Sharing the word `run` with it, four of them take the places of one of
+  `ContrastTest`'s tests and of three test files. Nothing here tells one subcommand from another.
+- **Bounded.** A test follows at most 64 of its file's functions, and as many of its class's
+  methods, nearest first and in an order no hashing decides. A class reads itself and at most 15
+  bases. Following them all, a file chaining 2,000 helpers, each calling the one before it, took
+  30 seconds, and 2,000 classes took 71. Each now takes about a second. No development case or
+  field analysis reaches either bound.
+- **Left for later: two findings' candidates are pooled by name.** When two findings share an
+  obligation, their candidates are pooled by score and then by name, which loses the order each
+  finding's mapping gave them. `mask_secrets`, whose obligation it shares with the helper
+  `_tokens`, lost its own test `test_masking_never_raises_and_keeps_every_name`, which names it, to
+  tests of `_tokens` that come first alphabetically. Kept in the order each mapping gave, it comes
+  second.
+
 ## An API schema finding's obligations, written from its evidence (2026-12-02)
 
 The review's second probe below is half fixed: an `enum` that lost `"pending"` from the request
