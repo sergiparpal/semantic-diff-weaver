@@ -518,6 +518,45 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Pooled candidates keep each finding's order (2026-12-03)
+
+The entry below left this for later. When findings share an obligation, their candidate tests were
+pooled by score and then, within each test file, by name, the files taking turns. Among tests of
+one score, the test mapper ranks a finding's candidates by how much of the change each ran, whether
+its body names the symbol, the words it shares with what changed, and whether a call reaches it.
+Pooled by name, a test lost all of that.
+
+- **What the field showed.** In claim-ledger's push 46c48ae, `mask_secrets` shares its obligation
+  with its helper `_tokens`. Its mapping put first `test_masking_never_raises_and_keeps_every_name`,
+  which calls it. Five tests reaching `_tokens` through `build`, in the same file and at the same
+  score, came first by name and took every place.
+- **One finding's own obligation too.** A finding whose two scenarios write one obligation joins
+  its own, and that alone sorted its list by name. more-itertools#1322's "Exercise the exact
+  changed boundary in `peekable._get_slice`" lost the test the change adds,
+  `test_slicing_negative_step_omitted_stop_read_bound`, which its mapping had put first.
+- **The order now.** An obligation's candidates are pooled once every finding has joined it, from
+  each finding's own mapping. Pooled as each joined, the list already pooled and cut stood for
+  every earlier mapping. The order is by score, and among equal scores the files still take turns.
+  Within a file, and among the files of one turn, each mapping's first choice of a score comes
+  before any mapping's second. Of two first choices, the one of the finding that wrote the
+  obligation comes first, then the others in the order they joined. A test two mappings choose
+  takes its better place. An obligation that one finding alone stands for keeps that finding's
+  order, as it did when no other finding joined it.
+- **Measured on the field.** Of the four analyses' five pooled obligations, two change.
+  `mask_secrets`'s now lists `test_masking_never_raises_and_keeps_every_name` first, and two more of
+  `SecretMaskTest`'s tests. `_payload`'s only reorders. 51 of the 64 obligations cite a test their
+  own commit adds or modifies, up from 50.
+- **Measured on dev.** On the 180 development cases, findings, obligations, cards, and every
+  benchmark measure are unchanged. 65 candidate lists change, in 51 cases:
+  - 50 of the 91 pooled obligations, 19 of which now cite other tests;
+  - 15 obligations that one finding wrote twice, 2 of which now cite other tests.
+
+  Obligations citing a test their own change adds or modifies go from 178 to 179 of 343.
+  packaging#1460 and more-itertools#1322 gain one, and redis-py#4583 loses one. Its obligation
+  pools the mappings of three findings on `AbstractConnection.disconnect`, and one of them chose
+  tests of the connection count. That mapping's second choice now takes the place of another's
+  fifth, a test the change touched.
+
 ## A test runs the code of its own class (2026-12-03)
 
 The notes of the sixth field judgment kept naming the test that checks a card, though the card
@@ -560,12 +599,11 @@ test that reached `main` this way reached nothing.
   bases. Following them all, a file chaining 2,000 helpers, each calling the one before it, took
   30 seconds, and 2,000 classes took 71. Each now takes about a second. No development case or
   field analysis reaches either bound.
-- **Left for later: two findings' candidates are pooled by name.** When two findings share an
-  obligation, their candidates are pooled by score and then by name, which loses the order each
+- **Found on the way: two findings' candidates were pooled by name.** When two findings share an
+  obligation, their candidates were pooled by score and then by name, which loses the order each
   finding's mapping gave them. `mask_secrets`, whose obligation it shares with the helper
   `_tokens`, lost its own test `test_masking_never_raises_and_keeps_every_name`, which names it, to
-  tests of `_tokens` that come first alphabetically. Kept in the order each mapping gave, it comes
-  second.
+  tests of `_tokens` that come first alphabetically. The entry above fixes it.
 
 ## An API schema finding's obligations, written from its evidence (2026-12-02)
 

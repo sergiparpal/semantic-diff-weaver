@@ -44,34 +44,60 @@ LLM_SCENARIO_RELEVANCE = 85
 REVIEW_SCENARIO_RELEVANCE = 80
 
 
-def _merge_candidate_tests(
-    current: list[CandidateTest], incoming: list[CandidateTest]
+def _pooled_candidates(
+    mappings: Sequence[Sequence[CandidateTest]], limit: int
 ) -> list[CandidateTest]:
-    """Pool candidate tests, keeping for each its strongest match and the reasons for it.
+    """Pool the candidate tests of the behaviors one obligation stands for, up to `limit`.
 
-    Two behaviors can match one test for different reasons. Their union shown beside the best
-    score no longer added up to it: a test at 0.60 listed four reasons worth 0.80.
+    `mappings` holds each behavior's candidates as the test mapper ranked them, in the order the
+    behaviors came to the obligation: the one that wrote it first, then those that joined it.
+
+    Each test keeps its strongest match and the reasons for it. Two behaviors can match one test
+    for different reasons. Their union shown beside the best score no longer added up to it: a
+    test at 0.60 listed four reasons worth 0.80.
 
     Among equal scores the test files take turns. Ordered by path, every place of an obligation
     that a new package's findings shared with a changed `CODE_ROOTS` tuple went to
     `test_escalations.py`, and none of the tests reading the tuple showed.
+
+    Within a file, and among the files of one turn, the mappings' own order decides: each
+    mapping's first choice of a score comes before any mapping's second, and of two first choices,
+    the one of the behavior that came first. Pooled by name, a test lost what the mapper
+    had ranked it by, such as a body that names the symbol: `mask_secrets` shares its obligation
+    with its helper `_tokens`, and five tests reaching `_tokens` through `build` took every place
+    from the test that calls `mask_secrets` itself.
     """
-    merged: dict[tuple[str, str], CandidateTest] = {
-        (item.path, item.symbol): item.model_copy(deep=True) for item in current
-    }
-    for item in incoming:
-        key = (item.path, item.symbol)
-        if key not in merged or item.match_score > merged[key].match_score:
-            merged[key] = item.model_copy(deep=True)
+    kept: dict[tuple[str, str], CandidateTest] = {}
+    # Each test's best standing: its mapping's choice among that mapping's tests of its score,
+    # the first being 0, and then that mapping's place among the obligation's.
+    standing: dict[tuple[str, str], tuple[int, int]] = {}
+    for order, mapping in enumerate(mappings):
+        choices: Counter[float] = Counter()
+        for item in mapping:
+            key = (item.path, item.symbol)
+            place = (choices[item.match_score], order)
+            choices[item.match_score] += 1
+            if key not in kept or item.match_score > kept[key].match_score:
+                kept[key] = item
+                standing[key] = place
+            elif item.match_score == kept[key].match_score:
+                standing[key] = min(standing[key], place)
     turns: Counter[tuple[float, str]] = Counter()
-    ranked: list[tuple[tuple[float, int, str, str], CandidateTest]] = []
-    for item in sorted(
-        merged.values(), key=lambda item: (-item.match_score, item.path, item.symbol)
+    ranked: list[tuple[tuple[float, int, tuple[int, int], tuple[str, str]], CandidateTest]] = []
+    for key, item in sorted(
+        kept.items(), key=lambda pair: (-pair[1].match_score, standing[pair[0]], pair[0])
     ):
         turn = turns[(item.match_score, item.path)]
         turns[(item.match_score, item.path)] += 1
-        ranked.append(((-item.match_score, turn, item.path, item.symbol), item))
-    return [item for _, item in sorted(ranked, key=lambda pair: pair[0])]
+        ranked.append(((-item.match_score, turn, standing[key], key), item))
+    ranked.sort(key=lambda pair: pair[0])
+    return [item.model_copy(deep=True) for _, item in ranked[:limit]]
+
+
+def _join(members: list[str], behavior_id: str) -> None:
+    """Add a behavior to those an obligation stands for, once, after those that joined before."""
+    if behavior_id not in members:
+        members.append(behavior_id)
 
 
 def _coverage_status(
@@ -142,10 +168,10 @@ def _group_overflow(
         {behavior_id for item in overflow for behavior_id in item.behavior_change_ids}
     )
     behaviors = [item for item in required_behaviors if item.id in behavior_ids]
-    candidates: list[CandidateTest] = []
-    for behavior_id in behavior_ids:
-        candidates = _merge_candidate_tests(candidates, candidate_tests.get(behavior_id, []))
-    candidates = candidates[: rules.max_candidate_tests_per_obligation]
+    candidates = _pooled_candidates(
+        [candidate_tests.get(behavior_id, []) for behavior_id in behavior_ids],
+        rules.max_candidate_tests_per_obligation,
+    )
     return TestObligation(
         id="to-000",
         behavior_change_ids=behavior_ids,
@@ -332,6 +358,8 @@ def generate_obligations(
     them (see `_name_unrun_lines`).
     """
     generated: list[TestObligation] = []
+    # The behaviors each obligation stands for, by its ID, in the order they joined it.
+    members: dict[str, list[str]] = {}
     by_semantics: dict[tuple[str, str, str, CoverageStatus, tuple[str, ...]], TestObligation] = {}
     # The obligations written from quoting scenarios, by what they ask apart from what they quote.
     by_test: dict[tuple[object, ...], list[TestObligation]] = {}
@@ -445,10 +473,8 @@ def generate_obligations(
                 existing.behavior_change_ids = sorted(
                     set([*existing.behavior_change_ids, behavior.id])
                 )
+                _join(members[existing.id], behavior.id)
                 existing.priority = max(existing.priority, priority)
-                existing.candidate_existing_tests = _merge_candidate_tests(
-                    existing.candidate_existing_tests, candidates
-                )[: rules.max_candidate_tests_per_obligation]
                 if behavior.confidence > existing.confidence:
                     existing.type = scenario.type
                     existing.title = scenario.title
@@ -480,6 +506,7 @@ def generate_obligations(
                 confidence=behavior.confidence,
             )
             generated.append(obligation)
+            members[obligation.id] = [behavior.id]
             by_semantics[key] = obligation
             if quoted:
                 by_test.setdefault(test, []).append(obligation)
@@ -495,13 +522,19 @@ def generate_obligations(
         gap = TEST_GAP_WITH_CANDIDATES if candidates else TEST_GAP_WITHOUT_CANDIDATES
         relevance = quoting[behavior_id][0].relevance
         target.behavior_change_ids = sorted({*target.behavior_change_ids, behavior_id})
+        _join(members[target.id], behavior_id)
         target.priority = max(
             target.priority,
             obligation_priority(behavior.risk_score, relevance, gap, behavior.confidence),
         )
-        target.candidate_existing_tests = _merge_candidate_tests(
-            target.candidate_existing_tests, candidates
-        )[: rules.max_candidate_tests_per_obligation]
+    # Pooled once every behavior has joined, from each one's own mapping: pooled as each joined,
+    # a list already pooled and cut lost the order of the mappings it came from.
+    for obligation in generated:
+        if len(members[obligation.id]) > 1:
+            obligation.candidate_existing_tests = _pooled_candidates(
+                [candidate_tests.get(member, []) for member in members[obligation.id]],
+                rules.max_candidate_tests_per_obligation,
+            )
     _name_unrun_lines(behaviors, unrun_lines or {}, folded, first_test, first_obligation)
     ordered = sorted(
         generated, key=lambda item: (-item.priority, item.behavior_change_ids[0], item.title)

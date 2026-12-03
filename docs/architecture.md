@@ -315,12 +315,15 @@ same path, and above an uncovered one off it.
 **Obligations.** `generate_obligations` receives a per-behavior grounded state and prefers it
 over static candidate matching. Obligations merge by normalized Given/When/Then semantics only
 between behaviors with the same coverage status, so one obligation can stand for several
-behaviors while its status and candidate tests hold for each of them. Their candidates are pooled
-and cut to the per-obligation cap, and among equal scores the test files take turns, so one file's
-tests cannot fill every place. The obligation that groups high-risk overflow past the global cap
-reports its least-tested behavior's status. With a report, each finding's first obligation that
-asks for a test also names, in its Given, the changed lines of the finding's own code that no test
-ran (`service._unrun_lines`, `evidence_scenarios.with_unrun_lines`):
+behaviors while its status and candidate tests hold for each of them. Once every behavior has
+joined, their candidates are pooled from each behavior's own mapping and cut to the per-obligation
+cap. Among equal scores the test files take turns, so one file's tests cannot fill every place.
+Within a file, and among the files of one turn, each mapping's first choice comes before any
+mapping's second, so the order the mapper gave each behavior's tests holds. The obligation that
+groups high-risk overflow past the global cap reports its least-tested behavior's status. With a
+report, each finding's first obligation that asks for a test also names, in its Given, the changed
+lines of the finding's own code that no test ran (`service._unrun_lines`,
+`evidence_scenarios.with_unrun_lines`):
 - **Own lines.** Each delta carries the head-side lines of its symbol's own code that the diff
   changed (`StructuralDelta.own_lines`, set in `analyze._record_own_lines`). They lie inside the
   symbol and outside the symbols it holds, and leave out blank lines, comments, and the docstring;
