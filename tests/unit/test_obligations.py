@@ -260,6 +260,63 @@ def test_duplicate_llm_obligations_are_semantically_deduplicated() -> None:
     assert model_obligation.origin is Origin.LLM_SUPPORTED
 
 
+@pytest.mark.parametrize("confident_first", [True, False])
+def test_a_shared_obligation_takes_the_words_of_its_most_confident_behavior(
+    confident_first: bool,
+) -> None:
+    """Whichever behavior wrote an obligation two share, the more confident one's scenario says it.
+
+    Two scenarios share an obligation when their Given, When, and Then read alike, so their type
+    and title can differ, and so can the case and punctuation of their words. A more confident
+    behavior that joins rewrites the obligation, origin included, and a less confident one leaves
+    it as it was. Only the When keeps its own rule: it stays whichever names more inputs.
+    """
+    hesitant = behavior(BehaviorCategory.BOUNDARY, index=1)
+    hesitant.confidence = 0.55
+    hesitant.origin = Origin.LLM_SUPPORTED
+    confident = behavior(BehaviorCategory.BOUNDARY, index=2)
+    confident.confidence = 0.9
+    suggestions = [
+        SuggestedScenario(
+            evidence_ids=("ev-001",),
+            type=ObligationType.REGRESSION,
+            title="Hesitant limit scenario",
+            given="a limit of 10 and an input of 10",
+            when="The limit check runs",
+            then="the input is accepted",
+        ),
+        SuggestedScenario(
+            evidence_ids=("ev-002",),
+            type=ObligationType.BOUNDARY,
+            title="Confident limit scenario",
+            given="A limit of 10, and an input of 10",
+            when="The limit check runs",
+            then="The input is accepted.",
+        ),
+    ]
+    obligations, _ = generate_obligations(
+        [confident, hesitant] if confident_first else [hesitant, confident],
+        {},
+        False,
+        WeaverConfig().rules,
+        suggestions,
+    )
+    assert len(obligations) == 4
+    assert all(item.behavior_change_ids == ["bc-001", "bc-002"] for item in obligations)
+    assert all(item.confidence == 0.9 for item in obligations)
+    model = next(item for item in obligations if item.title.endswith("limit scenario"))
+    assert (model.type, model.title, model.given, model.when, model.then) == (
+        ObligationType.BOUNDARY,
+        "Confident limit scenario",
+        "A limit of 10, and an input of 10",
+        "The limit check runs",
+        "The input is accepted.",
+    )
+    assert model.origin is Origin.LLM_SUPPORTED
+    # The category's scenarios read alike for both, and take the behavior's origin.
+    assert [item.origin for item in obligations if item is not model] == [Origin.DETERMINISTIC] * 3
+
+
 def test_global_cap_groups_overflowing_high_risk_behavior_links() -> None:
     config = WeaverConfig()
     config.rules.max_test_obligations = 2

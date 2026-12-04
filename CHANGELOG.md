@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Tests:** a unit test takes the branch of `obligations.py` that no test took since 0.30.0, where
+  a finding with more confidence joins an obligation that another finding wrote and its scenario's
+  words replace the other's. It runs both orders: joining second, the more confident finding
+  rewrites the type, title, Given, Then, and origin, and joining first, the less confident one
+  leaves them. `obligations.py` is back at 99.00% branch coverage, 99 of its 100 branches.
+
 ## 0.30.0 - 2026-12-04
 
 An API schema finding's obligations, written from its own evidence, and the tests that the Action's
