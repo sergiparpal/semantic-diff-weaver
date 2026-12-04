@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.30.1 - 2026-12-04
+
+A change's own tests come first among candidate tests of equal score.
+- **The ranking:** among tests of one score, a test the analyzed change adds or edits now comes
+  right after those whose body names the changed symbol.
+- **Why:** 0.30.0 began following the methods of a test's class, and so reached claim-ledger's
+  `contrast_run` from tests of another subcommand through `main`. Those tests had pushed out of
+  every one of its lists the test its own change added.
+- **On the 180 development cases:** no finding, obligation, card, or benchmark measure changes, and
+  252 of 450 obligations cite a test their own change adds or edits, where 179 did.
+- **On the 22 judged field analyses, replayed:** every finding, obligation, card, and risk stays,
+  and 208 of 240 obligations cite such a test, where 181 did.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
 
 - **Candidate tests:** among tests of one score, a test the analyzed change adds or edits comes
   right after those whose body names the changed symbol, before older tests that only reach it. A
@@ -8,8 +20,8 @@
   other code, as `ast.dump` writes it, so lines added above a test do not make it one.
   claim-ledger's push abdcac2 adds the test of `contrast_run`'s `--carriers`: four older tests of
   another subcommand reach `contrast_run` through `main` at the same score, and they had pushed it
-  out of every one of its lists. meal-manager's #75 adds two tests of `update_fridge_inventory`,
-  which 32 tests call, and older tests had taken all five places by name.
+  out of every one of its lists. meal-manager's pull request 75 adds two tests of
+  `update_fridge_inventory`, which 32 tests call, and older tests had taken all five places by name.
   - **On dev.** On the 180 development cases no finding, obligation, card, or benchmark measure
     changes. 252 of 450 obligations cite a test their own change adds or edits, where 179 did, and
     none loses one.

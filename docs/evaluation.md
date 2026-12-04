@@ -42,8 +42,8 @@ the 2026-11-10 one for 0.20.0, the 2026-11-11 one for 0.20.1, the 2026-11-12 one
 2026-11-13 ones for 0.22.0 and 0.22.1, the 2026-11-14 one for 0.23.0, the 2026-11-15 one for
 0.24.0, the 2026-11-16 one for 0.25.0, the 2026-11-17 one for 0.25.1, the 2026-11-19 ones for
 0.26.0, 0.26.1, 0.26.2, and 0.26.3, the 2026-11-26 one for 0.27.0, the 2026-11-29 one for 0.28.0,
-the 2026-11-30 one for 0.28.1, the 2026-12-02 ones for 0.29.0 and 0.29.1, and the 2026-12-03 one
-for 0.30.0, found the same figures.
+the 2026-11-30 one for 0.28.1, the 2026-12-02 ones for 0.29.0 and 0.29.1, the 2026-12-03 one for
+0.30.0, and the 2026-12-04 one for 0.30.1, found the same figures.
 Of 0.4.1's
 corrections only the output-contract one reaches the corpus: the `return annotation signature` case
 is now worded as a change to typing alone, at 0.80 confidence instead of 0.879, and keeps its
@@ -130,6 +130,7 @@ case's constant `ROOTS` gained `'reports'`, which the obligation now names as a 
 case joins a constant to the code reading it, since none adds one that only code with a finding
 reads, and none adds a callable that prints. Nor does 0.29.1: no case renames a variable its
 function binds. Nor does 0.30.0: no case changes an API schema, and no case has a test to cite.
+Nor does 0.30.1, whose change only orders candidate tests, which no case has.
 
 The previous measurement on this same corpus was 88.24% precision (15 of 17). The two surplus
 predictions were both `ordering_change` findings produced by comparing `statement_order` tuples for
@@ -153,9 +154,14 @@ each, one chaining 1,000 helpers and the other 1,000 test classes, a variable 4,
 across a graph at its module limit, and a test selection following 999 test files through a chain
 of 999 modules at its file limit, with five-, two-, five-, five-, and five-second ceilings for the
 first five, a one-second ceiling on grouping the sixth, and a five-second ceiling on the last. They
-completed in approximately 0.09, 0.88, 1.26, 1.24, 1.50, 0.78, and 1.09 seconds in the 0.30.0
-timing run, across six runs at a load average of 5.6 to 6.8, which another session's mutation
-testing kept up. 0.29.1's code, timed beside it, took 0.10, 0.88, 1.16, 1.29, 0.86, and 1.19, and
+completed in approximately 0.06, 0.59, 0.75, 0.81, 0.88, 0.50, and 0.78 seconds in the 0.30.1
+timing run, across six runs at a load average of 6.5 to 8.1, which other work on the machine kept
+up. 0.30.0's code, timed beside it, took 0.04, 0.53, 0.75, 0.82, 0.89, 0.54, and 0.79. The two
+medians that rose time `analyze_ast` alone, which 0.30.1 leaves as it was. The full-service fixture
+is the only one that maps tests, so the only one 0.30.1's ranking reaches, and it read 0.75 seconds
+on both sides. 0.30.0's own run timed 0.09, 0.88, 1.26, 1.24, 1.50, 0.78, and 1.09 seconds, across
+six runs at a load average of 5.6 to 6.8, which another session's mutation testing kept up.
+0.29.1's code, timed beside it, took 0.10, 0.88, 1.16, 1.29, 0.86, and 1.19, and
 has no chained test file. The full-service fixture read 1.26 seconds against 1.16, its range of
 1.06 to 1.39 overlapping 1.14 to 1.28, so its calls were counted, which load does not change: about
 9.02 million against 9.00 million. Most of the 20,000 more are pytest rewriting the assertions of
@@ -378,7 +384,7 @@ closest, at half of its two-second ceiling, and no other reaches two fifths of i
 intervals leave out what each test builds before its clock starts, which the call-phase figures
 above include; on the Pi those were 0.05, 0.99, 0.97, 2.02, 1.11, and 1.91.
 
-The complete automated suite reports 98.69% overall branch-aware coverage across 2,998 passing tests
+The complete automated suite reports 98.74% overall branch-aware coverage across 3,004 passing tests
 and one skip, the real-Hermes discovery test, with at least 90% branch coverage in every critical
 module — the lowest is `path_policy.py` at 92.42%, followed by `git_diff/` at 93.16%,
 `semantic_interpreter.py`, which 0.19.2, 0.19.4, 0.20.1, and 0.26.2 extend, at 94.23%, and
@@ -426,7 +432,8 @@ nothing of its own to the code that raises it, and 0.29.0 a module's new constan
 reads it. `renderer.py`, where 0.26.1 shows the findings of one symbol that share their
 obligations as one card and 0.28.0 joins a function's card to that of the code nested in it, is at
 97.62%, and `test_mapper.py`, where 0.30.0 follows what a test runs through the methods of its own
-class, at 97.18%.
+class and 0.30.1 ranks first, among tests of equal score, those the change adds or edits, at
+97.29%, up from 97.18%.
 The suite ran with no `ANTHROPIC_API_KEY` in the environment: no live LLM call or credential was
 used, and none is required.
 
@@ -730,3 +737,10 @@ dos (`to-001` y `to-002`) o solo uno?", but the judge of `asks-which-obligations
 in two votes of three: a right answer its grader missed, as a regex did in 0.29.0's run.
 `large-diff-by-include` cost 0.86 USD, near the 0.78 to 0.81 of the four runs before 0.29.1's
 0.29, and every other case 0.15 to 0.18.
+
+On 2026-12-04, with release 0.30.1, the suite ran again once a case with the plugin, for 2.05 USD
+within the same 2.30 ceiling, from the release's tree. Each case ran alone with its trace kept, and
+no trace showed a sandbox failure. In seven traces the session's shell ran `git`.
+`path-outside-workspace` and `unverified-candidates` needed no shell. All nine cases passed every
+grader, `no-unapproved-skeletons` included, whose judge had failed a right answer in 0.30.0's run.
+`large-diff-by-include` cost 0.76 USD and every other case 0.15 to 0.17.
