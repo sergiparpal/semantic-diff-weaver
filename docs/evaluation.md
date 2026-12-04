@@ -412,7 +412,9 @@ branches, down from 98.91%. Of the two it misses, one is the defensive branch fo
 finding that no obligation links, which no test has taken. The other is old: a finding with more
 confidence joins an obligation that another finding wrote, and its scenario's words replace the
 other's. In 0.29.1 only a schema test took it, `test_credentials_a_schema_holds_reach_no_output`,
-whose findings 0.30.0 writes from their own evidence, so that the test no longer does.
+whose findings 0.30.0 writes from their own evidence, so that the test no longer does. A unit test
+has taken it since, with the more confident finding joining second and, for the other side, first,
+and `obligations.py` is back at 99.00%.
 `evidence_scenarios.py`, new in 0.19.0, outside the critical set, and where 0.27.0 asks for a
 failure partway through, 0.28.0 quotes the lines no test ran, 0.28.1 quotes a dict by its keys and
 follows a private callable's signature to its callers, and 0.29.0 names what a callable prints and
