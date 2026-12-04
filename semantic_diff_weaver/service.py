@@ -80,6 +80,7 @@ from .test_mapper import (
     Executed,
     TestIndex,
     build_test_index,
+    changed_tests,
     defines_tests,
     map_candidate_tests,
 )
@@ -1275,6 +1276,11 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
         call_graph,
         history,
         _executed_tests(coverage, contexts, reportable, test_index, changed_lines, state),
+        own=(
+            changed_tests(repo, base_commit, head_commit, test_index, collection.changed, config)
+            if test_index.tests
+            else frozenset()
+        ),
     )
     reportable = [
         replace(item, tests=mapped_by_index.get(index, [])) for index, item in enumerate(reportable)

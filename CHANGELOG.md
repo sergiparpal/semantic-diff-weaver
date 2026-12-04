@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Candidate tests:** among tests of one score, a test the analyzed change adds or edits comes
+  right after those whose body names the changed symbol, before older tests that only reach it. A
+  test is the change's own when its file is new, or when the base revision's test of that name had
+  other code, as `ast.dump` writes it, so lines added above a test do not make it one.
+  claim-ledger's push abdcac2 adds the test of `contrast_run`'s `--carriers`: four older tests of
+  another subcommand reach `contrast_run` through `main` at the same score, and they had pushed it
+  out of every one of its lists. meal-manager's #75 adds two tests of `update_fridge_inventory`,
+  which 32 tests call, and older tests had taken all five places by name.
+  - **On dev.** On the 180 development cases no finding, obligation, card, or benchmark measure
+    changes. 252 of 450 obligations cite a test their own change adds or edits, where 179 did, and
+    none loses one.
+  - **On the field.** On the 22 judged field analyses, 208 of 240 obligations do, where 181 did. Of
+    the 42 findings whose note names a test, 37 cite that test, where 28 did.
 - **Tests:** a unit test takes the branch of `obligations.py` that no test took since 0.30.0, where
   a finding with more confidence joins an obligation that another finding wrote and its scenario's
   words replace the other's. It runs both orders: joining second, the more confident finding
