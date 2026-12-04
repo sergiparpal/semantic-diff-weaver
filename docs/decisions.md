@@ -518,6 +518,63 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A change's own tests come before older ones of equal score (2026-12-04)
+
+Among candidate tests of one score, the test mapper ranked by how much of the change each ran,
+whether its body names the symbol, the words its name shares with what changed, and whether a call
+reaches it. Nothing told a test the analyzed change adds or edits from an older one, and the cap of
+five cut whichever came last.
+
+- **What the field showed.** Two analyses the user judged on 2026-12-04 missed the change's own
+  tests.
+  - claim-ledger's push abdcac2 adds `contrast_run`'s `--carriers` and the test
+    `CarriedTest.test_carriers_come_from_the_reports_the_corpus_annotates`, which both useful notes
+    on `contrast_run` describe. 0.29.1 cited it. 0.30.0 follows the methods of a test's own class,
+    so four `RunTest` tests that run another subcommand reach `contrast_run` through `main`'s
+    dispatch, at the same score. Sharing the word `run` with it, they took four of the five places,
+    and an older `ContrastTest` test took the fifth. All three of `contrast_run`'s cards lost the
+    change's tests.
+  - meal-manager's #75 adds two tests that turn down an ingredient's name in another form through
+    `update_fridge_inventory`, which 32 tests call. At one score, older tests took the five places
+    by name, and the user's note on the handler's card named the two it missed.
+- **What a change's own test is.** A test is the change's own when its file is new or copied, or
+  when its file's base revision holds no test of that name with the same code, as `ast.dump` writes
+  it without positions. Lines added above a test move it without editing it, and a renamed file
+  whose tests are unchanged owns none. Only the changed test files are read again, both revisions,
+  within the test index's bounds. A file either revision of which cannot be read or parsed owns
+  none of its tests, which may be old ones.
+- **The order now.** Among equal scores, a test that ran more of the change by the coverage report
+  still comes first, then one whose body names the symbol, then the change's own tests, then the
+  shared words and the calls as before. No score changes, so no coverage status, test gap, or risk
+  moves.
+- **Why after the tests that name the symbol.** Placed right after the coverage share, own tests
+  also went ahead of tests calling the symbol directly. In cecc7a9 that pushed
+  `PairsTest.test_every_pair_gets_the_verdicts_and_the_ending_the_file_records` out of `judge`'s
+  lists. It is the one test calling `judge` without the arguments its change made optional, and the
+  user's note named it. After the tests naming the symbol it stays, and both field cases are fixed
+  either way.
+- **Measured on the field.** The 22 judged analyses of `field-replay` to `field-replay-6` and the
+  seventh judgment keep every finding, obligation, card, and risk. Only candidate lists change, in
+  122 obligations of 18 analyses.
+  - Obligations citing a test their own change adds or edits go from 181 to 208 of 240, and none
+    loses one. Cards citing one go from 170 to 192 of 214.
+  - Of the 42 judged findings whose note names a test, 37 cite it, where 28 did. With own tests
+    placed before the tests naming the symbol, 36 did.
+  - abdcac2's four `contrast_run` obligations cite the `CarriedTest` test again. #75's handler
+    obligation cites one of its two fridge tests; the other is sixth. Three older tests come
+    before it because a local variable `handler` in their bodies matches `HANDLER`, since names
+    match case-folded, and reads as a mention of the symbol. That match is older than this entry
+    and is left for later.
+- **Measured on dev.** On the 180 development cases, findings, obligations, cards, and every
+  benchmark measure are unchanged: 468, 450, and 380. 190 candidate lists change, in 76 cases.
+  Obligations citing a test their own change adds or edits go from 179 to 252 of 450, and none
+  loses one. Most of the 278 tests pushed out of a list reach the symbol through calls. A test
+  naming the symbol gives way only to one of the change's own tests that names it too.
+- **A test defined twice.** In rich#4075, `tests/test_console.py` defines `test_soft_wrap` twice,
+  at both revisions. A file's tests are compared as Python keeps them, the last definition of a
+  name, the one pytest runs, so the change, which adds only `test_print_empty_with_end`, owns
+  neither of them.
+
 ## Pooled candidates keep each finding's order (2026-12-03)
 
 The entry below left this for later. When findings share an obligation, their candidate tests were

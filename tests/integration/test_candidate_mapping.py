@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 from semantic_diff_weaver.ast_diff import StructuralDelta
-from semantic_diff_weaver.git_diff import GitRepository
+from semantic_diff_weaver.git_diff import GitRepository, changed_files
 from semantic_diff_weaver.models import LineRange, WeaverConfig
 from semantic_diff_weaver.semantic_candidates import build_candidates
 from semantic_diff_weaver.service import analyze
-from semantic_diff_weaver.test_mapper import build_test_index, map_candidate_tests
+from semantic_diff_weaver.test_mapper import (
+    build_test_index,
+    changed_tests,
+    map_candidate_tests,
+)
 
 
 def test_committed_test_index_maps_import_name_and_path(repo_factory) -> None:
@@ -643,3 +647,129 @@ def test_a_test_reading_a_changed_module_variable_is_named_as_its_candidate(
         ("tests/test_provenance.py", "test_every_root_is_named"),
         ("tests/test_provenance.py", "<module>"),
     }
+
+
+def test_a_change_owns_the_tests_it_adds_or_edits_and_not_one_it_only_moves(repo_factory) -> None:
+    kept = "def test_kept():\n    assert True\n"
+    edited = "def test_edited():\n    assert len([]) == {}\n"
+    renamed = "def test_in_a_renamed_file():\n    assert True\n"
+    repo, base, head = repo_factory(
+        {
+            "src/app.py": "def f():\n    return 1\n",
+            "tests/test_app.py": f"{kept}\n\n{edited.format(0)}",
+            "tests/test_old.py": renamed,
+        },
+        {
+            "src/app.py": "def f():\n    return 2\n",
+            "tests/test_app.py": (
+                f"import os\n\n\n{kept}\n\n{edited.format(1)}\n\ndef test_added():\n    assert os\n"
+            ),
+            "tests/test_new.py": "class NewTest:\n    def test_method(self):\n        assert True\n",
+            "tests/test_moved.py": renamed,
+        },
+        remove=("tests/test_old.py",),
+    )
+    git_repo = GitRepository.open(str(repo))
+    config = WeaverConfig()
+    index = build_test_index(git_repo, head, config)
+    own = changed_tests(git_repo, base, head, index, changed_files(git_repo, base, head), config)
+    assert own == {
+        ("tests/test_app.py", "test_edited"),
+        ("tests/test_app.py", "test_added"),
+        ("tests/test_new.py", "NewTest.test_method"),
+    }
+
+
+def test_a_test_file_whose_base_cannot_be_read_or_parsed_owns_none_of_its_tests(
+    repo_factory,
+) -> None:
+    """Its tests may be old ones: the base that does not parse, or exceeds the file bound, is
+    never taken for an empty one, and a base commit that cannot be read leaves new files alone."""
+    test = "def test_one():\n    assert {}\n"
+    repo, base, head = repo_factory(
+        {
+            "tests/test_broken.py": "def test_one(:\n",
+            "tests/test_large.py": test.format(1) + "#" * 2048 + "\n",
+            "tests/test_fine.py": test.format(1),
+        },
+        {
+            "tests/test_broken.py": test.format(2),
+            "tests/test_large.py": test.format(2),
+            "tests/test_fine.py": test.format(2),
+            "tests/test_new.py": test.format(3),
+        },
+    )
+    git_repo = GitRepository.open(str(repo))
+    config = WeaverConfig.model_validate({"rules": {"max_file_bytes": 1024}})
+    index = build_test_index(git_repo, head, config)
+    changed = changed_files(git_repo, base, head)
+    assert {test.path for test in index.tests} == {
+        "tests/test_broken.py",
+        "tests/test_large.py",
+        "tests/test_fine.py",
+        "tests/test_new.py",
+    }
+    assert changed_tests(git_repo, base, head, index, changed, config) == {
+        ("tests/test_fine.py", "test_one"),
+        ("tests/test_new.py", "test_one"),
+    }
+    assert changed_tests(git_repo, "not-a-commit", head, index, changed, config) == {
+        ("tests/test_new.py", "test_one")
+    }
+
+
+def test_a_test_the_change_adds_comes_before_an_older_one_reaching_the_symbol_too(
+    repo_factory,
+) -> None:
+    """At equal scores, a test the change adds takes the place of an older one that reaches the
+    symbol through `main` too, while one whose body names the symbol keeps its place first."""
+    module = (
+        "def main(argv):\n    return tally(argv)\n\n\ndef tally(argv):\n    return len(argv){}\n"
+    )
+    older = (
+        "from src.cli import main, tally\n\n"
+        "def test_direct_call():\n    assert tally([]) == 0\n\n"
+        "def test_main_empty():\n    assert main([]) == 0\n"
+    )
+    added = "\n\ndef test_main_one():\n    assert main(['a']) == 2\n"
+    settings = "rules:\n  max_candidate_tests_per_obligation: 2\n"
+    repo, base, head = repo_factory(
+        {
+            "src/cli.py": module.format(""),
+            "tests/test_cli.py": older,
+            ".semantic-diff-weaver.yaml": settings,
+        },
+        {
+            "src/cli.py": module.format(" + 1"),
+            "tests/test_cli.py": older + added,
+            ".semantic-diff-weaver.yaml": settings,
+        },
+    )
+    result = analyze(
+        {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "json"}
+    )
+    lists = [
+        [test["symbol"] for test in obligation["candidate_existing_tests"]]
+        for obligation in result["test_obligations"]
+    ]
+    scores = {
+        test["match_score"]
+        for obligation in result["test_obligations"]
+        for test in obligation["candidate_existing_tests"]
+    }
+    assert lists
+    assert all(found == ["test_direct_call", "test_main_one"] for found in lists)
+    assert len(scores) == 1
+
+
+def test_a_test_defined_twice_is_compared_by_the_definition_python_keeps(repo_factory) -> None:
+    """Only a name's last definition runs: editing the first, shadowed one adds no test."""
+    twice = "def test_twice():\n    assert {}\n\n\ndef test_twice():\n    assert True\n"
+    repo, base, head = repo_factory(
+        {"tests/test_twice.py": twice.format(1)}, {"tests/test_twice.py": twice.format(2)}
+    )
+    git_repo = GitRepository.open(str(repo))
+    config = WeaverConfig()
+    index = build_test_index(git_repo, head, config)
+    changed = changed_files(git_repo, base, head)
+    assert changed_tests(git_repo, base, head, index, changed, config) == frozenset()

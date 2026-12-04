@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import math
 import re
 from collections import Counter, defaultdict, deque
@@ -17,7 +18,7 @@ from urllib.parse import urlsplit
 from .ast_diff.extract import parse_python
 from .call_graph import CallGraph, Node, bare_name, package_of
 from .errors import WeaverError
-from .git_diff import ChangeHistory, GitRepository
+from .git_diff import ChangedFile, ChangeHistory, GitRepository, GitTreeEntry
 from .models import WHOLE_TEST_FILE, BehaviorCategory, CandidateTest, WeaverConfig
 from .path_policy import (
     exclusion_reason,
@@ -869,6 +870,81 @@ def _index_source(path: str, source: str) -> list[IndexedTest]:
     return indexed
 
 
+def _test_digests(
+    entry: GitTreeEntry | None, texts: Mapping[str, str | None]
+) -> dict[str, str] | None:
+    """Each test of a file's revision by qualified name, with its code as `ast.dump` writes it
+    without positions, hashed, so that lines added above a test move it without editing it; or
+    None when the revision cannot be read or parsed within bounds."""
+    source = (
+        texts.get(entry.object_id)
+        if entry is not None and entry.mode not in {"120000", "160000"}
+        else None
+    )
+    if source is None:
+        return None
+    try:
+        tree = parse_python(source)
+    except (SyntaxError, ValueError, TypeError):
+        return None
+    return {
+        name: hashlib.sha256(ast.dump(node).encode("utf-8")).hexdigest()
+        for name, node in _test_functions(tree.body)
+    }
+
+
+def changed_tests(
+    repo: GitRepository,
+    base_commit: str,
+    head_commit: str,
+    index: TestIndex,
+    changed: Iterable[ChangedFile],
+    config: WeaverConfig,
+) -> frozenset[tuple[str, str]]:
+    """The indexed tests the analyzed change adds or edits, by path and symbol.
+
+    A test is the change's own when its file is new, or when its file's base revision holds no
+    test of that name with the same code. Only the changed test files are read, both revisions,
+    within the index's bounds. A file either revision of which cannot be read or parsed names
+    none of its tests, which may be old ones.
+    """
+    indexed: dict[str, set[str]] = defaultdict(set)
+    for test in index.tests:
+        indexed[test.path].add(test.symbol)
+    owned: set[tuple[str, str]] = set()
+    base_paths: dict[str, str] = {}
+    for item in changed:
+        if item.new_path is None or item.new_path not in indexed:
+            continue
+        if item.old_path is None or item.status.startswith("C"):
+            owned.update((item.new_path, symbol) for symbol in indexed[item.new_path])
+        else:
+            base_paths[item.new_path] = item.old_path
+    if not base_paths:
+        return frozenset(owned)
+    try:
+        before = repo.tree_entries(base_commit, sorted(set(base_paths.values())))
+        after = repo.tree_entries(head_commit, sorted(base_paths))
+        texts = repo.read_blob_objects(
+            {entry.object_id for entry in (*before.values(), *after.values())},
+            config.rules.max_file_bytes,
+            max_total_bytes=MAX_TEST_INDEX_BYTES,
+        )
+    except WeaverError:
+        return frozenset(owned)
+    for path, base_path in sorted(base_paths.items()):
+        old = _test_digests(before.get(base_path), texts)
+        new = _test_digests(after.get(path), texts)
+        if old is None or new is None:
+            continue
+        owned.update(
+            (path, name)
+            for name, digest in new.items()
+            if name in indexed[path] and old.get(name) != digest
+        )
+    return frozenset(owned)
+
+
 def defines_tests(source: str) -> bool:
     """Whether candidate-test discovery would find a test in this source.
 
@@ -1180,6 +1256,7 @@ def map_candidate_tests(
     graph: CallGraph | None = None,
     history: ChangeHistory | None = None,
     executed: Mapping[int, Executed] | None = None,
+    own: frozenset[tuple[str, str]] = frozenset(),
 ) -> dict[int, list[CandidateTest]]:
     """Return capped static candidates; terminology alone can never create a match.
 
@@ -1189,7 +1266,9 @@ def map_candidate_tests(
     one of its instances, and reaches the methods it calls on it by name. With ``history``, a
     test file that kept changing in the same commits as a module is evidence about it. With
     ``executed``, by candidate position, a test a coverage report says ran the candidate's
-    changed lines is a candidate for it, whatever its name, imports, or calls show.
+    changed lines is a candidate for it, whatever its name, imports, or calls show. ``own``
+    holds the tests the analyzed change adds or edits, by path and symbol: among equal scores,
+    they come right after the tests whose body names the symbol.
     """
     result: dict[int, list[CandidateTest]] = {}
     tests = index.tests
@@ -1706,7 +1785,12 @@ def map_candidate_tests(
         # first: scores cap at 1.0, and every test that builds a model runs its validator, so a test
         # that ran one of ten changed lines tied with one that ran them all. Then a test whose body
         # names the symbol is about it, while one reaching it through other calls may be about
-        # anything along the way. Among those, one whose name or file shares more words with what
+        # anything along the way. Then a test the change itself adds or edits, which its author
+        # wrote for what changed: through `main`, the four tests of another subcommand had tied
+        # with the new test of the changed one and, sharing the word `run` with `contrast_run`,
+        # pushed it past the cap. Ahead of a test naming the symbol, such a test had pushed out
+        # the one test that called `judge` without the arguments its change made optional.
+        # Among those, one whose name or file shares more words with what
         # changed — its class, function, or module — is likelier about it:
         # `test_fridge_unreadable_file_degrades_quietly` for `JsonFridgeRepository.load_entries`,
         # and `test_add_dish_dict` for `DishRepository`. Each word weighs by how few symbols beside
@@ -1744,6 +1828,7 @@ def map_candidate_tests(
                 -item.match_score,
                 -shares.get((item.path, item.symbol), 0.0),
                 (item.path, item.symbol) not in naming,
+                (item.path, item.symbol) not in own,
                 -sum(
                     weights[word]
                     for word in subject & _words(f"{PurePosixPath(item.path).stem} {item.symbol}")

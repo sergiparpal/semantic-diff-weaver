@@ -181,9 +181,10 @@ or uses unasked; and the set-up methods a framework runs before each test. They 
 the file's helpers are, nearest first and at most 64 of each. Reaching a symbol from a module the test imports counts
 more than reaching it only through another module, which never makes a strong candidate on its
 own. A reach replaces a mention of the symbol in the test's body, the weaker evidence of the same
-thing, and among equal scores a test that names the symbol ranks first, then one whose name shares
-more words with the symbol's class, function, or module, each weighed by how few symbols of the
-modules beside it name it too, then one reaching the symbol through calls rather than only by
+thing, and among equal scores a test that names the symbol ranks first, then one the analyzed
+change adds or edits, then one whose name shares more words with the symbol's class, function, or
+module, each weighed by how few symbols of the modules beside it name it too, then one reaching
+the symbol through calls rather than only by
 loading a module whose top-level code names it. Category terminology adds only to a test named
 after the symbol or its module, one that calls the symbol itself, or one only its file ties to the
 change. A private, undecorated helper that no test reaches or names gets no candidate from a test
