@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Candidate tests:** among tests of one score, only a test whose body spells the changed symbol's
+  name as written comes first, before the change's own tests. A name in another case still counts
+  as a mention for the score. In meal-manager's pull request 75, a loop variable `handler` and two
+  subclasses of `logging.Handler` had read as the function `HANDLER` and put three older tests
+  before the two fridge tests the change adds. Reading the body in its own case for the score too
+  would have lost the tests claim-ledger's pushes add for `LABELS`, which they reach through
+  `--labels`.
+  - **On dev.** On the 180 development cases no finding, obligation, card, or benchmark measure
+    changes. Three candidate lists change, and 252 of 450 obligations still cite a test their own
+    change adds or edits.
+  - **On the field.** On the 22 judged field analyses, 217 of 240 obligations cite such a test,
+    where 208 did, and none loses one. Of the 42 findings whose note names a test, 37 still cite it.
+
 ## 0.30.1 - 2026-12-04
 
 A change's own tests come first among candidate tests of equal score.

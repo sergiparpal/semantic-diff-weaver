@@ -102,6 +102,9 @@ class IndexedTest:
     body_tokens: frozenset[str]
     # Whole identifiers, for whether the body uses a changed symbol or module by name.
     body_identifiers: frozenset[str] = frozenset()
+    # The same identifiers in their own case, for whether the body spells a symbol's name as
+    # Python reads it: neither a variable `handler` nor `logging.Handler` spells `HANDLER`.
+    body_names: frozenset[str] = frozenset()
     # Modules the test's file runs as a program, as `python -m` or `runpy` does, as written.
     modules_run: frozenset[str] = frozenset()
     # Identifiers the test uses together with those of the same file's helpers and fixtures it
@@ -528,9 +531,17 @@ def _tokens(text: str) -> frozenset[str]:
     return frozenset(tokens)
 
 
-def _identifiers(text: str) -> frozenset[str]:
-    """Whole identifiers, so `run_args_from` does not read as `run`."""
-    return frozenset(name for item in TOKEN_RE.findall(text) if (name := bare_name(item)))
+def _as_written(identifier: str) -> str:
+    """An identifier without the underscores that make it private, as `bare_name` reads it, but in
+    its own case."""
+    if len(identifier) > 4 and identifier.startswith("__") and identifier.endswith("__"):
+        return identifier
+    return identifier.strip("_")
+
+
+def _names(text: str) -> frozenset[str]:
+    """Whole identifiers in their own case, so `run_args_from` does not read as `run`."""
+    return frozenset(name for item in TOKEN_RE.findall(text) if (name := _as_written(item)))
 
 
 def _code_names(node: ast.AST) -> frozenset[str]:
@@ -831,6 +842,7 @@ def _index_source(path: str, source: str) -> list[IndexedTest]:
     indexed: list[IndexedTest] = []
     for symbol, node in tests:
         body_text = redact_text(ast.unparse(node), max_chars=4000)
+        written = _names(body_text)
         methods: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
         if (owner := owners.get(id(node))) is not None:
             if id(owner) not in class_code:
@@ -849,7 +861,8 @@ def _index_source(path: str, source: str) -> list[IndexedTest]:
                 imports=frozenset(file_imports | _static_imports(own) | loaded),
                 name_tokens=_tokens(node.name),
                 body_tokens=_tokens(body_text),
-                body_identifiers=_identifiers(body_text),
+                body_identifiers=frozenset(map(bare_name, written)),
+                body_names=written,
                 modules_run=modules_run,
                 reach_names=names.union(*(helpers[helper] for helper in named_helpers)),
                 reach_attributes=_attributes(node).union(
@@ -1268,7 +1281,7 @@ def map_candidate_tests(
     ``executed``, by candidate position, a test a coverage report says ran the candidate's
     changed lines is a candidate for it, whatever its name, imports, or calls show. ``own``
     holds the tests the analyzed change adds or edits, by path and symbol: among equal scores,
-    they come right after the tests whose body names the symbol.
+    they come right after the tests whose body spells the symbol's name.
     """
     result: dict[int, list[CandidateTest]] = {}
     tests = index.tests
@@ -1285,6 +1298,7 @@ def map_candidate_tests(
         for mapping in config.mapping
     ]
     body_identifier_positions: dict[str, set[int]] = defaultdict(set)
+    body_name_positions: dict[str, set[int]] = defaultdict(set)
     run_positions: dict[str, set[int]] = defaultdict(set)
     # ``imported.endswith(f".{symbol}")`` is an exact match on a dotted import's last segment,
     # so it indexes directly. Keeping it out of the module scan below means the import signal
@@ -1302,6 +1316,8 @@ def map_candidate_tests(
             attribute_positions[attribute].add(position)
         for identifier in test.body_identifiers:
             body_identifier_positions[identifier].add(position)
+        for spelling in test.body_names:
+            body_name_positions[spelling].add(position)
         for module_run in test.modules_run:
             run_positions[module_run.casefold()].add(position)
         for import_path in folded_imports[position]:
@@ -1501,12 +1517,15 @@ def map_candidate_tests(
         )
 
     @cache
-    def name_signals(name: str) -> tuple[frozenset[int], frozenset[int]]:
-        """The tests whose body uses a name, and those named after it."""
+    def name_signals(name: str) -> tuple[frozenset[int], frozenset[int], frozenset[int]]:
+        """The tests whose body uses a name, those named after it, and those whose body spells
+        it in its own case."""
         # Whole identifiers: by its words, `run` was in the body of every test that called
         # `run_args_from(...)`, and every test name was in its own body through the `def` line.
         key = bare_name(name)
         bodied = frozenset(body_identifier_positions.get(key, ())) if key else frozenset()
+        written = _as_written(name)
+        spelled = frozenset(body_name_positions.get(written, ())) if written else frozenset()
         # Whole words in sequence, as for a module: by single words, a compound name such as
         # `pr_number` could never match `test_pr_number_rejects_zero`.
         words = _name_words(name)
@@ -1516,7 +1535,7 @@ def map_candidate_tests(
             # `test_evaluate_gets_its_options_as_run_args` — so it names the symbol only in a
             # test whose body uses the symbol too.
             named = named & bodied
-        return bodied, named
+        return bodied, named, spelled
 
     @cache
     def terminology_for(category: BehaviorCategory) -> frozenset[int]:
@@ -1561,7 +1580,7 @@ def map_candidate_tests(
         package = package_imported_for(module) - imported
         ran = ran_for(module)
         body_key = bare_name(name)
-        bodied, named = name_signals(name)
+        bodied, named, spelled = name_signals(name)
         # Top-level code is no name a test can use, but the variables its changed assignments
         # write to are: a test reading `CODE_ROOTS` is about the tuple that gained an entry,
         # where the rest of its file only imports the module.
@@ -1569,9 +1588,10 @@ def map_candidate_tests(
         if candidate.symbol == "<module>" and candidate.assigned_names:
             changed_name = "module variable"
             for variable in sorted(candidate.assigned_names):
-                variable_bodied, variable_named = name_signals(variable)
+                variable_bodied, variable_named, variable_spelled = name_signals(variable)
                 bodied |= variable_bodied
                 named |= variable_named
+                spelled |= variable_spelled
         stem = _distinctive_stem(candidate.path)
         module_named = named_for(stem) if stem else empty
         # The body only confirms a test already named after the module. On its own a module
@@ -1784,12 +1804,16 @@ def map_candidate_tests(
         # Among equal scores, a test that ran more of the change, by the coverage report, comes
         # first: scores cap at 1.0, and every test that builds a model runs its validator, so a test
         # that ran one of ten changed lines tied with one that ran them all. Then a test whose body
-        # names the symbol is about it, while one reaching it through other calls may be about
-        # anything along the way. Then a test the change itself adds or edits, which its author
-        # wrote for what changed: through `main`, the four tests of another subcommand had tied
-        # with the new test of the changed one and, sharing the word `run` with `contrast_run`,
-        # pushed it past the cap. Ahead of a test naming the symbol, such a test had pushed out
-        # the one test that called `judge` without the arguments its change made optional.
+        # spells the symbol's name is about it, while one reaching it through other calls may be
+        # about anything along the way. Spelled in its own case: a mention in another case keeps
+        # its score, since a test passing `--labels` exercises a changed `LABELS`, but folded, a
+        # loop variable `handler` and `logging.Handler` had put three older tests that reach every
+        # handler ahead of the two a change added for one handler's `HANDLER` function. Then a
+        # test the change itself adds or edits, which its author wrote for what changed: through
+        # `main`, the four tests of another subcommand had tied with the new test of the changed
+        # one and, sharing the word `run` with `contrast_run`, pushed it past the cap. Ahead of a
+        # test naming the symbol, such a test had pushed out the one test that called `judge`
+        # without the arguments its change made optional.
         # Among those, one whose name or file shares more words with what
         # changed — its class, function, or module — is likelier about it:
         # `test_fridge_unreadable_file_degrades_quietly` for `JsonFridgeRepository.load_entries`,
@@ -1810,7 +1834,7 @@ def map_candidate_tests(
             if ran_changed is not None
             else {}
         )
-        naming = {(tests[position].path, tests[position].symbol) for position in bodied}
+        naming = {(tests[position].path, tests[position].symbol) for position in spelled}
         calling = {(tests[position].path, tests[position].symbol) for position in called}
         wording = {
             (tests[position].path, tests[position].symbol)
