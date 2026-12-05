@@ -762,6 +762,97 @@ def test_a_test_the_change_adds_comes_before_an_older_one_reaching_the_symbol_to
     assert len(scores) == 1
 
 
+def test_a_name_in_another_case_puts_no_older_test_before_the_changes_own(repo_factory) -> None:
+    """A test names `HANDLER` by spelling it. Folded, a loop variable `handler` and a subclass of
+    `logging.Handler` read as the function too, as in meal-manager's pull request 75, and they put
+    the older tests ahead of the one the change adds, all at one score."""
+    handler = "def HANDLER(args):\n    return {}\n"
+    older = (
+        "import logging\n\n"
+        "from src.handlers import fridge\n\n\n"
+        "def _call(args):\n    return fridge.HANDLER(args)\n\n\n"
+        "def test_a_session_from_another_folder():\n"
+        "    for name, handler in (('fridge', _call),):\n"
+        "        assert handler({'session_id': '../x'}), name\n\n\n"
+        "def test_a_warning_is_collected():\n"
+        "    class _Collect(logging.Handler):\n"
+        "        def emit(self, record):\n"
+        "            pass\n\n"
+        "    assert _call({'x': 1}) and _Collect\n\n\n"
+        "def test_the_fridge_answers():\n    assert fridge.HANDLER({'x': 1})\n"
+    )
+    added = "\n\ndef test_a_name_in_another_form():\n    assert _call({'name': 'x'})\n"
+    files = {"src/__init__.py": "", "src/handlers/__init__.py": ""}
+    repo, base, head = repo_factory(
+        {
+            **files,
+            "src/handlers/fridge.py": handler.format("bool(args)"),
+            "tests/test_fridge.py": older,
+        },
+        {
+            **files,
+            "src/handlers/fridge.py": handler.format("bool(args) and 'name' in args"),
+            "tests/test_fridge.py": older + added,
+        },
+    )
+    result = analyze(
+        {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "json"}
+    )
+    lists = [
+        [test["symbol"] for test in obligation["candidate_existing_tests"]]
+        for obligation in result["test_obligations"]
+    ]
+    scores = {
+        test["match_score"]
+        for obligation in result["test_obligations"]
+        for test in obligation["candidate_existing_tests"]
+    }
+    assert lists
+    assert all(
+        found[:2] == ["test_the_fridge_answers", "test_a_name_in_another_form"] for found in lists
+    )
+    assert all(len(found) == 4 for found in lists)
+    assert len(scores) == 1
+
+
+def test_a_changed_constant_named_in_another_case_keeps_its_test(repo_factory) -> None:
+    """`labels` does not spell `LABELS`, but a test passing `--labels` exercises it, as
+    claim-ledger's tests of `_hand_labels` do: the mention still names the test as the constant's
+    candidate, where the rest of its file stands as one entry."""
+    module = (
+        "LABELS = {}\n\n\ndef main(argv):\n    return [word for word in argv if word in LABELS]\n"
+    )
+    tests = (
+        "from tools import daily\n\n\n"
+        "def test_the_labels_option_is_read():\n"
+        "    assert daily.main(['--labels', 'ok']) == ['ok']\n\n\n"
+        "def test_nothing_comes_from_nothing():\n"
+        "    assert daily.main([]) == []\n\n\n"
+        "def test_an_unknown_word_is_left_out():\n"
+        "    assert daily.main(['x']) == []\n"
+    )
+    files = {"tools/__init__.py": "", "tests/test_daily.py": tests}
+    repo, base, head = repo_factory(
+        {**files, "tools/daily.py": module.format("('ok', 'plan')")},
+        {**files, "tools/daily.py": module.format("('ok', 'plan', 'desc')")},
+    )
+    result = analyze(
+        {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "json"}
+    )
+    reasons = {
+        (test["path"], test["symbol"]): test["match_reasons"]
+        for obligation in result["test_obligations"]
+        for test in obligation["candidate_existing_tests"]
+    }
+    named = reasons[("tests/test_daily.py", "test_the_labels_option_is_read")]
+    assert "changed module variable in test name" in named
+    assert "changed module variable in bounded test body" in named
+    assert set(reasons) == {
+        ("tests/test_daily.py", "test_the_labels_option_is_read"),
+        ("tests/test_daily.py", "<module>"),
+    }
+
+
 def test_a_test_defined_twice_is_compared_by_the_definition_python_keeps(repo_factory) -> None:
     """Only a name's last definition runs: editing the first, shadowed one adds no test."""
     twice = "def test_twice():\n    assert {}\n\n\ndef test_twice():\n    assert True\n"

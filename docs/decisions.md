@@ -518,6 +518,47 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A test names a symbol, for the order, only as written (2026-12-05)
+
+Among candidate tests of one score, a test whose body names the changed symbol comes first. A body
+was read as whole identifiers folded by `bare_name`, private underscores and case aside, so a name
+in another case named the symbol too. In meal-manager's pull request 75, `update_fridge_inventory`'s
+`HANDLER` is a function that 32 tests reach at one score. One older test loops over `for name,
+handler in ...` and two subclass `logging.Handler`, so all three ranked before the two fridge tests
+the change adds: its obligation cited one of them, and the other came sixth, past the cap.
+
+- **The order now.** Only a body that spells the symbol's name as written, private underscores
+  aside, names it for the order, and for a module's top-level code, each changed variable's. A
+  name in another case still counts as a mention: it adds its 0.10 when no call reaches the
+  symbol, it confirms a one-word test name, and it makes a test a candidate of its own rather than
+  one entry for its file. No score changes, so no coverage status, test gap, or risk moves.
+- **Why not the score too.** Two variants read the body in its own case for everything, measured
+  against a criterion fixed before either ran: one everywhere, one only between a name in capitals
+  and one that is not. Both put pull request 75's fridge tests back, and both failed elsewhere.
+  - claim-ledger's `tools/daily_use.py` checks each label of a reading by hand against `LABELS` in
+    `_hand_labels`, and counts by `FLAGGED`. The tests its pushes 22f0904, 241128f, and 1a21ac9 add
+    pass `--labels` a file their `self.labels(...)` helper writes. Without the folded mention those
+    tests stood only as their file, and three obligations lost the change's own tests.
+  - psf/black#5643 adds a member to `Preview`, and `test_preview` and `test_blackd_preview` mention
+    it only as `preview` and `PREVIEW`. Losing them, the findings on `Preview` went from a risk of
+    43 to 48, two of them in the first variant and one in the second.
+  - Case does not tell the two apart. Of the 46 mentions on the field's candidate lists that match
+    only folded, 40 join a name in capitals with one that is not: 24 are `handler` or `Handler` for
+    `HANDLER`, and 16 are `labels` or `flagged` for claim-ledger's constants.
+- **Measured on the field.** The 22 judged analyses keep every finding, obligation, card, and
+  risk. Only candidate lists change, in 19 obligations of 9 analyses.
+  - Obligations citing a test their own change adds or edits go from 208 to 217 of 240, and none
+    loses one. Cards citing one go from 192 to 197 of 214.
+  - Of the 42 judged findings whose note names a test, 37 still cite it. Pull request 75's handler
+    obligation cites both fridge tests, second and third, after the one test spelling `HANDLER`.
+- **Measured on dev.** On the 180 development cases, findings, obligations, cards, and every
+  benchmark measure are unchanged: 468, 450, and 380. Three lists change, in three cases, each
+  giving a place to a test that spells the symbol: `test_feature_lists_are_up_to_date` for black's
+  `Preview`, two tests of marshmallow's `Nested.schema` that use `schema`, and one of packaging's
+  `Specifier`. Obligations citing their change's own test stay at 252 of 450.
+- **Fitted after two misses.** This rule was written after the two variants failed, on the same
+  cases, so it is fitted to them, and the next field judgments are its first unseen test.
+
 ## A change's own tests come before older ones of equal score (2026-12-04)
 
 Among candidate tests of one score, the test mapper ranked by how much of the change each ran,
@@ -563,8 +604,8 @@ five cut whichever came last.
   - abdcac2's four `contrast_run` obligations cite the `CarriedTest` test again. #75's handler
     obligation cites one of its two fridge tests; the other is sixth. Three older tests come
     before it because a local variable `handler` in their bodies matches `HANDLER`, since names
-    match case-folded, and reads as a mention of the symbol. That match is older than this entry
-    and is left for later.
+    match case-folded, and reads as a mention of the symbol. That match is older than this entry;
+    the entry above takes it out of the order.
 - **Measured on dev.** On the 180 development cases, findings, obligations, cards, and every
   benchmark measure are unchanged: 468, 450, and 380. 190 candidate lists change, in 76 cases.
   Obligations citing a test their own change adds or edits go from 179 to 252 of 450, and none
