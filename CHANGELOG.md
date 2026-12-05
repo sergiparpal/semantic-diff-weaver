@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Tests:** a Claude Code skill eval grader failed a right answer in the 0.31.0 run, and now
+  passes it. In `triggers-in-spanish`, the pattern of `says-five-is-now-allowed` took a word of
+  permitting, accepting, admitting, or passing after "exactamente 5" but missed "sí se puede
+  pagar", and now also takes "puede pagar". It no longer passes a negated verb or one that names
+  the behavior before the change, such as "ya no se puede pagar" or "antes se aceptaba y ahora se
+  rechaza". On the 12 answers recorded for the case, it passes all 12. `docs/evaluation.md`
+  records the run, which cost 2.06 USD.
+
 ## 0.31.0 - 2026-12-05
 
 A side-effect call's obligation asks what the call that changed does, and a private helper's card
