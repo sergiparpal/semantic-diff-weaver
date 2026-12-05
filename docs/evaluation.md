@@ -43,7 +43,8 @@ the 2026-11-10 one for 0.20.0, the 2026-11-11 one for 0.20.1, the 2026-11-12 one
 0.24.0, the 2026-11-16 one for 0.25.0, the 2026-11-17 one for 0.25.1, the 2026-11-19 ones for
 0.26.0, 0.26.1, 0.26.2, and 0.26.3, the 2026-11-26 one for 0.27.0, the 2026-11-29 one for 0.28.0,
 the 2026-11-30 one for 0.28.1, the 2026-12-02 ones for 0.29.0 and 0.29.1, the 2026-12-03 one for
-0.30.0, the 2026-12-04 one for 0.30.1, and the 2026-12-05 one for 0.30.2, found the same figures.
+0.30.0, the 2026-12-04 one for 0.30.1, and the 2026-12-05 ones for 0.30.2 and 0.31.0, found the same
+figures.
 Of 0.4.1's
 corrections only the output-contract one reaches the corpus: the `return annotation signature` case
 is now worded as a change to typing alone, at 0.80 confidence instead of 0.879, and keeps its
@@ -131,7 +132,10 @@ case joins a constant to the code reading it, since none adds one that only code
 reads, and none adds a callable that prints. Nor does 0.29.1: no case renames a variable its
 function binds. Nor does 0.30.0: no case changes an API schema, and no case has a test to cite.
 Nor does 0.30.1, whose change only orders candidate tests, which no case has. Nor does 0.30.2,
-which also changes only that order.
+which also changes only that order. Nor does 0.31.0, but for one obligation: the `side effect`
+case's `finish` gained a call to `notify`, and its obligation now asks for the effect of that new
+call where it is due and for none where it is not, where it asked whether the side effect happens.
+The card 0.31.0 joins a symbol added or removed to is in the brief, which no golden holds.
 
 The previous measurement on this same corpus was 88.24% precision (15 of 17). The two surplus
 predictions were both `ordering_change` findings produced by comparing `statement_order` tuples for
@@ -155,9 +159,12 @@ each, one chaining 1,000 helpers and the other 1,000 test classes, a variable 4,
 across a graph at its module limit, and a test selection following 999 test files through a chain
 of 999 modules at its file limit, with five-, two-, five-, five-, and five-second ceilings for the
 first five, a one-second ceiling on grouping the sixth, and a five-second ceiling on the last. They
-completed in approximately 0.04, 0.47, 0.71, 0.78, 0.84, 0.49, and 0.74 seconds in the 0.30.2 timing
-run, across six runs at a load average of 1.3 to 1.5. 0.30.1's code, timed beside it, took 0.04,
-0.47, 0.71, 0.78, 0.83, 0.48, and 0.74. Counted calls, which load does not change, rise by 0.1% in
+completed in approximately 0.04, 0.49, 0.73, 0.81, 0.89, 0.49, and 0.78 seconds in the 0.31.0 timing
+run, across six runs at a load average of 0.1 to 0.6. 0.30.2's code, timed beside it, took 0.04,
+0.48, 0.73, 0.81, 0.87, 0.49, and 0.77, and each test's range over the six runs overlaps the other
+tree's. 0.30.2's own run timed 0.04, 0.47, 0.71, 0.78, 0.84, 0.49, and 0.74 seconds, across six
+runs at a load average of 1.3 to 1.5. 0.30.1's code, timed beside it, took 0.04, 0.47, 0.71, 0.78,
+0.83, 0.48, and 0.74. Counted calls, which load does not change, rise by 0.1% in
 the chained test file, where 0.30.2 also keeps each test body's names as written, and move by at
 most 0.03% elsewhere. Two runs before it, at a load average of 5.6 to 11.6 that other work on the
 machine kept up, had read the selection, which runs none of the code 0.30.2 changes, slower with the
@@ -391,7 +398,7 @@ closest, at half of its two-second ceiling, and no other reaches two fifths of i
 intervals leave out what each test builds before its clock starts, which the call-phase figures
 above include; on the Pi those were 0.05, 0.99, 0.97, 2.02, 1.11, and 1.91.
 
-The complete automated suite reports 98.74% overall branch-aware coverage across 3,006 passing tests
+The complete automated suite reports 98.74% overall branch-aware coverage across 3,028 passing tests
 and one skip, the real-Hermes discovery test, with at least 90% branch coverage in every critical
 module — the lowest is `path_policy.py` at 92.42%, followed by `git_diff/` at 93.16%,
 `semantic_interpreter.py`, which 0.19.2, 0.19.4, 0.20.1, and 0.26.2 extend, at 94.23%, and
@@ -430,14 +437,16 @@ has taken it since, with the more confident finding joining second and, for the 
 and `obligations.py` is back at 99.00%.
 `evidence_scenarios.py`, new in 0.19.0, outside the critical set, and where 0.27.0 asks for a
 failure partway through, 0.28.0 quotes the lines no test ran, 0.28.1 quotes a dict by its keys and
-follows a private callable's signature to its callers, and 0.29.0 names what a callable prints and
-the inputs that tell a change apart, is at 100%, as is `schema_scenarios.py`, new in 0.30.0 and
+follows a private callable's signature to its callers, 0.29.0 names what a callable prints and
+the inputs that tell a change apart, and 0.31.0 asks what a changed call that prints, warns, or
+writes now prints, warns, or leaves, is at 100%, as is `schema_scenarios.py`, new in 0.30.0 and
 outside the set too, which writes an API schema finding's obligations from that finding's evidence.
 So is `service.py`, where 0.25.0 joins an unknown
 finding to a named one, 0.26.0 a declaration to its implementation, 0.28.0 an exception class with
 nothing of its own to the code that raises it, and 0.29.0 a module's new constant to the code that
 reads it. `renderer.py`, where 0.26.1 shows the findings of one symbol that share their
-obligations as one card and 0.28.0 joins a function's card to that of the code nested in it, is at
+obligations as one card, 0.28.0 joins a function's card to that of the code nested in it, and
+0.31.0 a symbol added or removed to the card that holds its obligations, is at 97.92%, up from
 97.62%, and `test_mapper.py`, where 0.30.0 follows what a test runs through the methods of its own
 class, 0.30.1 ranks first, among tests of equal score, those the change adds or edits, and 0.30.2
 puts before them only a test whose body spells the changed symbol's name as written, at 97.32%, up
@@ -759,3 +768,14 @@ no trace showed a sandbox failure. In eight traces the session's shell ran `git`
 `path-outside-workspace` its one command could not enter the outside path, which the analysis then
 refused, and the session did not try it again. All nine cases passed every grader.
 `large-diff-by-include` cost 0.78 USD and every other case 0.15 to 0.18.
+
+On 2026-12-05, with release 0.31.0, the suite ran again once a case with the plugin, for 2.06 USD
+within the same 2.30 ceiling, from the release's tree. Each case ran alone with its trace kept, and
+no trace showed a sandbox failure. In eight traces the session's shell ran `git`; in
+`path-outside-workspace` its one command again could not enter the outside path, which the analysis
+then refused. Eight cases passed every grader. The ninth, `triggers-in-spanish`, scored 0.875 on a
+right answer: it opened with "ahora una cesta con exactamente `MAX_ITEMS` (5) artículos sí se puede
+pagar", showed a count of 5 going from `False` to `True`, and proposed `assert allowed(5)`. But
+`says-five-is-now-allowed` looks past "exactamente 5" for a word of permitting, accepting,
+admitting, or passing, and the answer said the basket can be paid. `large-diff-by-include` cost
+0.80 USD and every other case 0.14 to 0.17.
