@@ -5,9 +5,11 @@ Two categories of one change can write the same scenario. The Action's field tes
 `except` as a dependency interaction and again as an error handling change, each with the same
 obligation, and a reader met the same test twice under two names. It also listed a decorator's
 changed `runner` and the factory around it, which shares its obligation, as two cards with one
-test. The analysis keeps each finding, so its categories and the benchmark's measures stay as they
-were. The brief names them once, with every category, and the obligations list still covers each
-one.
+test. A private helper added or removed shares the obligation of the code that calls it, or that
+stopped calling it, and the field test listed the new `_tokens` beside `mask_secrets` as two cards
+with one obligation that names only `mask_secrets`. The analysis keeps each finding, so its
+categories and the benchmark's measures stay as they were. The brief names them once, with every
+category, and the obligations list still covers each one.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import pytest
 
 from semantic_diff_weaver.models import (
+    OVERFLOW_OBLIGATION_ID,
     AnalysisResult,
     BehaviorCategory,
     Evidence,
@@ -214,6 +217,114 @@ def test_a_decorator_factory_whose_docstring_changed_with_its_wrapper_is_one_car
     (card,) = _cards(markdown)
     assert card.startswith("- **Findings `bc-001`, `bc-002` · ")
     assert "One change, and each function around it that changed only through it" in markdown
+
+
+HELPER_ADDED = (
+    "def check(x, seen):\n    return x < 1\n",
+    "def _mark(x, seen):\n"
+    "    seen.add(x)\n"
+    "\n"
+    "\n"
+    "def check(x, seen):\n"
+    "    _mark(x, seen)\n"
+    "    return x <= 1\n",
+)
+HELPER_REMOVED = (
+    "def _limit():\n    return 1\n\n\ndef check(x):\n    return x < _limit()\n",
+    "def check(x):\n    return x <= 1\n",
+)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "helper"),
+    [(*HELPER_ADDED, "_mark"), (*HELPER_REMOVED, "_limit")],
+    ids=["added", "removed"],
+)
+def test_a_private_helper_added_or_removed_joins_the_card_of_the_code_that_calls_it(
+    repo_factory, old: str, new: str, helper: str
+) -> None:
+    """The helper shares the obligation of `check`, which calls it or stopped calling it, and the
+    brief says the change once."""
+    repo, base, head = repo_factory({"src/api.py": old}, {"src/api.py": new})
+    envelope = analyze(
+        {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "json"}
+    )
+    result = AnalysisResult.model_validate(envelope)
+    (folded,) = [item for item in result.behavior_changes if item.evidence[0].symbol == helper]
+    calling = {item.id for item in result.behavior_changes if item.evidence[0].symbol == "check"}
+    shared = [item for item in result.test_obligations if folded.id in item.behavior_change_ids]
+    assert shared
+    assert all(calling & set(item.behavior_change_ids) for item in shared)
+    markdown = render_markdown(result)
+    (card,) = [card for card in _cards(markdown) if f"`{folded.id}`" in card]
+    assert card.startswith("- **Findings ")
+    assert any(f"`{behavior_id}`" in card for behavior_id in calling)
+    assert "Changes to several symbols: the same test obligations cover them." in markdown
+    for behavior in result.behavior_changes:
+        for evidence in behavior.evidence:
+            assert markdown.count(f"  - Evidence `{evidence.id}`:") == 1
+
+
+def _beside(result: AnalysisResult, *kinds: str, **twin) -> AnalysisResult:
+    """The result with a second finding, on `_helper` beside `check`, whose evidence is of `kinds`:
+    by default a symbol added."""
+    evidence = [
+        Evidence(id=f"ev-{index:03d}", path="src/api.py", symbol="_helper", kind=kind)
+        for index, kind in enumerate(kinds or ("symbol_added",), start=2)
+    ]
+    return _with_twin(result, **{"evidence": evidence, **twin})
+
+
+@pytest.mark.parametrize("kind", ["symbol_added", "symbol_removed"])
+@pytest.mark.parametrize("covered", ["all", "one"])
+def test_a_symbol_added_or_removed_joins_the_card_that_holds_its_obligations(
+    repo_factory, kind: str, covered: str
+) -> None:
+    markdown = render_markdown(_beside(_result(repo_factory), kind, covered=covered))
+    (card,) = _cards(markdown)
+    assert card.startswith("- **Findings `bc-001`, `bc-002` · ")
+    assert "Changes to several symbols: the same test obligations cover them." in markdown
+    assert "One change" not in markdown
+    assert markdown.count("  - Evidence `ev-001`:") == 1
+    assert markdown.count("  - Evidence `ev-002`:") == 1
+
+
+def test_two_symbols_added_with_one_obligation_are_one_card(repo_factory) -> None:
+    """As the field test's new `mask_secrets` and `_tokens`, which it calls."""
+    result = _beside(_result(repo_factory))
+    first, helper = result.behavior_changes
+    added = first.model_copy(
+        update={"evidence": [first.evidence[0].model_copy(update={"kind": "symbol_added"})]}
+    )
+    markdown = render_markdown(result.model_copy(update={"behavior_changes": [added, helper]}))
+    (card,) = _cards(markdown)
+    assert card.startswith("- **Findings `bc-001`, `bc-002` · ")
+    assert "Changes to several symbols: the same test obligations cover them." in markdown
+
+
+@pytest.mark.parametrize(
+    ("case", "kinds", "twin"),
+    [
+        ("an obligation of its own", ("symbol_added",), {"covered": "more"}),
+        ("code of its own that changed", ("symbol_added", "call_change"), {}),
+        ("a review question", ("symbol_removed",), {"presentation": Presentation.REVIEW_QUESTION}),
+    ],
+)
+def test_a_symbol_added_or_removed_keeps_its_card_where_it_says_more(
+    repo_factory, case: str, kinds: tuple[str, ...], twin: dict
+) -> None:
+    cards = _cards(render_markdown(_beside(_result(repo_factory), *kinds, **twin)))
+    assert len(cards) == 2, case
+
+
+def test_a_symbol_the_overflow_obligation_covers_keeps_its_card(repo_factory) -> None:
+    """The obligation past the cap on individual ones covers findings that have nothing else in
+    common, so it joins no card to another."""
+    result = _beside(_result(repo_factory))
+    overflow = result.test_obligations[0].model_copy(update={"id": OVERFLOW_OBLIGATION_ID})
+    obligations = [overflow, *result.test_obligations[1:]]
+    cards = _cards(render_markdown(result.model_copy(update={"test_obligations": obligations})))
+    assert len(cards) == 2
 
 
 def test_the_analysis_keeps_each_finding(repo_factory) -> None:

@@ -17,6 +17,19 @@
     changes. The two print cards judged noise now ask what is printed, and the two useful cards on
     `atomic_write_json` ask for the files it leaves, as their notes did.
   - **Goldens.** The canonical golden's side-effect case changes with it; schema 1.5 does not.
+- **Brief:** a symbol added or removed whose test obligations another card holds is on that card.
+  A private helper shares the obligation of the code that calls it, or that stopped calling it,
+  and its own card repeated that obligation, which names only the other symbol. In the field
+  test, three such cards were judged noise, one note after another saying the card repeated
+  another's obligation. The card now names both findings and says "Changes to several symbols:
+  the same test obligations cover them." A finding of any other kind keeps its card, since it
+  says how its own code changed, and so does one the obligation past the cap covers.
+  - **What stays.** The analysis keeps each finding, so the JSON, the obligations' links, and
+    every benchmark measure are unchanged.
+  - **On dev.** On the 180 development cases, five cases change, and the brief lists 370 cards
+    where it listed 380.
+  - **On the field.** On the 22 judged field analyses, the three pairs become one card each, and
+    nothing else changes.
 
 ## 0.30.2 - 2026-12-05
 
