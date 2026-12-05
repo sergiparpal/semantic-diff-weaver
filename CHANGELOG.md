@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.31.0 - 2026-12-05
+
+A side-effect call's obligation asks what the call that changed does, and a private helper's card
+joins the card of the code that calls it.
+- **Side effects:** a changed print asks what the symbol now prints, a changed warning which
+  warnings it emits, and an effect call whose arguments changed what it leaves where it lands, in
+  place of one scenario for all of them. Six of the eight field cards judged with that scenario
+  were noise.
+- **Cards:** a symbol added or removed whose test obligations another card holds is on that card,
+  as a private helper's are on the card of the code calling it. Three field cards that repeated
+  another card's obligation had been judged noise.
+- **On the 180 development cases:** no finding, link, candidate test, or benchmark measure changes.
+  13 of 450 obligations are reworded, in 11 cases, and the brief lists 370 cards where it listed
+  380, in five cases.
+- **On the 22 judged field analyses, replayed:** 6 obligations are reworded, in 5 analyses, and
+  the three pairs become one card each, 212 cards where there were 215. Nothing else changes.
+- **Schema and goldens:** the canonical golden's side-effect case now asks for the effect of the
+  new call to `notify`. Schema 1.5 and every other golden are unchanged.
 
 - **Obligations:** a side-effect call's obligation is written from the call that changed. One
   scenario, "Verify the side-effect occurrence of the changed call", had stood for all of them,
@@ -20,10 +37,10 @@
 - **Brief:** a symbol added or removed whose test obligations another card holds is on that card.
   A private helper shares the obligation of the code that calls it, or that stopped calling it,
   and its own card repeated that obligation, which names only the other symbol. In the field
-  test, three such cards were judged noise, one note after another saying the card repeated
-  another's obligation. The card now names both findings and says "Changes to several symbols:
-  the same test obligations cover them." A finding of any other kind keeps its card, since it
-  says how its own code changed, and so does one the obligation past the cap covers.
+  test, three such cards were judged noise, and two of the notes said the card repeated another's
+  obligation. The card now names both findings and says "Changes to several symbols: the same
+  test obligations cover them." A finding of any other kind keeps its card, since it says how its
+  own code changed, and so does one the obligation past the cap covers.
   - **What stays.** The analysis keeps each finding, so the JSON, the obligations' links, and
     every benchmark measure are unchanged.
   - **On dev.** On the 180 development cases, five cases change, and the brief lists 370 cards
