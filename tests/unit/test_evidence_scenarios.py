@@ -297,14 +297,178 @@ def test_a_call_that_only_computes_a_value_asks_for_the_outcome_not_a_spy() -> N
     )
 
 
-def test_a_side_effect_call_asks_whether_the_effect_happens() -> None:
+def test_a_changed_print_asks_what_is_printed_rather_than_whether() -> None:
+    """claim-ledger's `misplaced` printed two more counters under the same conditions, and its
+    obligation asked whether the effect happens; the user judged it noise, since what changed is
+    the line it prints."""
+    (scenario,) = _scenarios(
+        "def misplaced(count):\n    print(f'fallback {count}')\n",
+        "def misplaced(count):\n    print(f'fallback {count}, later {count}')\n",
+        BehaviorCategory.SIDE_EFFECT,
+    )
+    assert scenario.title == "Assert what `misplaced` now prints"
+    assert scenario.type is ObligationType.REGRESSION
+    assert scenario.given == (
+        "`misplaced` now calls `print(f'fallback {count}, later {count}')` where it called "
+        "`print(f'fallback {count}')`"
+    )
+    assert scenario.when == "`misplaced` runs, with what it prints captured"
+    assert scenario.then == (
+        "What it prints is asserted, the changed part included, rather than only that it prints"
+    )
+
+
+def test_a_write_to_stdout_reads_as_a_printed_line() -> None:
+    (scenario,) = _scenarios(
+        "import sys\ndef report(x):\n    sys.stdout.write(f'{x}')\n",
+        "import sys\ndef report(x):\n    sys.stdout.write(f'{x}\\n')\n",
+        BehaviorCategory.SIDE_EFFECT,
+    )
+    assert scenario.title == "Assert what `report` now prints"
+
+
+def test_a_changed_warning_asks_for_the_warnings_where_due_and_where_not() -> None:
+    (scenario,) = _scenarios(
+        "import warnings\ndef old(x):\n    warnings.warn('old', DeprecationWarning)\n    return x\n",
+        "import warnings\ndef old(x):\n    warnings.warn('soon', FutureWarning)\n    return x\n",
+        BehaviorCategory.SIDE_EFFECT,
+    )
+    assert scenario.title == "Assert the warnings `old` now emits"
+    assert scenario.type is ObligationType.REGRESSION
+    assert scenario.when == (
+        "`old` runs where a warning is due and where it is not, with the warnings it emits recorded"
+    )
+    assert scenario.then == (
+        "Each warning, its category and its message, is asserted where it is due, and none where "
+        "it is not"
+    )
+
+
+def test_an_effect_call_with_changed_arguments_asks_what_it_leaves() -> None:
+    """meal-manager's pull request 52: `persist` came to pass `keep_unreadable=False` to
+    `atomic_write_json`, and the user's note asked for the files it leaves, not the argument."""
+    (scenario,) = _scenarios(
+        "def persist(path, data):\n    atomic_write_json(path, data)\n",
+        "def persist(path, data):\n    atomic_write_json(path, data, keep=False)\n",
+        BehaviorCategory.SIDE_EFFECT,
+    )
+    assert scenario.title == (
+        "Assert what the changed call to `atomic_write_json` in `persist` leaves"
+    )
+    assert scenario.type is ObligationType.INTERACTION
+    assert scenario.given == (
+        "`persist` now calls `atomic_write_json(path, data, keep=False)` where it called "
+        "`atomic_write_json(path, data)`"
+    )
+    assert scenario.when == (
+        "`persist` runs, with the effect observed where it lands: the file, record, or message "
+        "it leaves"
+    )
+    assert scenario.then == (
+        "What it leaves is asserted for the case the changed arguments decide, rather than only "
+        "the arguments the call is passed"
+    )
+
+
+def test_a_long_effect_call_recorded_from_its_difference_is_named_by_its_callee() -> None:
+    """A long call is recorded from shortly before where it changed, as `_save`'s call to
+    `atomic_write_json` was in meal-manager's pull request 54: what it calls is what the new side
+    calls anew."""
+    arguments = ", ".join(f"argument_number_{n}=value_number_{n}" for n in range(9))
+    (scenario,) = _scenarios(
+        f"def _save(path, damaged):\n    save_history(path, {arguments})\n",
+        f"def _save(path, damaged):\n    save_history(path, {arguments}, damaged=damaged)\n",
+        BehaviorCategory.SIDE_EFFECT,
+    )
+    assert scenario.given.startswith("`_save` now calls `…")
+    assert scenario.title == "Assert what the changed call to `save_history` in `_save` leaves"
+
+
+def test_a_recorded_part_of_a_call_with_no_callee_known_is_no_effect() -> None:
+    change = Change(
+        kind="call_change",
+        removed=("…value_number_8)",),
+        added=("…value_number_8, damaged=damaged)",),
+        removed_total=1,
+        added_total=1,
+    )
+    (scenario,) = evidence_scenarios(
+        _manual(BehaviorCategory.SIDE_EFFECT, "call_change"), {"ev-001": change}
+    )
+    assert scenario.title == "Assert the outcome of `f` that depends on its changed call"
+
+
+def test_a_new_effect_call_asks_for_its_effect_where_due_and_where_not() -> None:
     (scenario,) = _scenarios(
         "def finish(user):\n    return user\n",
         "def finish(user):\n    notify(user)\n    return user\n",
         BehaviorCategory.SIDE_EFFECT,
     )
-    assert scenario.title == "Verify the side-effect occurrence of the changed call in `finish`"
+    assert scenario.title == "Assert the effect of the new call to `notify` in `finish`"
+    assert scenario.type is ObligationType.INTERACTION
     assert scenario.given == "`finish` now also calls `notify(user)`"
+    assert scenario.when == (
+        "`finish` runs once where the effect is due and once where it is not, with the effect "
+        "observed where it lands: the file, record, or message it leaves"
+    )
+    assert scenario.then == (
+        "What it leaves is asserted where the effect is due, and nothing is left where it is not, "
+        "rather than only that the call happens"
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "title", "then"),
+    [
+        (
+            "def finish(user):\n    return user\n",
+            "def finish(user):\n    save(user)\n    publish(user)\n    return user\n",
+            "Assert the effect of the new calls to `save` and `publish` in `finish`",
+            "What they leave is asserted where the effect is due, and nothing is left where it is "
+            "not, rather than only that the calls happen",
+        ),
+        (
+            "def finish(user, a):\n    save(user)\n    publish(user)\n",
+            "def finish(user, a):\n    save(user, a)\n    publish(user, a)\n",
+            "Assert what the changed calls to `save` and `publish` in `finish` leave",
+            "What they leave is asserted for the case the changed arguments decide, rather than "
+            "only the arguments the calls are passed",
+        ),
+    ],
+)
+def test_several_effect_calls_are_asked_for_together(
+    old: str, new: str, title: str, then: str
+) -> None:
+    (scenario,) = _scenarios(old, new, BehaviorCategory.SIDE_EFFECT)
+    assert (scenario.title, scenario.then) == (title, then)
+
+
+def test_an_effect_call_only_removed_may_have_moved_so_its_outcome_is_asked() -> None:
+    """starlette#3736 hoisted `self._remove_converter(...)` out of two branches into one place:
+    the call counts one fewer, and saying that its effect no longer happens would be false."""
+    (scenario,) = _scenarios(
+        "class R:\n    def f(self, route):\n        if route.a:\n"
+        "            self._remove_converter(route.path)\n            return 1\n"
+        "        self._remove_converter(route.path)\n        return 2\n",
+        "class R:\n    def f(self, route):\n        self._remove_converter(route.path)\n"
+        "        if route.a:\n            return 1\n        return 2\n",
+        BehaviorCategory.SIDE_EFFECT,
+    )
+    assert scenario.title == "Assert the outcome of `R.f` that depends on its changed call"
+    assert scenario.then == (
+        "What it returns, raises, or leaves is asserted, rather than the call itself"
+    )
+
+
+def test_a_side_effect_named_by_its_symbol_alone_asks_what_its_calls_change() -> None:
+    """`send_file` is a side effect by its own name: no call it changed is an effect, so its
+    calls say what changed, as any other finding's do."""
+    (scenario,) = _scenarios(
+        "def send_file(path):\n    return open_file(path)\n",
+        "def send_file(path):\n    return open_file(path, 'rb')\n",
+        BehaviorCategory.SIDE_EFFECT,
+    )
+    assert scenario.title == "Assert the outcome of `send_file` that depends on its changed call"
 
 
 def test_a_call_to_the_project_s_own_code_asks_what_it_produces() -> None:

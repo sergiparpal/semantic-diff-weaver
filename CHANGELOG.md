@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Obligations:** a side-effect call's obligation is written from the call that changed. One
+  scenario, "Verify the side-effect occurrence of the changed call", had stood for all of them,
+  and six of the eight field cards judged with it were noise. A changed `print`, or a write to
+  `stdout` or `stderr`, now asks what the symbol prints, and a changed warning asks for the
+  warnings it emits where one is due and where not. An effect call whose arguments changed asks
+  what it leaves where it lands rather than the arguments it is passed, and a new one asks for its
+  effect where it is due and nothing where not. A finding that is a side effect only by its
+  symbol's name or an argument, or whose effect call was only removed and so may have moved, gets
+  what any call finding gets. No category changes.
+  - **On dev.** On the 180 development cases no finding, card, candidate test, or benchmark
+    measure changes, and 13 of 450 obligations are reworded.
+  - **On the field.** On the 22 judged field analyses, 6 obligations are reworded and nothing else
+    changes. The two print cards judged noise now ask what is printed, and the two useful cards on
+    `atomic_write_json` ask for the files it leaves, as their notes did.
+  - **Goldens.** The canonical golden's side-effect case changes with it; schema 1.5 does not.
+
 ## 0.30.2 - 2026-12-05
 
 A test comes before the change's own tests for naming the changed symbol only when it spells the

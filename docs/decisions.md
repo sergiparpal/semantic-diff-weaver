@@ -518,6 +518,66 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A side-effect call's obligation, written from the call that changed (2026-12-05)
+
+Every side-effect call change got one scenario: "Verify the side-effect occurrence of the changed
+call", run "with the external effect observed", where "the write, event, warning, or notification
+happens exactly as intended". Of the eight field cards judged with it whose analysis is kept, six
+were noise. claim-ledger's `misplaced` printed two more counters under the same conditions, and
+`contrast.py`'s `main` printed the report with lines about carrier reports added; both obligations
+asked whether the print happens, where what changed is what it prints. The two useful ones,
+meal-manager's `IngredientSessionStore.persist` (pull request 52) and `JsonHistoryRepository._save`
+(pull request 54), each passed a new argument to `atomic_write_json`, and both notes asked for what
+the obligation did not say: the files the call leaves, not the argument it is passed.
+
+- **What it asks now.** The effect calls are the changed calls whose callee holds one of the
+  words the category is classified by, `SIDE_EFFECT_TERMS`, read by the same `rule_words`. The
+  Given stays the whole changed-call text, as before.
+  - A changed `print`, or a write to `stdout` or `stderr`, asks what the symbol now prints, the
+    changed part included, rather than only that it prints. A changed warning asks for the
+    warnings it emits, where one is due and where not. Both are regressions.
+  - An effect call whose arguments changed asks what it leaves where it lands, the file, record,
+    or message, for the case the changed arguments decide, rather than only the arguments the call
+    is passed. A new effect call asks for its effect where it is due, and that nothing is left
+    where it is not.
+  - A long call recorded from shortly before where it changed, `…, target_damaged=damaged)`, is
+    named by what the new side calls anew.
+- **When it asks what any call finding asks.** No category changes, so a finding is still a side
+  effect when the word is in its symbol's name or in an argument. When no changed call is an
+  effect, it now gets the scenario its calls give any other category: seven development findings
+  are side effects by their name alone (anyio's `send_fds` twice, `MemoryObjectSendStream` and its
+  `close`, werkzeug's `send_file`, rq's `enqueue_scheduled_jobs`, urllib3's
+  `_remove_path_dot_segments`), and click#3739's `_tempfilepager` by its `delete=False`. So does an
+  effect call that was only removed, since the call text may count one fewer where it moved:
+  starlette#3736 hoisted `self._remove_converter(route.path)` out of two branches into one place.
+  An effect call that leaves the process and is only removed asks, as any such call does, what the
+  symbol does without it, which reads a hoisted call as gone in every category.
+- **The first variant failed on reading.** Measured against a criterion fixed before it ran, it
+  held: nothing else moved, and the template was gone. But it quoted only the effect calls in the
+  Given, which dropped what else changed: the reads `ship.py`'s `main` gained, which its note asks
+  about, `append_event`'s new `self.damaged()`, and the `future.cancelled()` that anyio#1410's new
+  call replaced. And it said that starlette's hoisted call no longer happens. The rule above keeps
+  the Given and lets a removed effect call fall through, with one more condition written before it
+  ran: every Given as before, and none saying an effect no longer happens.
+- **Measured on dev.** On the 180 development cases, findings, cards, links, candidate tests,
+  coverage statuses, and every benchmark measure are unchanged: 468 findings, 450 obligations, and
+  380 cards. 13 obligations change: flask#5899 and werkzeug#3327 ask for the warnings emitted,
+  redis-py#4580 what the changed call to `connection.send_packed_command` leaves, anyio#1410 the
+  effect of the new call to `future.set_running_or_notify_cancel`, and the nine above what any call
+  finding asks.
+- **Measured on the field.** On the 22 judged field analyses, replayed, six obligations change and
+  nothing else does.
+  - `misplaced` and `contrast.py`'s `main` ask what they now print. `persist` and `_save` ask what
+    the changed call to `atomic_write_json` leaves, as their notes do.
+  - Not fixed: `ship.py`'s `main` now asks what it prints, where its note asks for the reads
+    before and after the confirmation. `append_event` asks what its changed call to `self._save`
+    leaves, which is the right check but `_save`'s too, where its note asks for one card. The
+    three cards of file steps keep theirs.
+  - Both print notes say the change's tests already check that output, so those two obligations
+    now name a check that exists.
+- **Fitted to these notes.** Both variants were written from the notes they are measured against,
+  so the next field judgments are the first unseen test.
+
 ## A test names a symbol, for the order, only as written (2026-12-05)
 
 Among candidate tests of one score, a test whose body names the changed symbol comes first. A body

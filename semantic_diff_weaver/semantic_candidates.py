@@ -117,10 +117,16 @@ def evidence_id(position: int) -> str:
     return f"ev-{position:03d}"
 
 
-def _contains(text: str, terms: tuple[str, ...]) -> bool:
+def rule_words(text: str) -> frozenset[str]:
+    """The words a category rule reads in `text`: split where a capital follows a small letter or
+    a digit, case-folded, and cut at anything else, so `sendPacked` and `send_packed` both hold
+    `send`."""
     camel_split = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text)
-    tokens = set(re.findall(r"[a-z0-9]+", camel_split.casefold()))
-    return bool(tokens.intersection(terms))
+    return frozenset(re.findall(r"[a-z0-9]+", camel_split.casefold()))
+
+
+def _contains(text: str, terms: tuple[str, ...]) -> bool:
+    return not rule_words(text).isdisjoint(terms)
 
 
 def _classify_parse_incomplete(

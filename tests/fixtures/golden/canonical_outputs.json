@@ -2003,10 +2003,10 @@
         "id": "to-001",
         "origin": "deterministic_fallback",
         "priority": 73,
-        "then": "The write, event, warning, or notification happens exactly as intended, and not when it should not",
-        "title": "Verify the side-effect occurrence of the changed call in `finish`",
+        "then": "What it leaves is asserted where the effect is due, and nothing is left where it is not, rather than only that the call happens",
+        "title": "Assert the effect of the new call to `notify` in `finish`",
         "type": "interaction",
-        "when": "`finish` runs with the external effect observed"
+        "when": "`finish` runs once where the effect is due and once where it is not, with the effect observed where it lands: the file, record, or message it leaves"
       }
     ],
     "test_selection": {

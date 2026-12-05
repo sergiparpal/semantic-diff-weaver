@@ -85,7 +85,7 @@
     "new_files": {"src/case.py": "def finish(user):\n    notify(user)\n    return user\n"},
     "expected": ["side_effect_change"],
     "anchors": [{"path": "src/case.py", "symbol": "finish", "kind": "call_change"}],
-    "obligation_concepts": ["side-effect occurrence"]
+    "obligation_concepts": ["effect of the new call"]
   },
   {
     "name": "call ordering",
