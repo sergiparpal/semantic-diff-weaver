@@ -53,7 +53,13 @@ from .models import (
     Evidence,
     ObligationType,
 )
-from .semantic_candidates import NAMING_NOTHING, evidence_id, has_boundary_comparison
+from .semantic_candidates import (
+    NAMING_NOTHING,
+    SIDE_EFFECT_TERMS,
+    evidence_id,
+    has_boundary_comparison,
+    rule_words,
+)
 from .taxonomy import CATEGORY_PROFILES, Scenario
 from .textutil import code_span, fit_text
 
@@ -1357,15 +1363,8 @@ def _call_scenario(found: _Finding) -> Scenario:
     if found.change.file_steps and found.category in STEP_CATEGORIES:
         return _file_steps_scenario(found)
     observed = f"{found.runs}, with the call observed through a stub or a spy"
-    if found.category is BehaviorCategory.SIDE_EFFECT:
-        return found.scenario(
-            ObligationType.INTERACTION,
-            f"Verify the side-effect occurrence of the changed call in {found.subject}",
-            found.changed,
-            f"{found.runs} with the external effect observed",
-            "The write, event, warning, or notification happens exactly as intended, and not "
-            "when it should not",
-        )
+    if found.category is BehaviorCategory.SIDE_EFFECT and (effect := _effect_scenario(found)):
+        return effect
     if found.category is BehaviorCategory.AUTHORIZATION:
         return found.scenario(
             ObligationType.NEGATIVE,
@@ -1428,6 +1427,102 @@ def _call_scenario(found: _Finding) -> Scenario:
         f"{found.changed}{own}",
         found.runs if module else f"{found.runs} with input that reaches the changed call",
         "What it returns, raises, or leaves is asserted, rather than the call itself",
+    )
+
+
+# The words of a callee that make its call an effect, as the category rule reads them; and those
+# of an effect whose result is what whoever runs the code reads, a printed line or a warning.
+EFFECT_WORDS = frozenset(SIDE_EFFECT_TERMS)
+OUTPUT_WORDS = frozenset({"print", "warn"})
+STREAM_WORDS = frozenset({"stdout", "stderr"})
+
+
+def _changed_callee(call: str, change: Change) -> str:
+    """What a changed call calls, as it is written. A long call replaced by another is recorded
+    from shortly before where the two differ, `…, keep_unreadable=False)`: the two share their
+    start, where the callee is written, and the new one is the one call the side made anew."""
+    if call.startswith("…"):
+        return change.called_anew[0] if len(change.called_anew) == 1 else ""
+    return call.split("(", 1)[0]
+
+
+def _effect_calls(calls: Sequence[str], change: Change) -> list[str]:
+    """The calls among `calls` whose callee is an effect, as `self.save` and `warnings.warn` are."""
+    return [call for call in calls if rule_words(_changed_callee(call, change)) & EFFECT_WORDS]
+
+
+def _prints(callee: str) -> bool:
+    """Whether a call's result is what whoever runs the code reads: a printed line, a warning, or
+    a write to `stdout` or `stderr`."""
+    words = rule_words(callee)
+    return bool(words & OUTPUT_WORDS) or ("write" in words and bool(words & STREAM_WORDS))
+
+
+def _effect_scenario(found: _Finding) -> Scenario | None:
+    """A side-effect call change, from the effect calls it changed: what a printed line or a
+    warning now reads, or what a write, a send, or a save leaves where it lands.
+
+    One scenario once stood for every such change, "Verify the side-effect occurrence of the
+    changed call", and six of the eight field cards kept with it were judged noise. A `print`
+    that gained two counters, under the same conditions, read as a question of whether it
+    prints; a call to `atomic_write_json` that gained `keep_unreadable=False` asked to observe
+    the call, where the user's note asked for the files it leaves.
+
+    None when no changed call is an effect, since the category then came from the symbol's own
+    name, as `send_file`'s, or from an argument; and when effect calls were only removed, since a
+    call may be one fewer where it moved: starlette#3736 hoisted `self._remove_converter(...)` out
+    of two branches into one place. The finding's calls then say what changed as any other's do.
+    """
+    change = found.change
+    removed = _effect_calls(change.removed, change)
+    added = _effect_calls(change.added, change)
+    callees = tuple(dict.fromkeys(_changed_callee(call, change) for call in (*removed, *added)))
+    if not callees:
+        return None
+    if all(_prints(callee) for callee in callees):
+        if all("warn" in rule_words(callee) for callee in callees):
+            return found.scenario(
+                ObligationType.REGRESSION,
+                f"Assert the warnings {found.subject} now emits",
+                found.changed,
+                f"{found.runs} where a warning is due and where it is not, with the warnings it "
+                "emits recorded",
+                "Each warning, its category and its message, is asserted where it is due, and none "
+                "where it is not",
+            )
+        return found.scenario(
+            ObligationType.REGRESSION,
+            f"Assert what {found.subject} now prints",
+            found.changed,
+            f"{found.runs}, with what it prints captured",
+            "What it prints is asserted, the changed part included, rather than only that it "
+            "prints",
+        )
+    if not added:
+        return None
+    named = quotes(callees, len(callees))
+    one = len(callees) == 1
+    calls = "call" if one else "calls"
+    lands = "with the effect observed where it lands: the file, record, or message it leaves"
+    if removed:
+        return found.scenario(
+            ObligationType.INTERACTION,
+            f"Assert what the changed {calls} to {named} in {found.subject} "
+            f"{'leaves' if one else 'leave'}",
+            found.changed,
+            f"{found.runs}, {lands}",
+            f"What {'it leaves' if one else 'they leave'} is asserted for the case the changed "
+            f"arguments decide, rather than only the arguments the {calls} "
+            f"{'is' if one else 'are'} passed",
+        )
+    return found.scenario(
+        ObligationType.INTERACTION,
+        f"Assert the effect of the new {calls} to {named} in {found.subject}",
+        found.changed,
+        f"{found.runs} once where the effect is due and once where it is not, {lands}",
+        f"What {'it leaves' if one else 'they leave'} is asserted where the effect is due, and "
+        f"nothing is left where it is not, rather than only that the {calls} "
+        f"{'happens' if one else 'happen'}",
     )
 
 

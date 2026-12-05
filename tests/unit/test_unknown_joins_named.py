@@ -48,7 +48,7 @@ def test_an_unknown_finding_joins_the_named_finding_of_its_symbol(repo_factory) 
     assert [item["kind"] for item in finding["evidence"]] == ["call_change", "condition_change"]
     titles = {item["title"]: item["behavior_change_ids"] for item in analysis["test_obligations"]}
     assert titles == {
-        "Verify the side-effect occurrence of the changed call in `save`": ["bc-001"],
+        "Assert what the changed call to `store.write` in `save` leaves": ["bc-001"],
         "Exercise both outcomes of the changed condition in `save`": ["bc-001"],
     }
     assert analysis["summary"]["behavior_changes"] == 1

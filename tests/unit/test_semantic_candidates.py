@@ -11,6 +11,7 @@ from semantic_diff_weaver.semantic_candidates import (
     SemanticCandidate,
     build_candidates,
     evidence_identity,
+    rule_words,
 )
 from semantic_diff_weaver.service import _deduplicate_candidates
 
@@ -258,6 +259,12 @@ def test_name_signals_match_tokens_instead_of_arbitrary_substrings() -> None:
         build_candidates([delta("call_change", None, "dispatcher(value)")])[0].category
         is BehaviorCategory.DEPENDENCY_INTERACTION
     )
+
+
+def test_rule_words_split_camel_case_and_snake_case_alike() -> None:
+    # The obligation of a side-effect call reads its callees with these words too.
+    assert rule_words("conn.sendPacked_command2(x)") == {"conn", "send", "packed", "command2", "x"}
+    assert rule_words("rewrite_cache") == {"rewrite", "cache"}
 
 
 def test_a_signature_change_of_typing_alone_says_so() -> None:
