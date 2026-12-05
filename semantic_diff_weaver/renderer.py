@@ -7,7 +7,9 @@ import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
+from .evidence_scenarios import LIFECYCLE_KINDS
 from .models import (
+    OVERFLOW_OBLIGATION_ID,
     WHOLE_TEST_FILE,
     AnalysisResult,
     BehaviorChange,
@@ -324,11 +326,13 @@ def _coverage_lines(result: AnalysisResult) -> list[str]:
     ]
 
 
-def _duplicate_groups(result: AnalysisResult) -> list[list[BehaviorChange]]:
+def _duplicate_groups(result: AnalysisResult) -> list[tuple[list[BehaviorChange], bool]]:
     """The findings as the brief lists them: each alone, or in one group with the others on its
     symbol whose obligations hold all of its own, or all of whose obligations it holds, and with
     the findings of a function nested in its own whose obligations hold all of its own, when its
-    function changed only as the code nested in it did.
+    function changed only as the code nested in it did. Then a group whose findings are all
+    symbols added or removed joins the first other group that holds all of its obligations. Each
+    group comes with whether another joined it that way.
 
     Two categories of one change can write the same scenario, and each finding then repeated the
     other's test obligations under another name: the Action's field test listed a changed
@@ -336,9 +340,15 @@ def _duplicate_groups(result: AnalysisResult) -> list[list[BehaviorChange]]:
     them once and names both categories. A function that changed only as a function nested in it
     did shares that function's obligations (`SDW-RULE-NESTED`), and the field test listed a
     decorator's changed `runner` and the factory around it as two cards with one test. One card
-    says the change once, with each function around it. The analysis keeps each finding, and the
-    obligations list each one they cover. A review question stays apart: it asks what the analysis
-    could not tell.
+    says the change once, with each function around it. A private symbol added or removed shares
+    the obligation of a related finding (`obligations._folded`), such as the code that calls it,
+    and the field test listed the new `_tokens` beside `mask_secrets`, which calls it, as two
+    cards with one obligation that names only `mask_secrets`. One card says them once. A finding
+    of any other kind says how its own code changed, which the other card does not, so it keeps
+    its card. The obligation past the cap on individual ones covers findings that have nothing
+    else in common, so a group it covers joins no other that way. The analysis keeps each
+    finding, and the obligations list each one they cover. A review question stays apart: it asks
+    what the analysis could not tell.
     """
     covered: dict[str, set[str]] = {}
     for obligation in result.test_obligations:
@@ -379,18 +389,54 @@ def _duplicate_groups(result: AnalysisResult) -> list[list[BehaviorChange]]:
                 for inner in inner_members:
                     if covered[behavior.id] <= covered.get(inner.id, set()):
                         lead[root(inner.id)] = root(behavior.id)
+    # Each group so far, with the obligations that cover its findings, whether they are all symbols
+    # added or removed, and, for each obligation, the groups it covers, in the findings' order.
+    before = {behavior.id: root(behavior.id) for behavior in result.behavior_changes}
+    covers: dict[str, set[str]] = {}
+    lifecycle: dict[str, bool] = {}
+    for behavior in result.behavior_changes:
+        if behavior.presentation is not Presentation.REVIEW_QUESTION:
+            group = before[behavior.id]
+            covers.setdefault(group, set()).update(covered.get(behavior.id, set()))
+            lifecycle[group] = lifecycle.get(group, True) and all(
+                item.kind in LIFECYCLE_KINDS for item in behavior.evidence
+            )
+    holding: dict[str, list[str]] = {}
+    for group, theirs in covers.items():
+        for obligation_id in theirs:
+            holding.setdefault(obligation_id, []).append(group)
+    for group, mine in covers.items():
+        if not lifecycle[group] or not mine or OVERFLOW_OBLIGATION_ID in mine:
+            continue
+        # A group that holds all of its obligations holds the first of them.
+        holder = next(
+            (
+                other
+                for other in holding[min(mine)]
+                if root(other) != root(group) and mine <= covers[other]
+            ),
+            None,
+        )
+        if holder is not None:
+            lead[root(group)] = root(holder)
     groups: dict[str, list[BehaviorChange]] = {}
     for behavior in result.behavior_changes:
         groups.setdefault(root(behavior.id), []).append(behavior)
-    return list(groups.values())
+    return [
+        (members, len({before[member.id] for member in members}) > 1) for members in groups.values()
+    ]
 
 
 def _finding_lines(
-    group: list[BehaviorChange], marks: Mapping[str, str], excerpt_chars: int | None
+    group: list[BehaviorChange],
+    held: bool,
+    marks: Mapping[str, str],
+    excerpt_chars: int | None,
 ) -> list[str]:
-    """One card: a finding, or the findings of one symbol, or of one change and the functions
-    around it, that share their test obligations, named once each with every category, the risk
-    and confidence of the riskiest, and the evidence of all of them."""
+    """One card: a finding, or the findings of one symbol, of one change and the functions around
+    it, or of several symbols, that share their test obligations, named once each with every
+    category, the risk and confidence of the riskiest, and the evidence of all of them. `held`
+    says that symbols added or removed joined it because it holds all of their obligations."""
     first = group[0]
     if len(group) == 1:
         prefix = (
@@ -410,15 +456,23 @@ def _finding_lines(
         summaries = " ".join(dict.fromkeys(_escape(item.summary) for item in group))
         impacts = " ".join(dict.fromkeys(_escape(item.observable_impact) for item in group))
         symbols = {(item.evidence[0].path, item.evidence[0].symbol) for item in group}
+        if held and len(symbols) > 1:
+            why = "Changes to several symbols: the same test obligations cover them."
+        elif len(symbols) == 1:
+            why = (
+                "One change of one symbol, read as each category: the same test obligations "
+                "cover them."
+            )
+        else:
+            why = (
+                "One change, and each function around it that changed only through it: the same "
+                "test obligations cover them."
+            )
         lines = [
             f"- **Findings {ids} · {categories} · {riskiest.risk.value} risk · "
             f"{riskiest.confidence:.0%} confidence:** {summaries}",
             f"  - Observable impact: {impacts}",
-            "  - One change of one symbol, read as each category: the same test obligations "
-            "cover them."
-            if len(symbols) == 1
-            else "  - One change, and each function around it that changed only through it: the "
-            "same test obligations cover them.",
+            f"  - {why}",
         ]
     shown: set[str] = set()
     for behavior in group:
@@ -478,8 +532,8 @@ def render_markdown(result: AnalysisResult, *, excerpt_chars: int | None = None)
     if not result.behavior_changes:
         lines.append("No reportable behavior change was inferred from the bounded static evidence.")
     marks = _baseline_marks(result)
-    for group in _duplicate_groups(result):
-        lines.extend(_finding_lines(group, marks, excerpt_chars))
+    for group, held in _duplicate_groups(result):
+        lines.extend(_finding_lines(group, held, marks, excerpt_chars))
     lines.extend(_connected_lines(result))
     lines.extend(["", "### Prioritized test obligations", ""])
     if not result.test_obligations:

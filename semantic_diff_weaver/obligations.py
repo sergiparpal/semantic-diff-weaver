@@ -19,6 +19,7 @@ from .evidence_scenarios import (
     with_unrun_lines,
 )
 from .models import (
+    OVERFLOW_OBLIGATION_ID,
     BehaviorCategory,
     BehaviorChange,
     CandidateTest,
@@ -173,7 +174,7 @@ def _group_overflow(
         rules.max_candidate_tests_per_obligation,
     )
     return TestObligation(
-        id="to-000",
+        id=OVERFLOW_OBLIGATION_ID,
         behavior_change_ids=behavior_ids,
         type=ObligationType.REVIEW,
         priority=max(item.risk_score for item in behaviors),

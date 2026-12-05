@@ -518,6 +518,55 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## One card for a symbol added or removed beside the change that holds its obligations (2026-12-05)
+
+`obligations._folded` lets a private symbol added or removed share the obligation of a related
+finding: the code that calls an added one, the code whose calls stopped naming a removed one, or
+another symbol of its class. Its finding kept a card of its own, though, and that card showed an
+obligation naming another symbol. In the Action's field test, three judged pairs of claim-ledger
+cards held exactly the same obligations, and each time one card repeated the other:
+- push 1925b2e's new `_stamp`, judged noise because it repeats the obligation of `_payload`, which
+  calls it;
+- push 46c48ae's new `_tokens`, judged noise because its obligation asks only for a generic output
+  of `mask_secrets`, which calls it and whose card was judged useful;
+- push 0c45914's new `_Turn` and `_judge`, whose signature now takes one, both judged noise, and
+  `_judge`'s note says it repeats `_Turn`'s obligation.
+
+- **The rule.** `renderer._duplicate_groups` first groups one symbol's findings (#149) and a
+  function with the code nested in it (#161). Then a group whose findings are all symbols added or
+  removed, by every piece of their evidence, joins the first other group that holds all of its
+  obligations. The card says "Changes to several symbols: the same test obligations cover them."
+  - **What keeps its card.** A finding of any other kind keeps its card, as #149 and #161 already
+    held, since it says how its own code changed and the other card does not. So does a group the
+    overflow obligation `to-000` covers, since that obligation collects the high-risk findings past
+    the cap, which need have nothing else in common. A review question keeps its own card too.
+  - **What stays.** The analysis keeps each finding, so the JSON, the obligations' links, and
+    every benchmark measure stay as they were.
+- **The first variant failed the suite.** It was measured against a criterion fixed before it ran,
+  and it let any card whose obligations another card holds join that card. On the corpora it held:
+  nothing else moved, the three pairs became one card each, and each development card it changed
+  read as one change. But it failed four tests of #149's and #161's guarantee that a finding of
+  another symbol, or a function with code or an obligation of its own, keeps its card. In each of
+  the eight groups it formed, every card but one was a symbol added or removed. So the rule above
+  lets only those join, with one more condition written before it ran: the existing card tests
+  pass unchanged.
+- **Measured on dev.** On the 180 development cases only the brief's list of findings changes.
+  Five cases change, and the brief lists 370 cards where it listed 380:
+  - stamina#157: `_RetryContextIterator.__aiter__`, with the removed `_exit_cms` and
+    `_make_before_sleep` and the added `_make_hook_callbacks.before_attempt` that replaced them;
+  - werkzeug#3322: `_FileWrapper.__init__`, whose buffer size default changed, with the class's
+    removed `seek`, `seekable`, and `tell`;
+  - werkzeug#3331: `_log`, with the removed `_ColorStreamHandler` and its `__init__`, which it
+    stopped calling;
+  - packaging#1460: `VersionRange.difference`, with the new `_difference_ranges` it calls;
+  - redis-py#4580: `Pipeline._execute_pipeline`, with the removed `_pack_commands` it stopped
+    calling.
+- **Measured on the field.** On the 22 judged field analyses, replayed, the three pairs above
+  become one card each and nothing else changes: 212 cards where there were 215. No card judged
+  useful joins another judged useful.
+- **Fitted to these notes.** The rule was written after reading the notes it is measured against,
+  so the next field judgments are the first unseen test.
+
 ## A side-effect call's obligation, written from the call that changed (2026-12-05)
 
 Every side-effect call change got one scenario: "Verify the side-effect occurrence of the changed

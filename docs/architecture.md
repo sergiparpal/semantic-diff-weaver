@@ -229,9 +229,11 @@ category, path, and symbol, and reports each as new, updated, unchanged, or reso
 `renderer.py` writes the brief, the Markdown of an analysis, with a card for each finding.
 Findings of one symbol where the test obligations of one are all also another's are one card. So
 are a function that changed only as the code nested in it did and the finding of a nested function
-whose obligations hold all of its own. A card names every category, the risk and confidence of the
-riskiest, and the evidence of each. The analysis keeps each finding, and a review question keeps
-its own card.
+whose obligations hold all of its own. A symbol added or removed, such as a private helper that
+shares the obligation of the code calling it, joins the first card that holds all of its
+obligations, unless the obligation past the cap covers it. A card names every category, the risk
+and confidence of the riskiest, and the evidence of each. The analysis keeps each finding, and a
+review question keeps its own card.
 
 `skeletons.py` serves the CLI's `skeletons` subcommand, beside the pipeline rather than in it. It
 reads an earlier analysis as untrusted JSON, validated like a baseline, and the test files of its
