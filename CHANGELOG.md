@@ -1,6 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.30.2 - 2026-12-05
+
+A test comes before the change's own tests for naming the changed symbol only when it spells the
+name as written.
+- **The ranking:** among candidate tests of one score, a test whose body spells the changed
+  symbol's name as written, private underscores aside, still comes first. A name in another case
+  still counts as a mention for the score, but no longer for that order.
+- **Why:** in meal-manager's pull request 75, a loop variable `handler` and two subclasses of
+  `logging.Handler` had read as the function `HANDLER`. The three older tests they sit in ranked
+  before the two fridge tests the change adds, and the list's cap left one of those out.
+- **On the 180 development cases:** no finding, obligation, card, or benchmark measure changes.
+  Three candidate lists change, and 252 of 450 obligations still cite a test their own change adds
+  or edits.
+- **On the 22 judged field analyses, replayed:** every finding, obligation, card, and risk stays,
+  and 217 of 240 obligations cite such a test, where 208 did. None loses one.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
 
 - **Candidate tests:** among tests of one score, only a test whose body spells the changed symbol's
   name as written comes first, before the change's own tests. A name in another case still counts
