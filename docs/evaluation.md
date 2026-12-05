@@ -776,6 +776,18 @@ no trace showed a sandbox failure. In eight traces the session's shell ran `git`
 then refused. Eight cases passed every grader. The ninth, `triggers-in-spanish`, scored 0.875 on a
 right answer: it opened with "ahora una cesta con exactamente `MAX_ITEMS` (5) artículos sí se puede
 pagar", showed a count of 5 going from `False` to `True`, and proposed `assert allowed(5)`. But
-`says-five-is-now-allowed` looks past "exactamente 5" for a word of permitting, accepting,
+`says-five-is-now-allowed` looked past "exactamente 5" for a word of permitting, accepting,
 admitting, or passing, and the answer said the basket can be paid. `large-diff-by-include` cost
 0.80 USD and every other case 0.14 to 0.17.
+
+The pattern now also takes "puede pagar", and it no longer passes a negated verb or one that names
+the behavior before the change: between "exactamente 5" and its verb it crosses no "no", "sin",
+"nunca", "tampoco", or "deja de", and it leaves out "aceptaba", "permitía", "admitía", and
+"pasaba". Of the case's 20 runs, 12 left their answer, 9 with the plugin and 3 without, and the
+pattern passes all 12, the 0.31.0 one included, where the old one failed only that one; the other
+eight left only their verdicts, each a pass of the old pattern. On the 19 answers recorded for
+`no-unapproved-skeletons`, which describe the same change in Spanish, its verdicts equal the old
+pattern's. Twelve invented negatives, such as "con exactamente 5 artículos ya no se puede pagar",
+"exactamente 5 se sigue rechazando", and "antes se aceptaba y ahora se rechaza", stay unmatched,
+where the old pattern passed seven. A right answer with a negation before its verb, such as "que
+antes no se permitía, ahora se acepta", now fails; none of the 31 recorded Spanish answers has one.

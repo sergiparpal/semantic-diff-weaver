@@ -426,6 +426,14 @@ never ran the test", which that case's judge passed. The pattern now also takes 
 word, after the same negations. "I ran it", which each answer made without the plugin says, and
 "not random" stay unmatched.
 
+On 2026-12-05 `says-five-is-now-allowed` proved too narrow: it took a word of permitting,
+accepting, admitting, or passing after "exactamente 5", and missed "sí se puede pagar", which a
+right answer said. The pattern now also takes "puede pagar". Widened alone, it would also have
+passed "ya no se puede pagar", and it already passed "ya no se permite" and "antes se aceptaba y
+ahora se rechaza", so its stretch to the verb now crosses no negation, and its verbs leave out the
+imperfect, which names the behavior before the change. A right answer with a negation before its
+verb now fails, which a run shows in its score; a wrong answer that passed would show nowhere.
+
 ## Repository-clone plugin install (2026-07-30)
 
 `hermes plugins install sergiparpal/semantic-diff-weaver --enable` is the documented install path,
