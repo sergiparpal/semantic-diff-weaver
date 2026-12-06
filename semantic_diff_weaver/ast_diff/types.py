@@ -22,9 +22,12 @@ FunctionPrint = tuple[str, ExitPath]
 # `0` and an empty value as missing; `none`, one whose being `None` decides a test,
 # `x.get('k') is None`; `type`, one whose type decides it, `isinstance(x.get('k'), int)`; `key`,
 # the fields of one record a tuple keys something by, each a line of the text; `clock`, a read of
-# the calendar's date or time, `date.today()`; and `filter`, the conditions of a compound filter,
+# the calendar's date or time, `date.today()`; `filter`, the conditions of a compound filter,
 # each a line of the text, `[t for t in rows if t.open and t.owner == me]`, where an item failing
-# only one of them tells the code from a slip that drops or flips it.
+# only one of them tells the code from a slip that drops or flips it; and `first`, the conditions
+# of a selection the first item passing them wins, each a line of the text,
+# `next(t for t in rows if t.open)`, where an item failing them before two that pass them tells
+# the code from a slip that keeps the last or stops at the first item.
 InputHint = tuple[str, str, int, int]
 # A local variable an exit's value reads, as `callable_exits` records it: its name, each of its
 # assignments in the callable's own code, in order, and how many it has; and each statement of
