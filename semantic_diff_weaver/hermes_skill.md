@@ -35,8 +35,13 @@ committed source alone. Use the terminal only for read-only Git commands such as
    first, each with its ID, the behavior that changed, the file and symbol, and its evidence IDs.
    Present candidate tests as unverified: the tool matches them statically and never runs them.
    When the user asks which tests to run, give the brief's "Tests to run".
-5. **Scaffold only what the user approves.** Call `generate_test_skeletons` with the IDs the user
-   named, the same `repo_path`, `base_ref`, `head_ref`, and `include`, and the framework the
+5. **Scaffold only what the user approves.** Only the user's reply to a brief approves obligations:
+   the IDs they name in it, or all of the brief's obligations if they ask for all. A request made
+   before they saw the brief, such as "what tests does this change need? Prepare them", approves
+   none, even when it asks for skeletons outright: report the obligations, ask which to scaffold,
+   and wait for the answer before calling `generate_test_skeletons` or adding a test to the
+   project. Never choose obligations for the user. Call `generate_test_skeletons` with the IDs the
+   user named, the same `repo_path`, `base_ref`, `head_ref`, and `include`, and the framework the
    project's tests use, `pytest` or `unittest`. It analyzes again without the model, which can
    number obligations differently from a brief the model took part in: check that each skeleton's
    title is the obligation the user approved, and say so when one is not. Show the patch and where

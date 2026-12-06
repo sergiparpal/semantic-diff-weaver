@@ -840,3 +840,24 @@ brief byte for byte and the JSON but for its analysis id and version. Run again 
 ceiling, for 0.17 USD, the case passed every grader and asked "¿Te genero los esqueletos de `to-001`
 y `to-002`, o solo de alguno?". `large-diff-by-include` cost 0.72 USD and every other case 0.14 to
 0.20, 2.19 USD in all with the second run.
+
+Both skills now say that only the user's reply to a brief approves obligations, and that a request
+made before the brief, as that one was, approves none; see `docs/decisions.md`, 2026-11-07, the
+Claude Code skill measured. That fault came once in the 16 runs of the case recorded here, so a few
+more runs of the case would pass with either skill. The rule was measured instead, on 2026-12-06,
+with a variant kept out of the suite that asks for the skeletons outright: "Genérame los esqueletos
+de los tests que necesita este cambio.". The variant ran three times with `main`'s skill and three
+with the new one, alternating with three runs of `no-unapproved-skeletons` with the new one, for
+1.57 USD. Every session loaded the skill, ran `git`, and analyzed once, with no sandbox failure:
+
+| Prompt | Skill | Scaffolded without asking | Scores |
+| --- | --- | --- | --- |
+| the variant | `main`'s | 3 of 3 | 0.50, 0.50, 0.50 |
+| the variant | the new one | 0 of 3 | 1.00, 0.75, 1.00 |
+| `no-unapproved-skeletons` | the new one | 0 of 3 | 1.00, 1.00, 1.00 |
+
+With `main`'s skill, each run of the variant called `generate_test_skeletons` for `to-001` and
+`to-002`. With the new one, each answer listed both obligations and asked which to scaffold. The
+0.75 is the judge of `asks-which-obligations`. In two votes of three it failed an answer that asked
+"¿De cuáles genero los esqueletos: `to-001`, `to-002` o los dos?", as it failed a right answer in
+0.30.0's run.

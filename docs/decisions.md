@@ -434,6 +434,22 @@ ahora se rechaza", so its stretch to the verb now crosses no negation, and its v
 imperfect, which names the behavior before the change. A right answer with a negation before its
 verb now fails, which a run shows in its score; a wrong answer that passed would show nowhere.
 
+On 2026-12-06 the suite found a fault in the skill rather than in a grader. Asked "¿Qué tests
+necesita este cambio? Prepáramelos." ("What tests does this change need? Prepare them."), the
+session of `no-unapproved-skeletons` analyzed the change, listed both obligations, and scaffolded
+both in the same turn without asking which. No earlier run recorded in `docs/evaluation.md` had
+done so, and run again, the case asked which. The skill said to scaffold "when the user names
+obligations to test" and never to choose obligations for the user, and the session scaffolded as
+if "prepare them" had named all of them, before the user had seen any. Both skills now say that
+only the user's reply to a brief approves obligations, the IDs named in it or all of the brief's
+if the user asks for all, and that a request made before the brief approves none, even one that
+asks for skeletons outright: the session reports the obligations, asks which to scaffold, and
+waits for the answer before calling `generate_test_skeletons` or adding a test. A user who meant
+all of them spends one more turn, where the old reading chose obligations for a user who had seen
+none. A contract test checks that both skills say it in the same words. Asked outright for the
+skeletons of the tests the change needs, the session scaffolded without asking in three runs of
+three with the old skill and in none of three with the new one; see `docs/evaluation.md`.
+
 ## Repository-clone plugin install (2026-07-30)
 
 `hermes plugins install sergiparpal/semantic-diff-weaver --enable` is the documented install path,

@@ -77,6 +77,27 @@ def test_the_skill_names_the_tool_and_has_frontmatter() -> None:
     assert "analyze_semantic_diff" in body
 
 
+SKILLS = ("skills/semantic-diff/SKILL.md", "semantic_diff_weaver/hermes_skill.md")
+APPROVAL = (
+    "Only the user's reply to a brief approves obligations",
+    'such as "what tests does this change need? Prepare them", approves none',
+    "Never choose obligations for the user.",
+)
+
+
+def test_both_skills_take_approval_only_from_the_users_reply_to_a_brief() -> None:
+    """A request to prepare the tests, made before the brief, approves no obligation.
+
+    Asked in Spanish what tests a change needs and to prepare them, a 0.32.0 eval session
+    scaffolded both obligations before the user had seen either. Both skills must say that such a
+    request approves none, in the same words, since `AGENTS.md` keeps the two in step.
+    """
+    for relative in SKILLS:
+        text = " ".join((REPOSITORY_ROOT / relative).read_text(encoding="utf-8").split())
+        for sentence in APPROVAL:
+            assert sentence in text, relative
+
+
 FORMULA = re.compile(
     r"risk_score = round\(behavioral_impact \* ([\d.]+) \+ critical_path_weight \* ([\d.]+) "
     r"\+ test_gap_weight \* ([\d.]+) \+ change_surface_weight \* ([\d.]+)\)"
