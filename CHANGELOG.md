@@ -9,6 +9,13 @@
   the behavior before the change, such as "ya no se puede pagar" or "antes se aceptaba y ahora se
   rechaza". On the 12 answers recorded for the case, it passes all 12. `docs/evaluation.md`
   records the run, which cost 2.06 USD.
+- **Evaluation:** `docs/evaluation.md` measures an order for the selection against the 54 red
+  pull-request runs of 2026-11-08: first the test files an obligation names as candidates, as
+  `docs/decisions.md` had left for later. It halved the median share of the list run before the
+  first failed file, but brought that file earlier in 15 runs and later in 14, failing the
+  criterion written before the measure, so the selection keeps its sorted order. In 27 of the 51
+  runs measured, every failed file also failed elsewhere, where no order helps. No code, schema,
+  or behavior change.
 
 ## 0.31.0 - 2026-12-05
 
