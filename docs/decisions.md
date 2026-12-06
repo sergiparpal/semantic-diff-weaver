@@ -542,6 +542,66 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A selection's conditions, failed before two items pass them (2026-12-06)
+
+The survey that led to the compound filter (2026-12-02) found another shape the change's own tests
+missed: code where the first item that passes some conditions wins. In the Action's field test, two
+notes judged useful asked for the input it calls for:
+- claim-ledger's push 32ab858, `_kept`: a turn whose claims carry a malformed route, then a valid
+  route A, then a valid route B, of which `if what['route'] is None and isinstance(route, dict)`
+  must keep A;
+- claim-ledger's push 726e2e1, `_stale_because`: a write the check covers must still make it
+  stale when another write comes first.
+
+- **What extraction records** (`extract.input_hints`, the kind `first`). The conditions of a
+  selection, each a line of the text:
+  - an `if` that a `for` loop runs for each item, in its body or inside an `if`, `with`, or `try`
+    of it but not inside an inner loop, whose own body returns a value made from the item, or
+    assigns one and breaks;
+  - such an `if` that also tests `slot is None` and whose body assigns the slot, which keeps the
+    first item passing the other conditions; the slot's `none` input is dropped, since its being
+    `None` only says no item was kept yet;
+  - `next` of a generator with conditions whose element reads the item.
+
+  A value is made from the item when it reads the loop's target, an enclosing loop's, or a name
+  the loop's body assigns from one of them. A `break` that keeps nothing, which is a stop
+  condition, a return of a constant, a value made from the request alone, and a `while` loop are
+  no selection. The hint spans the `if` up to what its body takes, or the `next` call.
+- **The obligation** (`evidence_scenarios._input_phrases`). After the other inputs, the first
+  scenario names the symbol's first selection: "an item that fails `C` before two that pass it,
+  the first of which must win", or "an item that fails one of `A` and `B` before two that pass
+  both, ...". A slip that keeps the last item passing, or stops at the first item, gives another
+  result. Where the selection's conditions are the symbol's first filter, the filter's phrase
+  goes on instead: "..., and one that fails only `B`, before two that pass both, the first of
+  which must win". A changed symbol's finding names the selection only where its evidence
+  quotes one of its conditions.
+- **Measured** against a criterion written before the change ran:
+  - **A first variant failed it.** It counted every name the loop's body binds as the item's, and
+    so named django-oauth-toolkit's pull request 1931, where `AuthorizationView.get` returns a
+    redirect whose `uri` the body makes from the request alone: any token passing gives the same
+    redirect, a difference no test can see. An addendum written before the second variant
+    narrowed the rule to values made from the item, and `next` to an element that reads it.
+  - **Development cases.** No obligation changes, so no benchmark measure or count does: 468
+    findings, 450 obligations, and 370 cards. The two stop-condition breaks the survey found,
+    apscheduler's pull request 1158 and packaging's 1460, stay unnamed.
+  - **Field replay.** Of the 22 judged field analyses, four change, one obligation each, and
+    nothing else does. `_kept` names an item failing `isinstance(route, dict)` before two that pass
+    it, and no longer asks for `what['route']` being `None`; `_stale_because` names an item failing
+    `_covered(path, globs)` before two that pass it. `install` (6c00f52) and `NameIndex.variant_of`
+    (meal-manager's pull request 75) end their filter's phrase with the selection, where their
+    notes asked for nothing more.
+  - **Speed.** `tests/performance`, timed six times in each tree and in both orders, moves within
+    its run-to-run range. One test read 0.01 to 0.02 seconds slower; its timed call runs none of
+    the new code, and timed alone, alternating the trees, it read the same.
+  - **Volume.** Over every function at the head of the 30 development repositories and the two
+    field ones, the hint marks 192 of 21,069 functions.
+- **Two readings to know.** An equality on a key no two items share, as an index `enumerate`
+  counts, asks for two items that pass it, which cannot exist; the volume scan found one, pycasbin's
+  `__getitem__`. An item the loop skips with `continue` before the selection, as `_stale_because`'s
+  absolute path, is not named.
+- **Fitted to these notes.** The shape came from the survey these notes led to, so the next field
+  judgments are the first unseen test.
+
 ## A compound filter's conditions, each failed alone (2026-12-06)
 
 The first discriminating inputs (2026-12-02) left "a filter of several conditions" for later. In

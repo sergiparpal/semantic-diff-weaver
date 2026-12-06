@@ -351,9 +351,12 @@ being `None`, or type decides a test, as `0` or empty, or missing; the parts of 
 record's fields makes, as two items that differ in one part only; two reads of the calendar clock,
 as the date changing between them; the conditions of a compound filter, a comprehension's of two or
 more parts or the `and` an `if` in a loop tests to keep, return, yield, or skip an item, as an item
-that fails only one of them; and the values a module's listing constant gained. Extraction records
-each with its first and last line (`extract.input_hints`), so a condition added to a filter on a
-line of its own counts, and a changed symbol's finding names those its evidence quotes. Two
+that fails only one of them; the conditions of a selection the first item passing wins, an `if` in
+a loop whose body returns a value made from the item, assigns one and breaks, or keeps the item in a
+slot the `if` tests for `None`, or `next` of a generator, as an item that fails them before two that
+pass them; and the values a module's listing constant gained. Extraction records each with its
+first and last line (`extract.input_hints`), so a condition added to a filter on a line of its own
+counts, and a changed symbol's finding names those its evidence quotes. Two
 findings that ask for one test still share its obligation. A scenario's texts fit the lengths the
 obligation's schema allows: a list too long for them defines fewer variables,
 then names fewer paths and outcomes, and any text still too long is cut where no code span is open,

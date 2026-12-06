@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Obligations:** a finding whose changed code picks the first item that passes some conditions,
+  in an `if` of a loop that returns a value made from the item, assigns one and breaks, or keeps
+  the item in a slot it tests for `None`, or in `next` of a generator, now names in its first
+  obligation an item that fails them before two that pass them, as in "an item that fails
+  `isinstance(route, dict)` before two that pass it, the first of which must win". Where those
+  conditions are the finding's compound filter, the filter's input goes on so instead. A slot
+  that keeps the first item is no longer asked to be `None`. In the Action's field test, two
+  notes judged useful asked for such items. On the 180 development cases no obligation, measure,
+  or count changes; on the 22 judged field analyses, 4 obligations in 4 analyses do, the two
+  notes' among them, and nothing else. No schema change.
+
 ## 0.32.1 - 2026-12-06
 
 The skills ask which obligations to scaffold when the user has seen none.
