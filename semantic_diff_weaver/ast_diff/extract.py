@@ -960,7 +960,8 @@ class HintNodes:
     visit meets it: a walk of its own over every body slowed the full-service timing fixture by a
     tenth. The tests whose truth decides a branch, the calls that read the calendar clock, the
     tuples the code keys something by, the names it keys something by, the assignments of a tuple,
-    and the tuples it returns. Code in a lambda is code of its own."""
+    the tuples it returns, and the conditions of each compound filter. Code in a lambda is code of
+    its own."""
 
     tests: list[ast.expr] = field(default_factory=list)
     clocks: list[ast.Call] = field(default_factory=list)
@@ -968,6 +969,30 @@ class HintNodes:
     keyed_names: set[str] = field(default_factory=set)
     assigned: list[tuple[list[ast.expr], ast.Tuple]] = field(default_factory=list)
     returned: list[ast.Tuple] = field(default_factory=list)
+    filters: list[list[ast.expr]] = field(default_factory=list)
+
+
+def _conjuncts(test: ast.expr) -> list[ast.expr]:
+    """The conditions an `and` joins, those of an `and` inside it too; the test itself for any
+    other test."""
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+        return [part for value in test.values for part in _conjuncts(value)]
+    return [test]
+
+
+def _selects(body: list[ast.stmt]) -> bool:
+    """Whether the body of an `if` in a loop keeps the item, with `.append` or `.add`, returns,
+    yields, or skips to the next: the `if` filters the items the loop goes through."""
+    return any(
+        isinstance(node, (ast.Return, ast.Yield, ast.Continue))
+        or (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"append", "add"}
+        )
+        for statement in body
+        for node in ast.walk(statement)
+    )
 
 
 # The last names of the calls in `CALENDAR_CLOCKS`, which a call must end with to read the clock.
@@ -986,13 +1011,19 @@ def input_hints(
     own tests did not cover: a turn of 0 seconds that `if t['seconds']` dropped; a commit whose
     `turn_number` was missing, which `not isinstance(e.record.get('turn_number'), int)` let
     through; two sessions with the same turn number, which `(row.get('session'),
-    row.get('turn_number'))` tells apart; and a meal registered as midnight passed between two
-    reads of `date.today()`.
+    row.get('turn_number'))` tells apart; a meal registered as midnight passed between two reads of
+    `date.today()`; and a plugin listing that mixes other plugins, scopes, and projects, each entry
+    failing one condition of `isinstance(entry, dict) and entry.get('id') == PLUGIN and ...`.
 
     A tuple keys something when it is a subscript's index, a set's element, a dict
     comprehension's key, what an `in` test looks for, a name the code uses so, or what a function
     returns that `makers` names (see `key_makers`). `makers` may be a callable that finds them,
     called only for a function that returns a tuple of one record's fields.
+
+    A filter is a comprehension's condition of two or more parts, its `if`s or the operands of an
+    `and`, or the `and` of two or more conditions that an `if` directly in a loop's body tests,
+    where the `if` keeps the item, returns, yields, or skips to the next (see `_selects`). Its hint
+    spans the lines of its conditions, since one added on a line of its own changes the filter.
     """
     visitor = FeatureVisitor(node)
     visitor.visit(node)
@@ -1016,9 +1047,10 @@ def hints_of(
         keyed.update((id(item), item) for item in returned)
     found: list[tuple[int, int, InputHint]] = []
 
-    def hint(kind: str, shown: ast.AST | str, at: ast.expr) -> None:
+    def hint(kind: str, shown: ast.AST | str, at: ast.expr, last: int | None = None) -> None:
         text = shown if isinstance(shown, str) else unparse_redacted(shown, limits.MAX_EXIT_CHARS)
-        found.append((at.lineno, at.col_offset, (kind, text, at.lineno)))
+        end = last if last is not None else (at.end_lineno or at.lineno)
+        found.append((at.lineno, at.col_offset, (kind, text, at.lineno, end)))
 
     for call in nodes.clocks:
         hint("clock", f"{_chain(call.func)}()", call)
@@ -1033,6 +1065,10 @@ def hints_of(
         if fields:
             parts = "\n".join(unparse_redacted(item, limits.MAX_EXIT_CHARS) for item in fields)
             hint("key", parts, tuple_node)
+    for conditions in nodes.filters:
+        parts = "\n".join(unparse_redacted(item, limits.MAX_EXIT_CHARS) for item in conditions)
+        last = max(item.end_lineno or item.lineno for item in conditions)
+        hint("filter", parts, conditions[0], last)
     found.sort(key=lambda item: (item[0], item[1]))
     return tuple(item for _, _, item in found[: limits.MAX_INPUT_HINTS])
 
@@ -2793,6 +2829,9 @@ class FeatureVisitor(ast.NodeVisitor):
     def visit_comprehension(self, node: ast.comprehension) -> None:
         if not self._lambdas:
             self.hints.tests.extend(node.ifs)
+            conditions = [part for test in node.ifs for part in _conjuncts(test)]
+            if len(conditions) >= 2:
+                self.hints.filters.append(conditions)
         self._bind(node.target)
         self.generic_visit(node)
 
@@ -2978,7 +3017,20 @@ class FeatureVisitor(ast.NodeVisitor):
         self.loops.append((label, lineno))
         self.probes["loops"].append(category_probe(*nodes))
 
+    def _record_filters(self, body: list[ast.stmt]) -> None:
+        """Keep the conditions of each `if` of a loop's own body that tests an `and` and filters
+        the items the loop goes through (see `_selects`)."""
+        for statement in body:
+            if (
+                isinstance(statement, ast.If)
+                and isinstance(statement.test, ast.BoolOp)
+                and isinstance(statement.test.op, ast.And)
+                and _selects(statement.body)
+            ):
+                self.hints.filters.append(_conjuncts(statement.test))
+
     def visit_For(self, node: ast.For) -> None:
+        self._record_filters(node.body)
         self._record_loop(
             f"for {unparse_redacted(node.target, 100)} in {unparse_redacted(node.iter, 250)}",
             node.lineno,
@@ -2989,6 +3041,7 @@ class FeatureVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
+        self._record_filters(node.body)
         self._record_loop(
             f"async for {unparse_redacted(node.target, 100)} in {unparse_redacted(node.iter, 250)}",
             node.lineno,

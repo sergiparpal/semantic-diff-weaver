@@ -297,18 +297,20 @@ def _record_own_lines(
 
 def changed_inputs(symbol: SymbolSnapshot, own: AbstractSet[int]) -> list[list[Any]]:
     """What a symbol's changed code reads that calls for a discriminating input (see
-    `extract.input_hints`), each its kind and what it reads, once: a hint on a line the diff
-    changed. Its reads of the calendar clock count once there are two, whichever changed, as
-    `['clock', what it calls first, how many]`."""
+    `extract.input_hints`), each its kind and what it reads, once: a hint any line of which the
+    diff changed, as a condition added to a filter on a line of its own changes the filter. Its
+    reads of the calendar clock count once there are two, whichever changed, as `['clock', what it
+    calls first, how many]`."""
     found: list[list[Any]] = []
     seen: set[tuple[str, str]] = set()
-    clocks = [text for kind, text, _ in symbol.inputs if kind == "clock"]
-    for kind, text, line in symbol.inputs:
+    clocks = [text for kind, text, _, _ in symbol.inputs if kind == "clock"]
+    for kind, text, first, last in symbol.inputs:
+        changed = any(number in own for number in range(first, last + 1))
         if kind == "clock":
-            if len(clocks) >= 2 and line in own and ("clock", "") not in seen:
+            if len(clocks) >= 2 and changed and ("clock", "") not in seen:
                 seen.add(("clock", ""))
                 found.append(["clock", clocks[0], len(clocks)])
-        elif line in own and (kind, text) not in seen:
+        elif changed and (kind, text) not in seen:
             seen.add((kind, text))
             found.append([kind, text])
     return found

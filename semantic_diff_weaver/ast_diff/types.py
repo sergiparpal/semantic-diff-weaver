@@ -17,13 +17,15 @@ FunctionExit = tuple[str, str, ExitPath]
 # empty for an empty line, and the conditions on the path to the call, as an exit's.
 FunctionPrint = tuple[str, ExitPath]
 # What a callable's own code reads in a way that calls for a discriminating input, as
-# `extract.input_hints` records it: the kind, what it reads as code, and the line. The kinds:
-# `falsy`, a record's field whose truth decides a test, `if t['seconds']`, which reads `0` and an
-# empty value as missing; `none`, one whose being `None` decides a test, `x.get('k') is None`;
-# `type`, one whose type decides it, `isinstance(x.get('k'), int)`; `key`, the fields of one
-# record a tuple keys something by, each a line of the text; and `clock`, a read of the
-# calendar's date or time, `date.today()`.
-InputHint = tuple[str, str, int]
+# `extract.input_hints` records it: the kind, what it reads as code, and its first and last line.
+# The kinds: `falsy`, a record's field whose truth decides a test, `if t['seconds']`, which reads
+# `0` and an empty value as missing; `none`, one whose being `None` decides a test,
+# `x.get('k') is None`; `type`, one whose type decides it, `isinstance(x.get('k'), int)`; `key`,
+# the fields of one record a tuple keys something by, each a line of the text; `clock`, a read of
+# the calendar's date or time, `date.today()`; and `filter`, the conditions of a compound filter,
+# each a line of the text, `[t for t in rows if t.open and t.owner == me]`, where an item failing
+# only one of them tells the code from a slip that drops or flips it.
+InputHint = tuple[str, str, int, int]
 # A local variable an exit's value reads, as `callable_exits` records it: its name, each of its
 # assignments in the callable's own code, in order, and how many it has; and each statement of
 # that code that then changes the object it names in place, and how many. An assignment is how
@@ -156,7 +158,7 @@ class SymbolSnapshot:
     # other value, or a snapshot built without them.
     items: tuple[tuple[str, ...], ...] = ()
     # What a callable's own code reads in a way that calls for a discriminating input, each with
-    # its line, at most `MAX_INPUT_HINTS` (see `extract.input_hints`). None for any other symbol.
+    # its lines, at most `MAX_INPUT_HINTS` (see `extract.input_hints`). None for any other symbol.
     inputs: tuple[InputHint, ...] = ()
     # Per assignment, in the same order, the names it binds in a function's own scope, which the
     # next call binds anew: none for a module's or a class's assignment, or one to a name declared
