@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.32.1 - 2026-12-06
+
+The skills ask which obligations to scaffold when the user has seen none.
+- **Skills:** a request to prepare or scaffold the tests, made before the user has seen the
+  obligations, approves none of them: the session lists the obligations and asks which to
+  scaffold. Asked outright for the skeletons of the tests a change needs, a session scaffolded
+  without asking in 3 of 3 runs with 0.32.0's skill and in 0 of 3 with this release's.
+- **Skill evals:** the release's run passed all nine cases, `no-unapproved-skeletons` among them.
+- **Analysis:** no Python code changes, so no finding, obligation, card, candidate test, benchmark
+  measure, or timing differs from 0.32.0.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
 
 - **Fix:** the Claude Code skill no longer takes a request to prepare the tests, made before the
   user has seen the obligations, as approving them. Asked "¿Qué tests necesita este cambio?
