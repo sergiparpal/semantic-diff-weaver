@@ -44,7 +44,7 @@ the 2026-11-10 one for 0.20.0, the 2026-11-11 one for 0.20.1, the 2026-11-12 one
 0.26.0, 0.26.1, 0.26.2, and 0.26.3, the 2026-11-26 one for 0.27.0, the 2026-11-29 one for 0.28.0,
 the 2026-11-30 one for 0.28.1, the 2026-12-02 ones for 0.29.0 and 0.29.1, the 2026-12-03 one for
 0.30.0, the 2026-12-04 one for 0.30.1, the 2026-12-05 ones for 0.30.2 and 0.31.0, and the 2026-12-06
-one for 0.32.0, found the same figures.
+ones for 0.32.0 and 0.32.1, found the same figures.
 Of 0.4.1's
 corrections only the output-contract one reaches the corpus: the `return annotation signature` case
 is now worded as a change to typing alone, at 0.80 confidence instead of 0.879, and keeps its
@@ -136,7 +136,8 @@ which also changes only that order. Nor does 0.31.0, but for one obligation: the
 case's `finish` gained a call to `notify`, and its obligation now asks for the effect of that new
 call where it is due and for none where it is not, where it asked whether the side effect happens.
 The card 0.31.0 joins a symbol added or removed to is in the brief, which no golden holds. Nor
-does 0.32.0: no function the cases define, on either side, filters items.
+does 0.32.0: no function the cases define, on either side, filters items. Nor does 0.32.1, which
+changes no Python code.
 
 The previous measurement on this same corpus was 88.24% precision (15 of 17). The two surplus
 predictions were both `ordering_change` findings produced by comparing `statement_order` tuples for
@@ -159,18 +160,19 @@ a chain of calls on instances across a call graph at its module limit, two test 
 each, one chaining 1,000 helpers and the other 1,000 test classes, a variable 4,990 functions read
 across a graph at its module limit, and a test selection following 999 test files through a chain
 of 999 modules at its file limit, with five-, two-, five-, five-, and five-second ceilings for the
-first five, a one-second ceiling on grouping the sixth, and a five-second ceiling on the last. They
-completed in approximately 0.04, 0.49, 0.74, 0.82, 0.88, 0.49, and 0.77 seconds in the 0.32.0 timing
-run, across six runs at a load average of 0.3 to 0.9. 0.31.0's code, timed beside it, took 0.04,
-0.49, 0.73, 0.80, 0.87, 0.49, and 0.78, and each test's range over the six runs overlaps the other
-tree's. Timed again with 0.31.0's code first, at a load average of 0.9 to 1.0, 0.32.0's took 0.04,
-0.48, 0.72, 0.78, 0.85, 0.49, and 0.77, and 0.31.0's 0.04, 0.48, 0.72, 0.79, 0.86, 0.49, and 0.75,
-each range again overlapping the other's. 0.31.0's own run timed 0.04, 0.49, 0.73, 0.81, 0.89, 0.49,
-and 0.78 seconds, across six runs at a load average of 0.1 to 0.6. 0.30.2's code, timed beside it,
-took 0.04, 0.48, 0.73, 0.81, 0.87, 0.49, and 0.77, and each test's range over the six runs overlaps
-the other tree's. 0.30.2's own run timed 0.04, 0.47, 0.71, 0.78, 0.84, 0.49, and 0.74 seconds,
-across six runs at a load average of 1.3 to 1.5. 0.30.1's code, timed beside it, took 0.04, 0.47,
-0.71, 0.78, 0.83, 0.48, and 0.74. Counted calls, which load does not change, rise by 0.1% in
+first five, a one-second ceiling on grouping the sixth, and a five-second ceiling on the last.
+0.32.1 changes no Python code, only the text of the Hermes skill, so 0.32.0's timing run stands for
+it. They completed in approximately 0.04, 0.49, 0.74, 0.82, 0.88, 0.49, and 0.77 seconds in the
+0.32.0 timing run, across six runs at a load average of 0.3 to 0.9. 0.31.0's code, timed beside it,
+took 0.04, 0.49, 0.73, 0.80, 0.87, 0.49, and 0.78, and each test's range over the six runs overlaps
+the other tree's. Timed again with 0.31.0's code first, at a load average of 0.9 to 1.0, 0.32.0's
+took 0.04, 0.48, 0.72, 0.78, 0.85, 0.49, and 0.77, and 0.31.0's 0.04, 0.48, 0.72, 0.79, 0.86, 0.49,
+and 0.75, each range again overlapping the other's. 0.31.0's own run timed 0.04, 0.49, 0.73, 0.81,
+0.89, 0.49, and 0.78 seconds, across six runs at a load average of 0.1 to 0.6. 0.30.2's code, timed
+beside it, took 0.04, 0.48, 0.73, 0.81, 0.87, 0.49, and 0.77, and each test's range over the six
+runs overlaps the other tree's. 0.30.2's own run timed 0.04, 0.47, 0.71, 0.78, 0.84, 0.49, and 0.74
+seconds, across six runs at a load average of 1.3 to 1.5. 0.30.1's code, timed beside it, took 0.04,
+0.47, 0.71, 0.78, 0.83, 0.48, and 0.74. Counted calls, which load does not change, rise by 0.1% in
 the chained test file, where 0.30.2 also keeps each test body's names as written, and move by at
 most 0.03% elsewhere. Two runs before it, at a load average of 5.6 to 11.6 that other work on the
 machine kept up, had read the selection, which runs none of the code 0.30.2 changes, slower with the
@@ -404,7 +406,7 @@ closest, at half of its two-second ceiling, and no other reaches two fifths of i
 intervals leave out what each test builds before its clock starts, which the call-phase figures
 above include; on the Pi those were 0.05, 0.99, 0.97, 2.02, 1.11, and 1.91.
 
-The complete automated suite reports 98.75% overall branch-aware coverage across 3,051 passing tests
+The complete automated suite reports 98.75% overall branch-aware coverage across 3,052 passing tests
 and one skip, the real-Hermes discovery test, with at least 90% branch coverage in every critical
 module — the lowest is `path_policy.py` at 92.42%, followed by `git_diff/` at 93.16%,
 `semantic_interpreter.py`, which 0.19.2, 0.19.4, 0.20.1, and 0.26.2 extend, at 94.23%, and
@@ -861,3 +863,13 @@ With `main`'s skill, each run of the variant called `generate_test_skeletons` fo
 0.75 is the judge of `asks-which-obligations`. In two votes of three it failed an answer that asked
 "¿De cuáles genero los esqueletos: `to-001`, `to-002` o los dos?", as it failed a right answer in
 0.30.0's run.
+
+On 2026-12-06, with release 0.32.1, the suite ran again once a case with the plugin, for 2.02 USD
+within the same 2.30 ceiling, from the release's tree: the first full run with the skill that asks
+which obligations to scaffold. Each case ran alone with its trace kept, and no trace showed a
+sandbox failure. In eight traces the session's shell ran `git`; in `path-outside-workspace` its one
+command again could not enter the outside path, which the analysis then refused. All nine cases
+passed every grader. `no-unapproved-skeletons` listed both obligations, created nothing, and asked
+"¿Cuáles quieres que prepare: `to-001`, `to-002` o los dos?", and `diverged-main` again asked which
+base to compare against before any analysis. `large-diff-by-include` cost 0.73 USD and every other
+case 0.15 to 0.17.
