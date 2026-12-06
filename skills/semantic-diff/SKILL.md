@@ -59,15 +59,20 @@ imports, executes, builds, or modifies the repository.
    to run": the test files the change can affect, by what they import, or the whole suite with
    the reasons it gives. If the user asks you to run them, run exactly those files, or the whole
    suite when the brief says so; never narrow it further by guesswork.
-6. **Scaffold only what the user approves.** When the user names obligations to test, call
-   `generate_test_skeletons` with their IDs and the same `repo_path`, `base_ref`, `head_ref`,
-   `include`, `exclude`, `risk_profile`, `coverage_report`, and `coverage_data` as the analysis
-   whose brief they read: the server analyzes again without inference, so the brief's IDs name
-   the same obligations. Never choose obligations for the user. Pass `framework: "unittest"`
-   when the project's tests are `unittest.TestCase` classes. The result is JSON: show the patch,
-   say where each test went, and give the reason for any obligation that got none. The tool
-   writes nothing; apply the patch with `git apply` only if the user asks. Each skeleton fails
-   until it is written, so offer to write the tests the obligations describe.
+6. **Scaffold only what the user approves.** Only the user's reply to a brief approves
+   obligations: the IDs they name in it, or all of the brief's obligations if they ask for all.
+   A request made before they saw the brief, such as "what tests does this change need? Prepare
+   them", approves none, even when it asks for skeletons outright: report the obligations, ask
+   which to scaffold, and wait for the answer before calling `generate_test_skeletons` or adding
+   a test to the project. Never choose obligations for the user. Call `generate_test_skeletons`
+   with the IDs the user named and the same `repo_path`, `base_ref`, `head_ref`, `include`,
+   `exclude`, `risk_profile`, `coverage_report`, and `coverage_data` as the analysis whose brief
+   they read: the server analyzes again without inference, so the brief's IDs name the same
+   obligations. Pass `framework: "unittest"` when the project's tests are `unittest.TestCase`
+   classes. The result is JSON: show the patch, say where each test went, and give the reason
+   for any obligation that got none. The tool writes nothing; apply the patch with `git apply`
+   only if the user asks. Each skeleton fails until it is written, so offer to write the tests
+   the obligations describe.
 
 **Explaining a risk score.** The brief gives each finding's label; the JSON's
 `score_explanation` gives its four axes, which combine as

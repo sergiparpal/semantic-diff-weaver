@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Fix:** the Claude Code skill no longer takes a request to prepare the tests, made before the
+  user has seen the obligations, as approving them. Asked "¿Qué tests necesita este cambio?
+  Prepáramelos." in 0.32.0's eval run, a session listed both obligations and scaffolded both
+  without asking which. The skill, and the Hermes skill with it, now says that only the user's
+  reply to a brief approves obligations, the IDs named in it or all of them if the user asks for
+  all, and that a request made before the brief approves none, even one that asks for skeletons
+  outright: the session reports the obligations, asks which to scaffold, and waits for the
+  answer. Asked outright for the skeletons of the tests a change needs, a session scaffolded
+  without asking in 3 of 3 runs with the old skill and in 0 of 3 with the new one, and the case
+  itself passed 3 of 3. `docs/evaluation.md` records the runs, which cost 1.57 USD. A contract test
+  keeps the rule in both skills. See `docs/decisions.md`, 2026-11-07, the Claude Code skill
+  measured.
+
 ## 0.32.0 - 2026-12-06
 
 A finding whose changed code filters items by two or more conditions asks for an item that fails
