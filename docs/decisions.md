@@ -526,6 +526,54 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## The selection's order, measured against real red runs (2026-12-06)
+
+"False findings left for later" proposed ordering the selection rather than trimming it: the test
+files an obligation names as candidates first, then the rest, which keeps every test the selection
+keeps, and so its guarantee. It was measured on the 54 red pull-request runs of 2026-11-08 that
+`scripts/shadow_select.py` recorded, against a criterion written before any run was measured, and
+it failed. The selection keeps its sorted order. Five choices are deliberate:
+
+- **The recorded runs and selections.** Each run's base and head as recorded, analyzed
+  deterministically at 52db7c0 under both of the record's configurations. Both selections equal
+  the record's on the 53 runs measured, and the analysis's own selection equals `select`'s. One
+  anyio run is left out: its 138 changed files pass the analysis's limit of 40.
+- **The whole suite has an order too.** Where `select` runs the whole suite, the list is every test
+  file of the head, and the order still applies to it.
+- **Files, not minutes.** The measure is the share of the list run before the first failed file.
+  Another order's minutes would need each file's duration, which no log gives.
+- **The order pytest runs.** The baseline is the selection's sorted order where it narrows, and
+  pytest's directory walk for the whole suite.
+- **Cheaper orders beside it.** Changed test files first needs only the diff. The selection's own
+  tiers, the files that changed, then those that load a changed file, then those that reach one
+  through others, need no analysis either.
+
+With documentation ignored, the criterion asked candidates first to bring the first failure earlier
+in at least twice as many runs as it brought it later, to halve the median share, to still win more
+runs than it lost without anyio's, and to delay no first failure by more than a quarter of the
+list. It halved the median, from 0.615 to 0.273, and delayed no first failure by more than 16% of
+the list, but over 51 runs it won 15 and lost 14, and without anyio 10 and 10. By default, with the
+whole suite in 42 of 53 runs, it won 15 and lost 14 and moved the median from 0.581 to 0.357.
+`docs/evaluation.md` has every order's figures. Read run by run, after the criterion had decided,
+two things explain the result:
+
+- **Half the red runs fail for something the change did not do.** In 27 of the 51, every failed
+  file also failed within three days on the base branch or in another pull request: dateutil's
+  `test_tzpath_data.py` in all ten, django-oauth-toolkit's browser test, anyio's plugin and socket
+  tests. No order drawn from the change brings those forward, and they hold 10 of the 14 losses.
+- **Where the change failed a test, the candidates miss the change's own tests.** In the other 24,
+  candidates first brings the median share from 0.419 to 0.033, 12 runs earlier and 4 later. The
+  candidates leave out the test file the change edits or adds and that fails: in attrs's pull
+  request 1652 (`tests/test_make.py`) and marshmallow's 3101 the cap of five candidates fills from
+  other files, and in anyio's 1329 every candidate is `tests/test_to_process.py`, not the test file
+  the change adds. The changed test files, then the candidates, bring the median share to 0.005,
+  16 runs earlier and 2 later.
+
+That order looks better, but it was chosen after reading these runs, which settle nothing about it.
+Taking it up would take a criterion written first and red runs after 2026-11-08. An order also pays
+only where a run stops at its first failure, as `pytest -x` does: a full run reports the same
+failures in any order.
+
 ## One card for a symbol added or removed beside the change that holds its obligations (2026-12-05)
 
 `obligations._folded` lets a private symbol added or removed share the obligation of a related
@@ -1035,7 +1083,9 @@ nearly riskless by construction.
   theirs run: where the first failed file falls in the order. That counts files rather than
   minutes, since another order's minutes would need each file's duration. pytest-testmon's
   `--testmon-noselect` orders by recorded coverage instead, for a repository that can run its tests
-  to record it.
+  to record it. **Measured on 2026-12-06**, as the section above records: candidates first brought
+  the first failed file earlier in 15 of 51 runs and later in 14, which failed the criterion written
+  before the measure, so the selection keeps its order.
 - **Mutation would evaluate obligations, outside the package.** The mutant that asks most directly
   whether a change is tested is its inverse: the changed line as the base had it, under the head's
   tests. When no test fails, none pins the change, which the nightly mutant job could report beside

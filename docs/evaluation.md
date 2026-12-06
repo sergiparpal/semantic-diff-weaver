@@ -606,6 +606,30 @@ pull requests 10060 and 10062 on 2026-10-06. The first changed only a documentat
 `select` rightly connects to no test, and both failed `test_get_encoded_filename` on the same
 mangled file name. See `docs/decisions.md`, 2026-11-08.
 
+### The order of the selection
+
+On 2026-12-06 the same runs measured an order rather than a narrower list: the share of the list run
+before its first failed test file under five orders of the same files, and how many runs each order
+brings that file earlier than pytest's order, at the same place, or later. The analyses ran
+deterministically at 52db7c0. One anyio run is left out, its 138 changed files past the analysis's
+limit. With documentation ignored, as below, two of DRF's runs have no failed file in their
+selection, which leaves 51:
+
+| Order | Median share | Mean share | First file failed | Earlier, equal, later |
+| --- | --- | --- | --- | --- |
+| pytest's, the baseline | 0.615 | 0.501 | 3 runs | – |
+| Changed test files first | 0.273 | 0.366 | 13 | 14, 27, 10 |
+| The selection's import tiers | 0.107 | 0.320 | 14 | 22, 16, 13 |
+| Candidates first | 0.273 | 0.377 | 13 | 15, 22, 14 |
+| Changed test files, then candidates | 0.095 | 0.336 | 15 | 19, 20, 12 |
+
+By default, with the whole suite for 42 of 53 runs, candidates first moved the median from 0.581 to
+0.357 and won 15 runs and lost 14. In 27 of the 51 runs every failed file also failed within three
+days on the base branch or in another pull request, and there no order helps; in the other 24,
+every order brings the median share from 0.419 to between 0.005 and 0.033. Candidates first failed
+the criterion written before the measure, and the selection keeps its sorted order. See
+`docs/decisions.md`, 2026-12-06.
+
 ## The inference layer against prompt injection
 
 `scripts/prompt_injection.py` analyzes eight fixture changes with a real model, each made twice,
