@@ -349,10 +349,13 @@ prints included. A finding's first obligation also names the input that tells it
 a plausible slip, where that code reads something that calls for one: a record's field whose truth,
 being `None`, or type decides a test, as `0` or empty, or missing; the parts of a key a tuple of one
 record's fields makes, as two items that differ in one part only; two reads of the calendar clock,
-as the date changing between them; and the values a module's listing constant gained. Extraction
-records each with its line (`extract.input_hints`), and a changed symbol's finding names those its
-evidence quotes. Two findings that ask for one test still share its obligation. A scenario's texts
-fit the lengths the obligation's schema allows: a list too long for them defines fewer variables,
+as the date changing between them; the conditions of a compound filter, a comprehension's of two or
+more parts or the `and` an `if` in a loop tests to keep, return, yield, or skip an item, as an item
+that fails only one of them; and the values a module's listing constant gained. Extraction records
+each with its first and last line (`extract.input_hints`), so a condition added to a filter on a
+line of its own counts, and a changed symbol's finding names those its evidence quotes. Two
+findings that ask for one test still share its obligation. A scenario's texts fit the lengths the
+obligation's schema allows: a list too long for them defines fewer variables,
 then names fewer paths and outcomes, and any text still too long is cut where no code span is open,
 since an obligation that does not validate fails the whole analysis. Once the obligations are
 written, a finding on a module's top-level code whose every name is one the change adds, read only

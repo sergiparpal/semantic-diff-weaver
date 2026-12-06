@@ -526,6 +526,65 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A compound filter's conditions, each failed alone (2026-12-06)
+
+The first discriminating inputs (2026-12-02) left "a filter of several conditions" for later. In
+the Action's field test, four notes judged useful asked for exactly that input, an item failing
+one condition of a compound filter, which the change's own tests lacked:
+- claim-ledger's push 6c00f52, `install` in `tools/ship.py`: a plugin listing that mixes other
+  plugins, scopes, projects, and malformed entries, of which only the plugin at local scope in the
+  project is returned;
+- meal-manager's pull request 55, `JsonHistoryRepository.reinstate_event`: an event already
+  active, and an id that is not there;
+- the same pull request's `JsonFridgeRepository.consumable`: names that are absent, and ones whose
+  count `consume` would not reduce;
+- claim-ledger's push 1a21ac9, `_reached`: an earlier failure counts only for the `check_id` the
+  claim rests on.
+
+- **What extraction records** (`extract.input_hints`, the kind `filter`). The conditions of a
+  compound filter, each a line of the text:
+  - a comprehension's condition of two or more parts, its `if`s or the operands of an `and`, and
+    those of an `and` inside it;
+  - the `and` that an `if` directly in a `for` loop's body tests, when the `if` keeps the item,
+    with `.append` or `.add`, returns, yields, or skips to the next.
+
+  An `or`, a `while` loop, an `if` outside a loop, and one whose body does anything else are no
+  filter. Code in a lambda or a nested definition is code of its own, as for the other kinds.
+- **A hint's lines.** Every hint records its first and last line, and a delta carries one any line
+  of which the diff changed (`ast_diff.analyze.changed_inputs`). A filter often spans lines, and a
+  condition added to it on a line of its own changes the filter but not its first line. A key
+  that a tuple spreads over two lines counts the same way, which moved nothing in either corpus.
+- **The obligation** (`evidence_scenarios._input_phrases`). After the other inputs, the first
+  scenario names the symbol's first filter: "an item that fails only `A`, and one that fails only
+  `B`", or "for each of `A`, `B`, and `C`, an item that fails only that condition". Such an item
+  tells the code from a slip that drops or flips the condition. A changed symbol's finding names
+  the filter only where its evidence quotes one of its conditions, as for every other input.
+- **Measured** against a criterion written before the change ran:
+  - **Development cases.** No benchmark measure or count changes: 468 findings, 450 obligations,
+    and 370 cards. One obligation names a filter: django-oauth-toolkit's pull request 1931, where
+    `AuthorizationView.get` answers with the first token that covers the scopes, claims, and
+    resources asked for. Two cases whose changed code holds a filter do not name it.
+    django-rest-framework's pull request 10021's finding quotes four other assignments, and the
+    filter only as it was before. packaging's 1460 joins `_difference_ranges`'s finding to the
+    obligation of `VersionRange.difference`, which keeps its own text.
+  - **Field replay.** Of the 22 judged field analyses, nine change, through eleven obligations,
+    and nothing else does. The four obligations above name every condition of their filter. On
+    four more, the notes say the change's tests already hold such inputs: `_calibrate`'s false
+    positives and negatives, both branches of `retract_latest_for_dish`'s date filter,
+    `variant_of`'s exact and unrelated names, and the `DEBUG=1` that `mask_secrets` keeps. The
+    others are `misplaced`, `earlier`, and `_own`. One analysis whose changed code holds a filter
+    does not name it: abdcac2's `typed_by_route`, whose finding is written from another condition
+    it changed, `lang not in langs`.
+  - **Speed.** `tests/performance`, timed six times in each tree and in both orders, moves within
+    its run-to-run range.
+- **Two readings to know.** A condition that holds for a whole call rather than for each item, as
+  `labels is not None` in `misplaced`, reads as an item that fails only it: a call without labels.
+  A condition that guards the next ones, as `isinstance(entry, dict)`, cannot fail alone to the
+  letter, since the next ones are not evaluated, but what it asks for, a malformed entry, is what
+  `install`'s note asked.
+- **Fitted to these notes.** The shape came from the survey these notes led to, so the next field
+  judgments are the first unseen test.
+
 ## The selection's order, measured against real red runs (2026-12-06)
 
 "False findings left for later" proposed ordering the selection rather than trimming it: the test

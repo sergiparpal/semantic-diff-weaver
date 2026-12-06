@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Obligations:** a finding whose changed code filters items by two or more conditions, in a
+  comprehension or in an `if` of a loop that keeps, returns, yields, or skips an item, now names
+  in its first obligation an item that fails only each condition, as in "an item that fails only
+  `event.id == event_id`, and one that fails only `not event.active`". In the Action's field test,
+  four notes judged useful asked for exactly such items. On the 180 development cases no measure
+  or count changes and one obligation gains the input; on the 22 judged field analyses, 11
+  obligations in 9 analyses do, the four notes' among them, and nothing else. What changed code
+  reads now counts by any of its lines, so a condition added to a filter on a line of its own
+  counts. No schema change.
 - **Tests:** a Claude Code skill eval grader failed a right answer in the 0.31.0 run, and now
   passes it. In `triggers-in-spanish`, the pattern of `says-five-is-now-allowed` took a word of
   permitting, accepting, admitting, or passing after "exactamente 5" but missed "sí se puede

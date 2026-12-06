@@ -695,7 +695,7 @@ def _exits(value: object) -> tuple[FunctionExit, ...]:
 
 
 # The kinds of what a changed code reads that calls for a discriminating input.
-_INPUT_KINDS = frozenset({"falsy", "none", "type", "key", "clock"})
+_INPUT_KINDS = frozenset({"falsy", "none", "type", "key", "clock", "filter"})
 
 
 def _inputs(value: object) -> tuple[tuple[str, str, int], ...]:
@@ -2593,7 +2593,7 @@ def evidence_scenarios(
 def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
     """What a test passes to tell the change's code from a plausible slip, from what the code
     reads (see `Change.inputs`): the clock first, then the fields whose truth, being `None`, or
-    type decides a test, then a key's parts."""
+    type decides a test, then a key's parts, then a filter's conditions, each failed alone."""
     phrases: list[str] = []
     clock = next((item for item in inputs if item[0] == "clock"), None)
     if clock is not None:
@@ -2626,6 +2626,14 @@ def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
             f"two items that differ only in {parts[0]}, and two that differ only in {parts[1]}"
             if len(parts) == 2
             else f"two items that differ only in one of {_series(parts)}"
+        )
+    conditions = next((text for kind, text, _ in inputs if kind == "filter"), None)
+    if conditions is not None:
+        parts = [quote(part) for part in conditions.split("\n")]
+        phrases.append(
+            f"an item that fails only {parts[0]}, and one that fails only {parts[1]}"
+            if len(parts) == 2
+            else f"for each of {_series(parts)}, an item that fails only that condition"
         )
     return phrases
 
