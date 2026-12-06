@@ -1,6 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.32.0 - 2026-12-06
+
+A finding whose changed code filters items by two or more conditions asks for an item that fails
+only each one.
+- **Compound filters:** the first obligation of such a finding names an item that fails only each
+  condition, as in "an item that fails only `event.id == event_id`, and one that fails only
+  `not event.active`". Four field notes judged useful had asked for exactly such items.
+- **Skill evals:** a grader that failed a right Spanish answer in 0.31.0's run passes it, and no
+  longer passes a negated verb.
+- **Evaluation:** a selection ordered by its candidate tests, measured against 54 red pull-request
+  runs, failed the criterion written before the measure, so the selection keeps its sorted order.
+- **On the 180 development cases:** no finding, link, candidate test, card, or benchmark measure
+  changes. One of 450 obligations names a filter, in django-oauth-toolkit's pull request 1931.
+- **On the 22 judged field analyses, replayed:** 11 obligations in 9 analyses name a filter, the
+  four notes' among them, and nothing else changes.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
 
 - **Obligations:** a finding whose changed code filters items by two or more conditions, in a
   comprehension or in an `if` of a loop that keeps, returns, yields, or skips an item, now names
