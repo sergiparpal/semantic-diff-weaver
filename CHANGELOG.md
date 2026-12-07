@@ -9,6 +9,12 @@
   clause as the number, unless a negation, "si", or "¿" comes before it there, so "ya no se acepta
   una cesta de exactamente 5" still fails. On the 17 answers recorded for the case, it passes all
   17. `docs/evaluation.md` records the run, which cost 2.03 USD.
+- **Evaluation:** `docs/decisions.md` records the measure of a fifth input from the 2026-12-02
+  survey, two items that tie on the key `max`, `min`, or a sort orders them by, which failed the
+  criterion written before it ran. Of the six obligations it changed on the 22 judged field
+  analyses, two asked for a tie no two different items make, and about a quarter of its phrases
+  over every function at the head of the 32 repositories would. It is left out. No code, schema,
+  or behavior change.
 
 ## 0.35.0 - 2026-12-07
 

@@ -553,6 +553,49 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Two items that tie on an order's key, measured and left out (2026-12-07)
+
+The survey that led to the compound filter (2026-12-02) found a fifth shape: code that orders items
+by a key and settles a tie by their order. `max` and `min` keep the first of the items tied for the
+greatest or the least key, and `sorted` and a list's `sort` keep the order of the items that tie.
+In the Action's field test, claim-ledger's commit fa23454 changed `last_session` from sorting
+`(mtime, session)` tuples and taking the last, which the greatest session id won on a tie, to
+`max(written, key=written.__getitem__)`, which the first entry wins. The useful note on its finding
+asked to cover ties, whose winner the change had moved; no obligation named one. The shape was
+measured against a criterion written before either of two variants ran. Both failed it, and
+neither was taken up.
+
+- **What was measured.** A hint for each call of a function's own code to `max`, `min`, or `sorted`
+  with one positional argument and a `key=`, or to a list's `sort` with a `key=`, leaving out a key
+  that keeps every two different items apart: the item itself, alone or in a tuple, or a dict's
+  key, `[0]` of an `.items()` pair. Last among its inputs, the first scenario named "two items of
+  `written` that tie for the `max` by `written.__getitem__`, the first of which must win", or, for
+  a sort, "two items of `X` that tie on `K`, which must keep their order". The second variant also
+  let the scenario an output contract's finding joins beside its changed return, written from the
+  change that feeds the value, name the inputs its own change quotes. `last_session`'s `max` is
+  such a change, and the return the first scenario is written from does not quote it.
+- **Development cases.** Nothing changed in the 180 cases, and no benchmark measure or count
+  moved: 468 findings, 450 obligations, and 370 cards.
+- **Field replay.** Of the 22 judged field analyses, six obligations on added callables named a
+  tie. The second variant added `last_session`'s, the note's input, and nothing else: no joined
+  scenario of the corpus named an input of another kind. Two of the six asked for a tie no two
+  different items make, where the criterion allowed none. claim-ledger's `Side.worst` takes the
+  `min` of verdicts by their position in `SEVERITY`, which only the same verdict shares, so no test
+  can tell which one won. meal-manager's `stored_names_index` sorts dishes by name, and the catalog
+  refuses a second dish of one name. The other four asked for ties that can happen, and read as
+  indifferent, one perhaps useful.
+- **Out of sample.** Over every function at the head of the 30 development repositories and the
+  two field ones, 86 of 21,069 order so, and each phrase was read against its code. 56 ask for a
+  tie two different items can make, in an order the result shows: more-itertools's `argmin`
+  documents its first index, and werkzeug's `Accept` keeps the header's order for one quality. 23,
+  about a quarter, ask for one no two different items make: a creation counter, a position, a
+  primary key that ends a tuple, an Enum's values, a canonical `json.dumps` or `str`, or names the
+  domain keeps unique, such as usernames. 7 leave it to an order no test sets, such as a glob's.
+  Only two of the 23 keys show that in their code, so no rule over the code leaves the class out.
+- **What would reopen it.** The input was right where a change moved a tie's winner. A rule for
+  changed code alone would name it at `last_session` and nowhere else in the corpus, which cannot
+  measure it; only cases outside the corpus could.
+
 ## A number a new function compares with, tested at it and next to it (2026-12-07)
 
 The survey that led to the compound filter (2026-12-02) found a fourth shape the change's own
