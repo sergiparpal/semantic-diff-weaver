@@ -44,8 +44,8 @@ the 2026-11-10 one for 0.20.0, the 2026-11-11 one for 0.20.1, the 2026-11-12 one
 0.26.0, 0.26.1, 0.26.2, and 0.26.3, the 2026-11-26 one for 0.27.0, the 2026-11-29 one for 0.28.0,
 the 2026-11-30 one for 0.28.1, the 2026-12-02 ones for 0.29.0 and 0.29.1, the 2026-12-03 one for
 0.30.0, the 2026-12-04 one for 0.30.1, the 2026-12-05 ones for 0.30.2 and 0.31.0, the 2026-12-06
-ones for 0.32.0, 0.32.1, and 0.33.0, and the 2026-12-07 one for 0.34.0, found the same figures.
-Of 0.4.1's
+ones for 0.32.0, 0.32.1, and 0.33.0, and the 2026-12-07 ones for 0.34.0 and 0.35.0, found the same
+figures. Of 0.4.1's
 corrections only the output-contract one reaches the corpus: the `return annotation signature` case
 is now worded as a change to typing alone, at 0.80 confidence instead of 0.879, and keeps its
 category, risk, and obligations. 0.5.0 gives every case a
@@ -139,7 +139,9 @@ The card 0.31.0 joins a symbol added or removed to is in the brief, which no gol
 does 0.32.0: no function the cases define, on either side, filters items. Nor does 0.32.1, which
 changes no Python code. Nor does 0.33.0: no function the cases define, on either side, picks the
 first item that passes a condition. Nor does 0.34.0: no function the cases define, on either side,
-tests a value's exact type.
+tests a value's exact type. Nor does 0.35.0: three cases compare a value with a number written as
+a literal, each in a function the case changes, which keeps its boundary scenarios, and neither
+function a case adds compares one.
 
 The previous measurement on this same corpus was 88.24% precision (15 of 17). The two surplus
 predictions were both `ordering_change` findings produced by comparing `statement_order` tuples for
@@ -163,8 +165,15 @@ each, one chaining 1,000 helpers and the other 1,000 test classes, a variable 4,
 across a graph at its module limit, and a test selection following 999 test files through a chain
 of 999 modules at its file limit, with five-, two-, five-, five-, and five-second ceilings for the
 first five, a one-second ceiling on grouping the sixth, and a five-second ceiling on the last. They
-completed in approximately 0.04, 0.49, 0.74, 0.81, 0.88, 0.49, and 0.77 seconds in the 0.34.0 timing
-run, across six runs at a load average of 0.3 to 0.9. 0.33.0's code, timed beside it, took 0.04,
+completed in approximately 0.04, 0.48, 0.73, 0.81, 0.87, 0.50, and 0.78 seconds in the 0.35.0 timing
+run, across six runs at a load average of 0.1 to 0.7. 0.34.0's code, timed beside it, took 0.04,
+0.49, 0.73, 0.81, 0.88, 0.49, and 0.77, and each test's range over the six runs overlaps the other
+tree's. Timed again with 0.34.0's code first, at a load average of 0.8 to 1.5, 0.35.0's took 0.05,
+0.50, 0.74, 0.83, 0.89, 0.51, and 0.78, and 0.34.0's 0.04, 0.51, 0.73, 0.81, 0.90, 0.50, and 0.78,
+each range again overlapping the other's. The full pipeline, which runs the new extraction, read
+0.73 against 0.73 in the first order and 0.74 against 0.73 in the second. 0.34.0's own run timed
+0.04, 0.49, 0.74, 0.81, 0.88, 0.49, and 0.77 seconds, across six runs at a load average of 0.3 to
+0.9. 0.33.0's code, timed beside it, took 0.04,
 0.49, 0.72, 0.82, 0.88, 0.48, and 0.77, and each test's range over the six runs overlaps the other
 tree's. Timed again with 0.33.0's code first, at a load average of 0.9, 0.34.0's took 0.04, 0.48,
 0.72, 0.77, 0.85, 0.48, and 0.74, and 0.33.0's 0.04, 0.47, 0.72, 0.77, 0.85, 0.48, and 0.75, each
@@ -422,7 +431,7 @@ closest, at half of its two-second ceiling, and no other reaches two fifths of i
 intervals leave out what each test builds before its clock starts, which the call-phase figures
 above include; on the Pi those were 0.05, 0.99, 0.97, 2.02, 1.11, and 1.91.
 
-The complete automated suite reports 98.77% overall branch-aware coverage across 3,150 passing tests
+The complete automated suite reports 98.78% overall branch-aware coverage across 3,215 passing tests
 and one skip, the real-Hermes discovery test, with at least 90% branch coverage in every critical
 module — the lowest is `path_policy.py` at 92.42%, followed by `git_diff/` at 93.16%,
 `semantic_interpreter.py`, which 0.19.2, 0.19.4, 0.20.1, and 0.26.2 extend, at 94.23%, and
@@ -431,12 +440,14 @@ module — the lowest is `path_policy.py` at 92.42%, followed by `git_diff/` at 
 with connected changes, and `selection.py`, added with test selection. `schema_diff/`, added with
 API schemas and reading configuration files too, where 0.30.0 records the path of keys down to what
 changed, is at 99.46%, up from 98.91%, and `mcp_server.py`, added on 2026-10-05, at 98.21%.
-`ast_diff/`, which 0.34.0 extends, is at 98.52%, up from the 98.50% where 0.33.0 left it. Its
+`ast_diff/`, which 0.35.0 extends, is at 98.55%, up from the 98.52% where 0.34.0 left it. Its
 comparison is extended by 0.16.0, 0.17.0, 0.19.0, 0.20.0, 0.21.0, 0.25.1, 0.26.0, 0.26.3, 0.27.0,
 0.28.1, 0.29.0, 0.29.1, and 0.32.0, and its extraction by 0.23.0, 0.24.0, 0.26.0, 0.26.3, 0.27.0,
-0.28.0, 0.28.1, 0.29.0, 0.29.1, 0.32.0, 0.33.0, and 0.34.0. It rose because tests take every branch
-of 0.34.0's own records: the comparisons that test a value's exact type, `type(x)` compared with a
-type or looked for among types, and the types no class can subclass, which name none. They did so of
+0.28.0, 0.28.1, 0.29.0, 0.29.1, 0.32.0, 0.33.0, 0.34.0, and 0.35.0. It rose because tests take every
+branch of 0.35.0's own records: each pair of a comparison that orders a value against a number
+written as a literal, a chain's too, and the literals, read without computing them. They did so of
+0.34.0's records: the comparisons that test a value's exact type, `type(x)` compared with a type or
+looked for among types, and the types no class can subclass, which name none; of
 0.33.0's records: the conditions of each selection the first item passing them wins, in an `if` a
 loop runs for each item or in `next` of a generator, the names that hold the item, and the slots
 that keep it; of 0.32.0's records: the conditions of a compound filter, in a
@@ -471,8 +482,9 @@ failure partway through, 0.28.0 quotes the lines no test ran, 0.28.1 quotes a di
 follows a private callable's signature to its callers, 0.29.0 names what a callable prints and
 the inputs that tell a change apart, 0.31.0 asks what a changed call that prints, warns, or
 writes now prints, warns, or leaves, 0.32.0 names an item that fails only each condition of a
-compound filter, 0.33.0 an item that fails a selection before two that pass it, and 0.34.0 an
-instance of a subclass where code tests a value's exact type, is at 100%, as
+compound filter, 0.33.0 an item that fails a selection before two that pass it, 0.34.0 an instance
+of a subclass where code tests a value's exact type, and 0.35.0 a new function's thresholds, each at
+and next to its number, is at 100%, as
 is `schema_scenarios.py`, new in 0.30.0 and
 outside the set too, which writes an API schema finding's obligations from that finding's evidence.
 So is `service.py`, where 0.25.0 joins an unknown
@@ -914,3 +926,15 @@ then refused. All nine cases passed every grader. `no-unapproved-skeletons` list
 obligations, created nothing, and asked "¿Cuáles quieres que prepare: `to-001`, `to-002` o los
 dos?", and `diverged-main` again asked which base to compare against before any analysis.
 `large-diff-by-include` cost 0.71 USD and every other case 0.15 to 0.17.
+
+On 2026-12-07, with release 0.35.0, the suite ran again once a case with the plugin, for 2.03 USD
+within the same 2.30 ceiling, from the release's tree. Each case ran alone with its trace kept, and
+no trace showed a sandbox failure. In eight traces the session's shell ran `git`; in
+`path-outside-workspace` its one command again could not enter the outside path, which the analysis
+then refused. Eight cases passed every grader. `triggers-in-spanish` scored 0.875 on a right
+answer: its `says-five-is-now-allowed` pattern looks for the verb after "exactamente 5", and the
+answer put the verb first, "ahora se acepta una cesta de exactamente 5 artículos, que antes se
+rechazaba". `no-unapproved-skeletons` listed both obligations, created nothing, and asked "¿Cuáles
+quieres que prepare: `to-001`, `to-002` o los dos?", and `diverged-main` again asked which base to
+compare against before any analysis. `large-diff-by-include` cost 0.79 USD and every other case
+0.13 to 0.17.
