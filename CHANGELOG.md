@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Obligations:** a finding on an added callable that compares a value with a number written as a
+  literal, as `minutes < 120`, now names in its first obligation the value at each such number and
+  next to it on the other side of where the comparison turns, as in "a case where `minutes` is
+  exactly `1`, `120`, or `48 * 60`, and one where it is just below each". In the Action's field
+  test, the note on claim-ledger's `ago` asked for those limits. A changed comparison keeps its
+  boundary scenarios. On the 180 development cases two obligations change and no measure or count
+  does; on the 22 judged field analyses, five obligations do, `ago`'s among them. No schema change.
+
 ## 0.34.0 - 2026-12-07
 
 A finding whose changed code tests a value's exact type asks for an instance of a subclass, which

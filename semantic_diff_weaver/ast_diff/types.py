@@ -27,9 +27,11 @@ FunctionPrint = tuple[str, ExitPath]
 # only one of them tells the code from a slip that drops or flips it; `first`, the conditions of
 # a selection the first item passing them wins, each a line of the text,
 # `next(t for t in rows if t.open)`, where an item failing them before two that pass them tells
-# the code from a slip that keeps the last or stops at the first item; and `exact`, a comparison
-# that tests a value's exact type, `type(exc) in (ValueError, LookupError)`, where an instance of
-# a subclass tells the code from a slip to `isinstance`.
+# the code from a slip that keeps the last or stops at the first item; `exact`, a comparison that
+# tests a value's exact type, `type(exc) in (ValueError, LookupError)`, where an instance of a
+# subclass tells the code from a slip to `isinstance`; and `threshold`, a comparison that orders a
+# value against a number written as a literal, `minutes < 120`, where the value at the number and
+# next to it on the other side tell the code from a slip of `<` for `<=` or of the number by one.
 InputHint = tuple[str, str, int, int]
 # A local variable an exit's value reads, as `callable_exits` records it: its name, each of its
 # assignments in the callable's own code, in order, and how many it has; and each statement of

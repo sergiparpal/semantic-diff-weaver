@@ -355,10 +355,12 @@ that fails only one of them; the conditions of a selection the first item passin
 a loop whose body returns a value made from the item, assigns one and breaks, or keeps the item in a
 slot the `if` tests for `None`, or `next` of a generator, as an item that fails them before two that
 pass them; a test of a value's exact type, `type(x)` compared with or looked for among types a class
-can subclass, as an instance of a subclass, which `isinstance` would take; and the values a module's
-listing constant gained. Extraction records each with its first and last line
-(`extract.input_hints`), so a condition added to a filter on a line of its own counts, and a
-changed symbol's finding names those its evidence quotes. Two
+can subclass, as an instance of a subclass, which `isinstance` would take; a number a new function
+compares a value with, written as a literal, as the value at the number and next to it on the other
+side of where the comparison turns; and the values a module's listing constant gained. Extraction
+records each with its first and last line (`extract.input_hints`), so a condition added to a filter
+on a line of its own counts, and a changed symbol's finding names those its evidence quotes, but no
+threshold, since a changed boundary has scenarios of its own. Two
 findings that ask for one test still share its obligation. A scenario's texts fit the lengths the
 obligation's schema allows: a list too long for them defines fewer variables,
 then names fewer paths and outcomes, and any text still too long is cut where no code span is open,

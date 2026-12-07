@@ -962,8 +962,9 @@ class HintNodes:
     tuples the code keys something by, the names it keys something by, the assignments of a tuple,
     the tuples it returns, the conditions of each compound filter, and those of each selection the
     first item passing them wins, with the code it spans and its last line, the tests of the slots
-    such a selection keeps an item in, and the comparisons that test a value's exact type. Code in
-    a lambda is code of its own."""
+    such a selection keeps an item in, the comparisons that test a value's exact type, and each
+    pair of a comparison that orders a value against a number written as a literal, with that
+    comparison. Code in a lambda is code of its own."""
 
     tests: list[ast.expr] = field(default_factory=list)
     clocks: list[ast.Call] = field(default_factory=list)
@@ -975,6 +976,7 @@ class HintNodes:
     firsts: list[tuple[list[ast.expr], ast.stmt | ast.expr, int]] = field(default_factory=list)
     slots: set[int] = field(default_factory=set)
     exacts: list[ast.Compare] = field(default_factory=list)
+    thresholds: list[tuple[ast.Compare, ast.Compare]] = field(default_factory=list)
 
 
 def _conjuncts(test: ast.expr) -> list[ast.expr]:
@@ -1208,6 +1210,94 @@ def exact_type_parts(text: str) -> tuple[str, tuple[str, ...], str] | None:
         return None
 
 
+# The operators that order two values, each of which turns at some value of either side.
+_ORDERINGS = (ast.Lt, ast.LtE, ast.Gt, ast.GtE)
+
+
+def _number_literal(node: ast.expr) -> bool:
+    """Whether an expression is a number written as a literal: an int or a float, not a bool, `-`
+    of one, or `+` or `*` of two, as `48 * 60`. Read without recursion and without computing it,
+    since the code is the repository's."""
+    pending = [node]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, ast.UnaryOp) and isinstance(item.op, ast.USub):
+            pending.append(item.operand)
+        elif isinstance(item, ast.BinOp) and isinstance(item.op, (ast.Add, ast.Mult)):
+            pending.extend((item.left, item.right))
+        elif not (
+            isinstance(item, ast.Constant)
+            and isinstance(item.value, (int, float))
+            and not isinstance(item.value, bool)
+        ):
+            return False
+    return True
+
+
+def threshold_pairs(node: ast.Compare) -> list[ast.Compare]:
+    """Each pair of a comparison that orders a value against a number written as a literal, as a
+    comparison of its own: `x < 10` of `0 <= x < 10` too, and the comparison itself where it is
+    one pair. A side that is a constant of another kind, or a number too, orders no value."""
+    if not any(isinstance(operator, _ORDERINGS) for operator in node.ops):
+        return []
+    sides = [node.left, *node.comparators]
+    pairs: list[ast.Compare] = []
+    for index, operator in enumerate(node.ops):
+        if not isinstance(operator, _ORDERINGS):
+            continue
+        left, right = sides[index], sides[index + 1]
+        number_left, number_right = _number_literal(left), _number_literal(right)
+        if number_left == number_right or isinstance(right if number_left else left, ast.Constant):
+            continue
+        pairs.append(
+            node
+            if len(node.ops) == 1
+            else ast.Compare(left=left, ops=[operator], comparators=[right])
+        )
+    return pairs
+
+
+def _number_value(node: ast.expr) -> float:
+    """The value of a number written as a literal (see `_number_literal`)."""
+    if isinstance(node, ast.UnaryOp):
+        return -_number_value(node.operand)
+    if isinstance(node, ast.BinOp):
+        left, right = _number_value(node.left), _number_value(node.right)
+        return left + right if isinstance(node.op, ast.Add) else left * right
+    return float(ast.literal_eval(node))
+
+
+def threshold_parts(text: str) -> tuple[str, str, float, bool] | None:
+    """A threshold's text as `input_hints` records it, read back: the value it orders, and the
+    number, each as code, the number's value, and whether the comparison turns between the number
+    and just above it rather than just below it (`x <= 5` and `x > 5` above, `x < 5` and `x >= 5`
+    below). None for a text that is no longer one pair ordering a value against a number, and for
+    one redaction changed. None too for a text as long as `MAX_EXIT_CHARS`, which the hint may have
+    cut: `x < 1000` cut after `x < 10` still reads as a threshold, at another number. Below that
+    length its number is small to compute."""
+    if _REDACTED in text or len(text) >= limits.MAX_EXIT_CHARS:
+        return None
+    try:
+        body = parse_python(text).body
+        if not (
+            len(body) == 1
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Compare)
+            and len(body[0].value.ops) == 1
+            and threshold_pairs(body[0].value)
+        ):
+            return None
+        pair = body[0].value
+        operator, right = pair.ops[0], pair.comparators[0]
+        if _number_literal(right):
+            above = isinstance(operator, (ast.LtE, ast.Gt))
+            return ast.unparse(pair.left), ast.unparse(right), _number_value(right), above
+        above = isinstance(operator, (ast.Lt, ast.GtE))
+        return ast.unparse(right), ast.unparse(pair.left), _number_value(pair.left), above
+    except (MemoryError, RecursionError, SyntaxError, TypeError, ValueError):
+        return None
+
+
 # The last names of the calls in `CALENDAR_CLOCKS`, which a call must end with to read the clock.
 _CLOCK_ATTRIBUTES = frozenset(clock.rpartition(".")[2] for clock in CALENDAR_CLOCKS)
 
@@ -1250,6 +1340,12 @@ def input_hints(
     An exact type test compares `type(x)` with a type, or looks for it among types, that a class
     can subclass (see `exact_type_test`): an instance of a subclass tells the code from a slip to
     `isinstance`. Its hint spans the comparison.
+
+    A threshold orders a value against a number written as a literal, `minutes < 120` (see
+    `threshold_pairs`): the value at the number and next to it on the other side tell the code
+    from a slip of `<` for `<=` or of the number by one, as the field test's `ago` called for at
+    60 seconds, 2 hours, and 48 hours. Its hint spans the comparison. The thresholds are capped
+    apart, since many functions compare numbers so and would push out every other hint.
     """
     visitor = FeatureVisitor(node)
     visitor.visit(node)
@@ -1305,7 +1401,13 @@ def hints_of(
     for comparison in nodes.exacts:
         hint("exact", comparison, comparison)
     found.sort(key=lambda item: (item[0], item[1]))
-    return tuple(item for _, _, item in found[: limits.MAX_INPUT_HINTS])
+    kept = [item for _, _, item in found[: limits.MAX_INPUT_HINTS]]
+    # Many functions compare numbers so: capped apart, the thresholds push out no other hint.
+    found.clear()
+    for pair, comparison in nodes.thresholds:
+        hint("threshold", pair, comparison)
+    found.sort(key=lambda item: (item[0], item[1]))
+    return (*kept, *(item for _, _, item in found[: limits.MAX_INPUT_HINTS]))
 
 
 TYPING_MODULES = frozenset({"typing", "typing_extensions"})
@@ -3129,6 +3231,8 @@ class FeatureVisitor(ast.NodeVisitor):
                 self.hints.keyed_names.add(node.left.id)
         if not self._lambdas and exact_type_test(node) is not None:
             self.hints.exacts.append(node)
+        if not self._lambdas:
+            self.hints.thresholds.extend((pair, node) for pair in threshold_pairs(node))
         operators = ",".join(type(item).__name__ for item in node.ops)
         self.comparisons.append((f"{unparse_redacted(node)} [{operators}]", node.lineno))
         self.probes["comparisons"].append(category_probe(node))

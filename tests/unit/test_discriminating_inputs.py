@@ -9,7 +9,8 @@ tuple holds, each a case its readers handle; a plugin listing that mixes other p
 and projects, each entry failing one condition of the filter that picks the installed one; a turn
 whose claims carried a malformed route and then two valid ones, of which the first is kept; and a
 `KeyError`, which `type(exc) in (ValueError, LookupError)` logs as an error where an exact
-`LookupError` is a warning.
+`LookupError` is a warning; and the limits of `ago`, 60 seconds, 2 hours, and 48 hours, each at
+and just below.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from semantic_diff_weaver.ast_diff.extract import (
     input_hints,
     key_makers,
     listed_items,
+    threshold_parts,
 )
 from semantic_diff_weaver.call_graph import CallGraph, package_of, source_roots
 from semantic_diff_weaver.config import WeaverConfig
@@ -100,6 +102,8 @@ def test_a_record_field_whose_truth_or_absence_decides_a_test_is_a_hint() -> Non
         ("falsy", "entries.get('shown')"),
         ("none", "entries.get('id')"),
         ("type", "entries.get('n')"),
+        # A field compared with a number is a threshold, which the other hints come before.
+        ("threshold", "entries['n'] <= 3"),
     ]
 
 
@@ -1457,3 +1461,266 @@ def test_a_changed_symbol_s_finding_names_an_exact_type_test_its_evidence_quotes
     )
     elsewhere = Change(kind="condition_change", added=("has(j.__class__)",), inputs=inputs)
     assert _with_inputs((SCENARIO,), elsewhere) == (SCENARIO,)
+
+
+def _thresholds(source: str) -> list[str]:
+    return [text for kind, text, _, _ in input_hints(_any_function(source)) if kind == "threshold"]
+
+
+@pytest.mark.parametrize(
+    ("source", "thresholds"),
+    [
+        pytest.param("def f(m):\n    return m < 120\n", ["m < 120"], id="less"),
+        pytest.param("def f(m):\n    return m <= 120\n", ["m <= 120"], id="less-or-equal"),
+        pytest.param("def f(m):\n    return m > 0\n", ["m > 0"], id="greater"),
+        pytest.param("def f(m):\n    return m >= -1.5\n", ["m >= -1.5"], id="a-negative-float"),
+        pytest.param("def f(m):\n    return 120 > m\n", ["120 > m"], id="the-number-on-the-left"),
+        pytest.param("def f(m):\n    return m < 48 * 60\n", ["m < 48 * 60"], id="a-product"),
+        pytest.param(
+            "def f(m):\n    return m < 24 * 60 + 1\n", ["m < 24 * 60 + 1"], id="a-sum-of-a-product"
+        ),
+        pytest.param("def f(x):\n    return 0 <= x < 10\n", ["0 <= x", "x < 10"], id="a-chain"),
+        pytest.param(
+            "def f(x, y):\n    return x == y < 5\n", ["y < 5"], id="a-chain-beside-an-equality"
+        ),
+        pytest.param(
+            "def f(tokens):\n    return [t for t in tokens if len(t) > 1]\n",
+            ["len(t) > 1"],
+            id="in-a-comprehension",
+        ),
+        pytest.param(
+            "def f(x):\n    if x < 1:\n        return 0\n    return x <= 2\n",
+            ["x < 1", "x <= 2"],
+            id="in-line-order",
+        ),
+        pytest.param("async def f(x):\n    return x > 0\n", ["x > 0"], id="async"),
+    ],
+)
+def test_an_ordering_against_a_number_written_as_a_literal_is_a_threshold(
+    source: str, thresholds: list[str]
+) -> None:
+    assert _thresholds(source) == thresholds
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("def f(x):\n    return x == 1 or x != 2\n", id="an-equality"),
+        pytest.param("def f(x):\n    return x in (1, 2)\n", id="a-membership"),
+        pytest.param("def f(x, y):\n    return x < y\n", id="no-number"),
+        pytest.param("def f():\n    return 1 < 2\n", id="two-numbers"),
+        pytest.param("def f():\n    return 'a' < 3 or None < 3\n", id="a-constant-of-another-kind"),
+        pytest.param("def f(x):\n    return x < True\n", id="a-bool"),
+        pytest.param("def f(x):\n    return x < 2**8 or x < 8 - 1\n", id="a-power-or-a-difference"),
+        pytest.param(
+            "def f(x):\n    return x < +1 or x < -y\n", id="a-plus-sign-or-a-negated-name"
+        ),
+        pytest.param("def f(x):\n    return x < LIMIT\n", id="a-named-constant"),
+        pytest.param("def f(xs):\n    return sorted(xs, key=lambda v: v > 3)\n", id="a-lambda"),
+        pytest.param(
+            "def f(xs):\n    def keep(v):\n        return v > 3\n    return keep\n",
+            id="a-nested-function",
+        ),
+    ],
+)
+def test_a_comparison_that_orders_no_value_against_a_number_is_no_threshold(source: str) -> None:
+    assert _thresholds(source) == []
+
+
+def test_a_threshold_s_hint_spans_its_comparison_and_counts_when_any_of_its_lines_changed() -> None:
+    source = "def f(minutes):\n    return (\n        minutes\n        < 120\n    )\n"
+    assert input_hints(_function(source)) == (("threshold", "minutes < 120", 3, 4),)
+    (symbol,) = [item for item in extract_symbols(source) if item.qualified_name == "f"]
+    assert changed_inputs(symbol, {4}) == [["threshold", "minutes < 120"]]
+    assert changed_inputs(symbol, {2}) == []
+
+
+def test_the_thresholds_are_capped_apart_so_they_push_out_no_other_hint() -> None:
+    numbers = "".join(f"    if x > {index}:\n        pass\n" for index in range(20))
+    fields = "".join(f"    if row['f{index}']:\n        pass\n" for index in range(20))
+    hints = input_hints(_function(f"def f(x, row):\n{numbers}{fields}"))
+    assert [kind for kind, _, _, _ in hints] == (
+        ["falsy"] * limits.MAX_INPUT_HINTS + ["threshold"] * limits.MAX_INPUT_HINTS
+    )
+    assert [text for kind, text, _, _ in hints if kind == "threshold"] == [
+        f"x > {index}" for index in range(limits.MAX_INPUT_HINTS)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "parts"),
+    [
+        ("minutes < 120", ("minutes", "120", 120.0, False)),
+        ("minutes <= 120", ("minutes", "120", 120.0, True)),
+        ("x > 0", ("x", "0", 0.0, True)),
+        ("x >= -1", ("x", "-1", -1.0, False)),
+        # The number on the left: `120 > m` is `m < 120`, and `0 <= x` is `x >= 0`.
+        ("120 > m", ("m", "120", 120.0, False)),
+        ("0 < x", ("x", "0", 0.0, True)),
+        ("0 <= x", ("x", "0", 0.0, False)),
+        ("10 >= x", ("x", "10", 10.0, True)),
+        ("minutes < 48 * 60", ("minutes", "48 * 60", 2880.0, False)),
+        ("x < 24 * 60 + 0.5", ("x", "24 * 60 + 0.5", 1440.5, False)),
+        ("len(token) > 1", ("len(token)", "1", 1.0, True)),
+        ("x" * 195 + " < 1", ("x" * 195, "1", 1.0, False)),
+        # Redaction left a list where a name was: no part is read from it.
+        ("x < [REDACTED]", None),
+        ("len([REDACTED]) > 1", None),
+        # A text as long as a hint's limit may have been cut, as `x < 1000` cut after `x < 10`.
+        ("x" * 196 + " < 1", None),
+        ("x < " + "9" * 400, None),
+        # No longer one pair ordering a value against a number, two statements, an assignment,
+        # or no code at all.
+        ("x < y", None),
+        ("x == 1", None),
+        ("0 <= x < 10", None),
+        ("1 < 2", None),
+        ("x <", None),
+        ("x < 1; import os", None),
+        ("y = x < 1", None),
+        ("not code at all", None),
+    ],
+)
+def test_a_threshold_s_parts_are_read_from_its_text(
+    text: str, parts: tuple[str, str, float, bool] | None
+) -> None:
+    assert threshold_parts(text) == parts
+
+
+def test_a_number_too_long_to_record_whole_is_read_without_computing_it_and_names_nothing() -> None:
+    (text,) = _thresholds(f"def f(x):\n    return x < {'9' * 400}\n")
+    assert len(text) == limits.MAX_EXIT_CHARS
+    assert threshold_parts(text) is None
+    assert _input_phrases([("threshold", text, 0)]) == []
+
+
+@pytest.mark.parametrize(
+    ("thresholds", "phrase"),
+    [
+        pytest.param(
+            ["minutes < 1", "minutes < 120", "minutes < 48 * 60"],
+            "a case where `minutes` is exactly `1`, `120`, or `48 * 60`, and one where it is just "
+            "below each",
+            id="several-one-way",
+        ),
+        pytest.param(
+            ["earlier > 1", "earlier > 0"],
+            "a case where `earlier` is exactly `0` or `1`, and one where it is just above each",
+            id="ordered-by-value",
+        ),
+        pytest.param(
+            ["len(token) > 1"],
+            "a case where `len(token)` is exactly `1`, and one where it is just above `1`",
+            id="one",
+        ),
+        pytest.param(
+            ["0 < x", "x < 10"],
+            "a case where `x` is exactly `0` or `10`, and one where it is just above `0` or just "
+            "below `10`",
+            id="two-ways",
+        ),
+        pytest.param(
+            ["x > 0", "x < 0"],
+            "a case where `x` is exactly `0`, and one where it is just above `0` or just below `0`",
+            id="one-number-two-ways",
+        ),
+        pytest.param(
+            ["x > 1", "x > 1"],
+            "a case where `x` is exactly `1`, and one where it is just above `1`",
+            id="one-number-twice",
+        ),
+        pytest.param(
+            [f"x < {number}" for number in range(6)],
+            "a case where `x` is exactly `0`, `1`, `2`, `3`, or 2 more, and one where it is just "
+            "below each",
+            id="more-than-four",
+        ),
+        pytest.param(
+            ["x > 0", "x < 1", "x > 2", "x < 3", "x > 4"],
+            "a case where `x` is exactly `0`, `1`, `2`, `3`, or 1 more, and one where it is just "
+            "above `0`, just below `1`, just above `2`, just below `3`, or 1 more",
+            id="more-than-four-two-ways",
+        ),
+        pytest.param(
+            ["b > 5", "a < 3", "b < 9"],
+            "a case where `b` is exactly `5` or `9`, and one where it is just above `5` or just "
+            "below `9`",
+            id="the-first-value-s",
+        ),
+        pytest.param(
+            # Redaction left nothing to read in the first, so the next one is named.
+            ["x < [REDACTED]", "y > 2"],
+            "a case where `y` is exactly `2`, and one where it is just above `2`",
+            id="an-unreadable-one-skipped",
+        ),
+    ],
+)
+def test_a_threshold_reads_as_the_value_at_each_number_and_next_to_it(
+    thresholds: list[str], phrase: str
+) -> None:
+    assert _input_phrases([("threshold", text, 0) for text in thresholds]) == [phrase]
+
+
+def test_a_threshold_s_phrase_comes_after_every_other_input() -> None:
+    inputs = [("threshold", "x < 5", 0), ("exact", "type(y) is int", 0), ("none", "x['k']", 0)]
+    assert _input_phrases(inputs) == [
+        "a case where `x['k']` is `None`",
+        "a case where `y` is an instance of a subclass of `int`",
+        "a case where `x` is exactly `5`, and one where it is just below `5`",
+    ]
+
+
+def test_only_an_added_symbol_s_finding_names_a_threshold() -> None:
+    inputs = (("threshold", "minutes < 120", 0),)
+    (scenario,) = _with_inputs((SCENARIO,), Change(kind="symbol_added", inputs=inputs))
+    assert scenario.when == (
+        "`f` runs, including a case where `minutes` is exactly `120`, and one where it is just "
+        "below `120`"
+    )
+    # A changed comparison's boundary is the boundary scenarios', even where its evidence quotes it.
+    compared = Change(kind="comparison_change", added=("minutes < 120",), inputs=inputs)
+    assert _with_inputs((SCENARIO,), compared) == (SCENARIO,)
+
+
+AGO = (
+    "def ago(seconds):\n"
+    "    minutes = int(seconds // 60)\n"
+    "    if minutes < 1:\n"
+    "        return 'less than a minute ago'\n"
+    "    if minutes < 120:\n"
+    "        return f'{minutes} minutes ago'\n"
+    "    if minutes < 48 * 60:\n"
+    "        return f'{minutes // 60} hours ago'\n"
+    "    return f'{minutes // (24 * 60)} days ago'\n"
+)
+AT_AND_BELOW = (
+    "including a case where `minutes` is exactly `1`, `120`, or `48 * 60`, and one where it is "
+    "just below each"
+)
+
+
+def test_an_added_function_s_obligation_names_each_number_it_compares_at_and_next_to() -> None:
+    whens = [when for _, when in _obligations(BASE, BASE + AGO)]
+    assert any(when.endswith(AT_AND_BELOW) for when in whens), whens
+
+
+def test_a_changed_threshold_is_carried_on_the_delta_and_named_by_the_boundary_scenarios() -> None:
+    old = BASE + AGO.replace("minutes < 120", "minutes < 60")
+    hunk = SourceHunk(id="hunk-001", old_start=6, old_count=1, new_start=6, new_count=1)
+    deltas = analyze_ast(
+        [
+            SourceRevisionPair(
+                path="m.py",
+                old_path="m.py",
+                new_path="m.py",
+                hunks=(hunk,),
+                old_text=old,
+                new_text=BASE + AGO,
+            )
+        ]
+    ).deltas
+    assert deltas
+    for delta in deltas:
+        assert delta.metadata["inputs"] == [["threshold", "minutes < 120"]]
+    whens = [when for _, when in _obligations(old, BASE + AGO)]
+    assert whens and not any("is exactly" in when for when in whens), whens
