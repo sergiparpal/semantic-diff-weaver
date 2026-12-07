@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Obligations:** a finding whose changed code tests a value's exact type, comparing `type(x)`
+  with a type or looking for it among types a class can subclass, now names in its first
+  obligation an instance of a subclass, the case `isinstance` would take, as in "a case where
+  `exc` is an instance of a subclass of `ValueError` or `LookupError`". A type no class can
+  subclass, as `bool` or the type of `None`, names none. In the Action's field test, the note on
+  meal-manager's pull request 62 asked for such an exception. On the 180 development cases one
+  obligation changes and no measure or count does; on the 22 judged field analyses, pull request
+  62's obligation does, and nothing else. No schema change.
+
 ## 0.33.0 - 2026-12-07
 
 A finding whose changed code picks the first item that passes some conditions asks for an item

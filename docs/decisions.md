@@ -542,6 +542,57 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A value's exact type, tested with an instance of a subclass (2026-12-07)
+
+The survey that led to the compound filter (2026-12-02) found a third shape the change's own
+obligations missed: a test of a value's exact type. In the Action's field test, meal-manager's pull
+request 62 added `_is_deliberate_error`, which returns `type(exc) in (ValueError, LookupError)`. The
+note on what the analysis missed asked for a subclass such as `KeyError`, which the code logs as an
+error with its traceback where an exact `LookupError` is a warning. The pull request's own test held
+one; the obligation did not name it.
+
+- **What extraction records** (`extract.input_hints`, the kind `exact`). A comparison of one
+  operator one side of which is `type(x)`, the builtin's form of one plain argument:
+  - `is`, `is not`, `==`, or `!=` a type, on either side, which may itself be `type(y)`;
+  - `in` or `not in` a tuple, list, or set of types written in place, or an expression that holds
+    them, as `_ATOMIC_TYPES` or `self.ERRORS`.
+
+  A type is a name, an attribute, an item, or what a call returns; a constant or a display is
+  none. A type no class can subclass names no instance of one: `bool`, `memoryview`, `range`,
+  `slice`, the type of `None`, `...`, `NotImplemented`, or a bool, and the `types` module's fixed
+  types (`extract.FIXED_TYPES`: every type Python 3.11 to 3.14 refuses as a base, which a test
+  checks on the running Python). A listing written in place keeps its other types and gives no
+  hint when none is left, and one with an element written with `*` gives none. `x.__class__` and
+  `type(x).__name__` are left out, as the survey left them. The hint is the comparison as code,
+  and spans it.
+- **The obligation** (`evidence_scenarios._input_phrases`). Last among the inputs, the first
+  scenario names "a case where `exc` is an instance of a subclass of `ValueError` or
+  `LookupError`", or "... of a type in `_ATOMIC_TYPES`" for types held elsewhere. The exact test
+  rejects that instance where `isinstance` takes it, so a slip from one to the other gives another
+  result. The phrase reads the comparison's text again (`extract.exact_type_parts`), and a text
+  redaction changed names nothing, since `[REDACTED]` parses as a list. A changed symbol's finding
+  names it only where its evidence quotes the comparison.
+- **Measured** against a criterion written before the change ran:
+  - **Development cases.** Only attrs's pull request 1636 changes, in one obligation's input.
+    `astuple` now skips `has()` for a value whose type is in `_ATOMIC_TYPES`, and the obligation
+    names a value of a subclass of one, which reaches `has()` again and must give the same tuple:
+    the claim the case's label makes. No benchmark measure or count changes: 468 findings, 450
+    obligations, and 370 cards.
+  - **Field replay.** Of the 22 judged field analyses, only pull request 62 changes, in the one
+    obligation the note asked to name the subclass in.
+  - **Speed.** `tests/performance`, timed six times in each tree and in both orders, moves within
+    its run-to-run range. One test read 0.01 to 0.02 seconds slower; its timed call runs none of
+    the new code, and timed alone, alternating the trees, it read the same.
+  - **Volume.** Over every function at the head of the 30 development repositories and the two
+    field ones, the hint marks 31 of 21,069 functions, and none compares with a class no subclass
+    of can exist.
+- **Two readings to know.** `type(x) is not object` asks for an instance of a subclass of
+  `object`, which is any value but a bare `object()`. `type(a) is type(b)` takes its left side as
+  the value, "a case where `a` is an instance of a subclass of `type(b)`", the same input as `b`
+  of a subclass of `a`'s type.
+- **Fitted to this note.** The shape came from the survey this note led to, so the next field
+  judgments are the first unseen test.
+
 ## A selection's conditions, failed before two items pass them (2026-12-06)
 
 The survey that led to the compound filter (2026-12-02) found another shape the change's own tests

@@ -165,3 +165,36 @@ def test_a_credential_in_a_schema_value_is_redacted_in_its_obligation(repo_facto
     assert any("[REDACTED]" in text for text in texts), texts
     assert not any(secret in text for text in texts)
     assert secret not in envelope["markdown"]
+
+
+def test_a_credential_in_an_exact_type_test_is_never_read_as_a_type_or_a_value(
+    repo_factory,
+) -> None:
+    secret = f"ghp_{'a' * 36}"
+    old = {
+        "api.py": (
+            "def kind(value):\n    return isinstance(value, int)\n\n\n"
+            f"def held({secret}):\n    return isinstance({secret}, int)\n"
+        )
+    }
+    new = {
+        "api.py": (
+            f"def kind(value):\n    return type(value) is {secret}\n\n\n"
+            f"def held({secret}):\n    return type({secret}) is int\n"
+        )
+    }
+    repo, base, head = repo_factory(old, new)
+    envelope = analyze(
+        {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "both"}
+    )
+    texts = [
+        text
+        for item in envelope["analysis"]["test_obligations"]
+        for text in (item["title"], item["given"], item["when"], item["then"])
+    ]
+    # Both comparisons are quoted redacted, and redaction's `[REDACTED]`, which parses as a list,
+    # is never named as the type of a subclass or as the value an instance of one is.
+    assert any("[REDACTED]" in text for text in texts), texts
+    assert not any("subclass" in text for text in texts), texts
+    assert not any(secret in text for text in texts)
+    assert secret not in envelope["markdown"]

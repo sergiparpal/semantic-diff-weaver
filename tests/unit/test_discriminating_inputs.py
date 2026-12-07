@@ -6,13 +6,17 @@ they missed was such an input: a turn of 0 seconds that `if t['seconds']` droppe
 with one turn number, which `(row.get('session'), row.get('turn_number'))` tells apart; a meal
 registered as midnight passed between two reads of `date.today()`; the labels a new `LABELS`
 tuple holds, each a case its readers handle; a plugin listing that mixes other plugins, scopes,
-and projects, each entry failing one condition of the filter that picks the installed one; and a
-turn whose claims carried a malformed route and then two valid ones, of which the first is kept.
+and projects, each entry failing one condition of the filter that picks the installed one; a turn
+whose claims carried a malformed route and then two valid ones, of which the first is kept; and a
+`KeyError`, which `type(exc) in (ValueError, LookupError)` logs as an error where an exact
+`LookupError` is a warning.
 """
 
 from __future__ import annotations
 
 import ast
+import builtins
+import types
 from dataclasses import replace
 
 import pytest
@@ -21,6 +25,8 @@ from semantic_diff_weaver.ast_diff import analyze_ast, limits, module_references
 from semantic_diff_weaver.ast_diff.analyze import changed_inputs
 from semantic_diff_weaver.ast_diff.compare import _gained_items
 from semantic_diff_weaver.ast_diff.extract import (
+    FIXED_TYPES,
+    exact_type_parts,
     extract_symbols,
     input_hints,
     key_makers,
@@ -272,6 +278,7 @@ def test_inputs_and_gained_items_out_of_shape_are_dropped() -> None:
     ) == (("falsy", "t['x']", 0), ("clock", "date.today()", 2))
     assert _inputs([["filter", "a\nb"]]) == (("filter", "a\nb", 0),)
     assert _inputs([["first", "a"]]) == (("first", "a", 0),)
+    assert _inputs([["exact", "type(x) is int"]]) == (("exact", "type(x) is int", 0),)
     assert _gained("junk") == ()
     assert _gained(
         [
@@ -359,6 +366,31 @@ def test_inputs_and_gained_items_out_of_shape_are_dropped() -> None:
                 "a case where `x['k']` is `None`",
                 "an item that fails only `a`, and one that fails only `b`",
                 "an item that fails `c` before two that pass it, the first of which must win",
+            ],
+        ),
+        (
+            [("exact", "type(exc) in (ValueError, LookupError)", 0)],
+            ["a case where `exc` is an instance of a subclass of `ValueError` or `LookupError`"],
+        ),
+        (
+            [("exact", "type(x) in {list, tuple, set}", 0)],
+            ["a case where `x` is an instance of a subclass of `list`, `tuple`, or 1 more"],
+        ),
+        (
+            [("exact", "type(j) not in _ATOMIC_TYPES", 0)],
+            ["a case where `j` is an instance of a subclass of a type in `_ATOMIC_TYPES`"],
+        ),
+        (
+            # Redaction left no type to read in the first test, so the next one is named.
+            [("exact", "type(x) is [REDACTED]", 0), ("exact", "type(y) is int", 0)],
+            ["a case where `y` is an instance of a subclass of `int`"],
+        ),
+        (
+            [("exact", "type(y) is int", 0), ("first", "c", 0), ("none", "x['k']", 0)],
+            [
+                "a case where `x['k']` is `None`",
+                "an item that fails `c` before two that pass it, the first of which must win",
+                "a case where `y` is an instance of a subclass of `int`",
             ],
         ),
     ],
@@ -1184,4 +1216,244 @@ def test_a_changed_symbol_s_finding_names_a_selection_its_evidence_quotes() -> N
         "it, the first of which must win"
     )
     elsewhere = Change(kind="condition_change", added=("lang not in langs",), inputs=inputs)
+    assert _with_inputs((SCENARIO,), elsewhere) == (SCENARIO,)
+
+
+EXACT = "type(exc) in (ValueError, LookupError)"
+
+
+def _exacts(source: str) -> list[str]:
+    return [text for kind, text, _, _ in input_hints(_any_function(source)) if kind == "exact"]
+
+
+@pytest.mark.parametrize(
+    ("source", "exacts"),
+    [
+        pytest.param("def f(x):\n    return type(x) is int\n", ["type(x) is int"], id="is"),
+        pytest.param(
+            "def f(x):\n    if type(x) is not dict:\n        raise TypeError(x)\n",
+            ["type(x) is not dict"],
+            id="is-not",
+        ),
+        pytest.param("def f(x, T):\n    return type(x) == T\n", ["type(x) == T"], id="equal"),
+        pytest.param("def f(x, T):\n    return type(x) != T\n", ["type(x) != T"], id="not-equal"),
+        pytest.param("def f(x):\n    return int is type(x)\n", ["int is type(x)"], id="swapped"),
+        pytest.param(
+            "def f(self, other):\n    return type(self) is type(other)\n",
+            ["type(self) is type(other)"],
+            id="type-against-type",
+        ),
+        pytest.param(f"def f(exc):\n    return {EXACT}\n", [EXACT], id="in-place"),
+        pytest.param(
+            "def f(j):\n    return type(j) not in _ATOMIC_TYPES\n",
+            ["type(j) not in _ATOMIC_TYPES"],
+            id="held-elsewhere",
+        ),
+        pytest.param(
+            "def f(self, e):\n    return type(e) in self.__class__.ERRORS\n",
+            ["type(e) in self.__class__.ERRORS"],
+            id="held-by-an-attribute",
+        ),
+        pytest.param(
+            "def f(x):\n    return type(x) in [list, tuple] or type(x) in {set}\n",
+            ["type(x) in [list, tuple]", "type(x) in {set}"],
+            id="a-list-and-a-set",
+        ),
+        pytest.param(
+            "def f(x):\n    return type(x) in (bool, int)\n",
+            ["type(x) in (bool, int)"],
+            id="one-type-left",
+        ),
+        pytest.param(
+            "def f(x, TYPES):\n    return type(x) is TYPES[0] or type(x) is kind_of(x)\n",
+            ["type(x) is TYPES[0]", "type(x) is kind_of(x)"],
+            id="an-item-and-a-call",
+        ),
+        pytest.param(
+            "def f(items):\n    return [i for i in items if type(i) is str]\n",
+            ["type(i) is str"],
+            id="in-a-comprehension",
+        ),
+        pytest.param(
+            "async def f(x):\n    return type(x) is int\n", ["type(x) is int"], id="async"
+        ),
+    ],
+)
+def test_an_exact_type_test_is_a_hint(source: str, exacts: list[str]) -> None:
+    assert _exacts(source) == exacts
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("def f(x):\n    return type(x) is bool\n", id="bool"),
+        pytest.param(
+            "def f(x):\n    return type(x) is type(None) or type(x) is type(...)\n",
+            id="the-type-of-none-or-of-ellipsis",
+        ),
+        pytest.param(
+            "def f(x):\n    return type(x) is type(NotImplemented) or type(x) == type(True)\n",
+            id="the-type-of-not-implemented-or-of-a-bool",
+        ),
+        pytest.param(
+            "def f(x):\n    return type(x) is types.FunctionType or type(x) is MethodType\n",
+            id="the-types-module",
+        ),
+        pytest.param(
+            "def f(x):\n    return type(x) in (bool, range, type(None))\n", id="no-type-left"
+        ),
+        pytest.param("def f(x):\n    return type(x) == 'dict'\n", id="a-constant"),
+        pytest.param("def f(x):\n    return type(x) in 'abc'\n", id="a-constant-listing"),
+        pytest.param("def f(x, A):\n    return type(x) == [A]\n", id="a-display"),
+        pytest.param("def f(x, A, B):\n    return type(x) in (A,) + B\n", id="an-expression"),
+        pytest.param("def f(x, A, B):\n    return type(x) in (*A, B)\n", id="a-starred-type"),
+        pytest.param(
+            "def f(*args):\n    return type(*args) is int or type(x=1) is int\n",
+            id="no-plain-argument",
+        ),
+        pytest.param(
+            "def f(name, bases):\n    return type(name, bases, {}) is int\n", id="three-arguments"
+        ),
+        pytest.param("def f(x):\n    return isinstance(x, int)\n", id="isinstance"),
+        pytest.param(
+            "def f(x):\n    return x.__class__ is int or type(x).__name__ == 'int'\n",
+            id="a-class-attribute-or-a-name",
+        ),
+        pytest.param(
+            "def f(x, A, B):\n    return x in (A, B) or x.__class__ not in (A, B)\n",
+            id="a-membership-of-the-value-or-its-class",
+        ),
+        pytest.param("def f(x, T):\n    return type(x) < T\n", id="an-ordering"),
+        pytest.param(
+            "def f(a, b, T):\n    return type(a) is type(b) is T\n", id="a-chained-comparison"
+        ),
+        pytest.param(
+            "def f(xs):\n    keep = lambda v: type(v) is int\n    return keep\n", id="a-lambda"
+        ),
+        pytest.param(
+            "def f(xs):\n    def keep(v):\n        return type(v) is int\n    return keep\n",
+            id="a-nested-function",
+        ),
+    ],
+)
+def test_a_comparison_that_names_no_type_a_class_can_subclass_is_no_hint(source: str) -> None:
+    assert _exacts(source) == []
+
+
+def test_an_exact_type_test_s_hint_spans_it_and_counts_when_any_of_its_lines_changed() -> None:
+    source = (
+        "def f(exc):\n    return type(exc) in (\n        ValueError,\n        LookupError,\n    )\n"
+    )
+    assert input_hints(_function(source)) == (("exact", EXACT, 2, 5),)
+    (symbol,) = [item for item in extract_symbols(source) if item.qualified_name == "f"]
+    # A type added on a line of its own changes the test.
+    assert changed_inputs(symbol, {4}) == [["exact", EXACT]]
+    assert changed_inputs(symbol, {1}) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "parts"),
+    [
+        (EXACT, ("exc", ("ValueError", "LookupError"), "")),
+        ("type(j) not in _ATOMIC_TYPES", ("j", (), "_ATOMIC_TYPES")),
+        ("type(x) in (bool, int)", ("x", ("int",), "")),
+        ("int is type(x)", ("x", ("int",), "")),
+        ("type(a) is type(b)", ("a", ("type(b)",), "")),
+        # Redaction left a list where a name was: no part is read from it.
+        ("type(x) is [REDACTED]", None),
+        ("type([REDACTED]) is str", None),
+        # A text cut short, two statements, an assignment, or no code at all.
+        ("type(x) in (ValueError, Look…#0123456789ab", None),
+        ("type(x) is int; import os", None),
+        ("y = type(x) is int", None),
+        ("not code at all", None),
+    ],
+)
+def test_an_exact_type_test_s_parts_are_read_from_its_text(
+    text: str, parts: tuple[str, tuple[str, ...], str] | None
+) -> None:
+    assert exact_type_parts(text) == parts
+
+
+def _python_type(name: str) -> type | None:
+    """The class a name of `FIXED_TYPES` names on the running Python, where it has one."""
+    module, _, attribute = name.rpartition(".")
+    owners = (types,) if module == "types" else (builtins, types)
+    found = next((getattr(owner, attribute) for owner in owners if hasattr(owner, attribute)), None)
+    return found if isinstance(found, type) else None
+
+
+def _refused_as_a_base(value: type) -> bool:
+    try:
+        type("Sub", (value,), {})
+    except TypeError:
+        return True
+    return False
+
+
+def test_python_refuses_each_fixed_type_as_a_base_and_every_one_it_refuses_is_listed() -> None:
+    named = {name: _python_type(name) for name in FIXED_TYPES}
+    assert all(_refused_as_a_base(value) for value in named.values() if value is not None), named
+    refused = {
+        f"{prefix}{name}"
+        for owner, prefix in ((builtins, ""), (types, "types."))
+        for name in dir(owner)
+        if isinstance(getattr(owner, name), type) and _refused_as_a_base(getattr(owner, name))
+    }
+    assert refused <= FIXED_TYPES, refused - FIXED_TYPES
+
+
+DELIBERATE = (
+    "def _is_deliberate_error(exc):\n"
+    f"    return {EXACT}\n\n\n"
+    "def handle(exc):\n"
+    "    if _is_deliberate_error(exc):\n"
+    "        return 'warning'\n"
+    "    return 'error'\n"
+)
+SUBCLASS_INPUT = (
+    "including a case where `exc` is an instance of a subclass of `ValueError` or `LookupError`"
+)
+
+
+def test_an_added_function_s_obligation_names_a_subclass_of_the_types_it_tests_exactly() -> None:
+    whens = [when for _, when in _obligations(BASE, BASE + DELIBERATE)]
+    assert any(when.endswith(SUBCLASS_INPUT) for when in whens), whens
+
+
+def test_a_changed_exact_type_test_carries_it_on_the_delta_and_names_it_in_its_obligation() -> None:
+    old = BASE + DELIBERATE.replace(EXACT, "isinstance(exc, (ValueError, LookupError))")
+    hunk = SourceHunk(id="hunk-001", old_start=3, old_count=1, new_start=3, new_count=1)
+    deltas = analyze_ast(
+        [
+            SourceRevisionPair(
+                path="m.py",
+                old_path="m.py",
+                new_path="m.py",
+                hunks=(hunk,),
+                old_text=old,
+                new_text=BASE + DELIBERATE,
+            )
+        ]
+    ).deltas
+    assert deltas
+    for delta in deltas:
+        assert delta.metadata["inputs"] == [["exact", EXACT]]
+    whens = [when for _, when in _obligations(old, BASE + DELIBERATE)]
+    assert any(when.endswith(SUBCLASS_INPUT) for when in whens), whens
+
+
+def test_a_changed_symbol_s_finding_names_an_exact_type_test_its_evidence_quotes() -> None:
+    inputs = (("exact", "type(j) not in _ATOMIC_TYPES", 0),)
+    quoted = Change(
+        kind="condition_change",
+        added=("type(j) not in _ATOMIC_TYPES and has(j.__class__)",),
+        inputs=inputs,
+    )
+    (scenario,) = _with_inputs((SCENARIO,), quoted)
+    assert scenario.when == (
+        "`f` runs, including a case where `j` is an instance of a subclass of a type in "
+        "`_ATOMIC_TYPES`"
+    )
+    elsewhere = Change(kind="condition_change", added=("has(j.__class__)",), inputs=inputs)
     assert _with_inputs((SCENARIO,), elsewhere) == (SCENARIO,)
