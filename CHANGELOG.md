@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Tests:** a Claude Code skill eval grader failed a right answer in the 0.35.0 run, and now
+  passes it. In `triggers-in-spanish`, the pattern of `says-five-is-now-allowed` took a word of
+  permitting, accepting, admitting, or passing only after "exactamente 5", and missed "ahora se
+  acepta una cesta de exactamente 5 artículos". It now also takes the verb first, in the same
+  clause as the number, unless a negation, "si", or "¿" comes before it there, so "ya no se acepta
+  una cesta de exactamente 5" still fails. On the 17 answers recorded for the case, it passes all
+  17. `docs/evaluation.md` records the run, which cost 2.03 USD.
+
 ## 0.35.0 - 2026-12-07
 
 A finding on an added callable that compares a value with a number written in its code asks for

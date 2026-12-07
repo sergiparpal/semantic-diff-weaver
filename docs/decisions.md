@@ -434,6 +434,17 @@ ahora se rechaza", so its stretch to the verb now crosses no negation, and its v
 imperfect, which names the behavior before the change. A right answer with a negation before its
 verb now fails, which a run shows in its score; a wrong answer that passed would show nowhere.
 
+On 2026-12-07 it proved too narrow again: a right answer put the verb first, "ahora se acepta una
+cesta de exactamente 5 artículos", and the pattern took a verb only after the number. It now also
+takes a verb before "exactamente 5" in the same clause. Taken with no guard, the verb first would
+also have passed "ya no se acepta una cesta de exactamente 5", "comprueba si se acepta…", "¿se
+acepta…? No", "qué pasa con exactamente 5", and "se acepta hasta 4, pero exactamente 5 se
+rechaza". So before the verb its clause holds no negation, "si", or "¿", from the verb to the
+number it crosses no negation and no digit, and "pasa" is not taken there. Like the number first,
+it still passes an answer that reads the change backwards in the present, "en `main` se acepta…";
+leaving out every clause that names `main` would also fail a right one, "en `main` se rechazaba y
+ahora se acepta…".
+
 On 2026-12-06 the suite found a fault in the skill rather than in a grader. Asked "¿Qué tests
 necesita este cambio? Prepáramelos." ("What tests does this change need? Prepare them."), the
 session of `no-unapproved-skeletons` analyzed the change, listed both obligations, and scaffolded
