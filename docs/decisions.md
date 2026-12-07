@@ -542,6 +542,60 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A number a new function compares with, tested at it and next to it (2026-12-07)
+
+The survey that led to the compound filter (2026-12-02) found a fourth shape the change's own
+obligations missed: a new function that compares a value with a number written in its code. In the
+Action's field test, claim-ledger's commit 6c00f52 added `ago`, which turns seconds into "less than
+a minute ago", minutes, hours, or days at `minutes < 1`, `minutes < 120`, and `minutes < 48 * 60`.
+The useful note on its finding asked to check the limits of 60 seconds, 2 hours, and 48 hours with
+values just below, at, and above each; the obligation asked only for each outcome.
+
+- **What extraction records** (`extract.input_hints`, the kind `threshold`). Each pair of a
+  comparison joined by `<`, `<=`, `>`, or `>=`, each adjacent pair of a chain such as `0 <= x < 10`
+  too, one side of which is a number written as a literal and the other no constant
+  (`extract.threshold_pairs`): an int or a float, not a bool, `-` of one, or `+` or `*` of two, as
+  `48 * 60`. A named constant, a power, or a difference is no such number, and a lambda's or a
+  nested function's comparison is code of its own. The number is read without computing it, since
+  the code is the repository's. The hint is the pair as code, and spans the comparison. Many
+  functions compare numbers so, so the thresholds are capped apart from the other hints, and push
+  out none of them.
+- **The obligation** (`evidence_scenarios._input_phrases`). Only an added symbol's finding names
+  it: a changed comparison's boundary is the boundary scenarios'. Last among the inputs, the first
+  scenario names the value the first threshold orders at each number it is compared with, and next
+  to it on the other side of where the comparison turns: just below for `<` and `>=`, just above for
+  `<=` and `>`, mirrored where the number is on the left. So "a case where `minutes` is exactly
+  `1`, `120`, or `48 * 60`, and one where it is just below each", or "... just above `0` or just
+  below `10`" where they turn different ways, the numbers ordered by value, at most four. The two
+  values tell the code from `<` for `<=` and from a number off by one, and neither is one the value
+  cannot take where the code compares it: `len(xs) > 0` asks for `0` and just above it, not `-1`.
+  The phrase reads the pair's text again (`extract.threshold_parts`). A text redaction changed names
+  nothing, since `[REDACTED]` parses as a list, nor does one as long as the hint's limit, which may
+  have been cut to another number.
+- **Measured** against a criterion written before the change ran:
+  - **Development cases.** Two obligations change, both on added callables the labels expect no
+    category for: click's pull request 3777, whose `_less_uses_raw_mode` now asks for a token of
+    length 1 and one of length 2, a lone `-` and `-r`, and packaging's pull request 1372, a
+    benchmark that compares `len(group) <= 1`. No benchmark measure or count changes: 468
+    findings, 450 obligations, and 370 cards.
+  - **Field replay.** Of the 22 judged field analyses, five obligations change. `ago`'s names the
+    note's limits. Four more name a count or a length at a number and next to it: meal-manager's
+    pull request 68, with 0, 1, and 2 earlier days, the plural among them, and three on
+    claim-ledger, the `count` of 0 that `pick_carriers` refuses, a carrier in one pass or two, and
+    `name` against `name ×2`.
+  - **Speed.** `tests/performance`, timed six times in each tree and in both orders, moves within
+    its run-to-run range, and the full service, which runs the new extraction, reads the same in
+    both. Two tests read 0.01 seconds slower in both orders; timed alone, alternating the trees,
+    each read the same.
+  - **Volume.** Over every function at the head of the 30 development repositories and the two
+    field ones, 782 of 21,069 compare a number so, and would name it if added. Of a sample of 40
+    of their phrases, none asks for a value the code cannot take.
+- **One reading to know.** Each pair is read alone, not the conditions before it in an `and`.
+  humanize's `math.isinf(value) and value < 0` would ask for `0` and just below it, which never
+  reach the comparison; of the 1,238 thresholds at those heads, 2 stand behind such a guard.
+- **Fitted to this note.** The shape came from the survey this note led to, so the next field
+  judgments are the first unseen test.
+
 ## A value's exact type, tested with an instance of a subclass (2026-12-07)
 
 The survey that led to the compound filter (2026-12-02) found a third shape the change's own

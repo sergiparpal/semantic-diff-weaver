@@ -31,7 +31,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 
 from .ast_diff import StructuralDelta
-from .ast_diff.extract import CUT_DIGEST, exact_type_parts
+from .ast_diff.extract import CUT_DIGEST, exact_type_parts, threshold_parts
 from .ast_diff.types import (
     BARE_RAISE,
     CAUGHT_AGAIN,
@@ -70,6 +70,9 @@ if TYPE_CHECKING:
 # much of what two long versions of one value share it keeps around where they differ.
 MAX_QUOTE_CHARS = 120
 MAX_QUOTED_VALUES = 2
+# How many numbers one value is compared with that a threshold's phrase names: each turns the code
+# another way, and the field test's `ago` named three, 60 seconds, 2 hours, and 48 hours.
+MAX_QUOTED_THRESHOLDS = 4
 # How much of a changed `description` text a scenario quotes around where it changed: the words an
 # agent given the tool is now told, which its test checks it follows.
 MAX_DESCRIPTION_QUOTE_CHARS = 400
@@ -695,7 +698,9 @@ def _exits(value: object) -> tuple[FunctionExit, ...]:
 
 
 # The kinds of what a changed code reads that calls for a discriminating input.
-_INPUT_KINDS = frozenset({"falsy", "none", "type", "key", "clock", "filter", "first", "exact"})
+_INPUT_KINDS = frozenset(
+    {"falsy", "none", "type", "key", "clock", "filter", "first", "exact", "threshold"}
+)
 
 
 def _inputs(value: object) -> tuple[tuple[str, str, int], ...]:
@@ -2601,8 +2606,9 @@ def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
     reads (see `Change.inputs`): the clock first, then the fields whose truth, being `None`, or
     type decides a test, then a key's parts, then a filter's conditions, each failed alone, then
     those of a selection the first item passing them wins, failed before two items pass them: on
-    the filter's phrase where it is the same filter. Last, a value whose exact type a comparison
-    tests, as an instance of a subclass of the types it names."""
+    the filter's phrase where it is the same filter. Then a value whose exact type a comparison
+    tests, as an instance of a subclass of the types it names, and last a value compared with
+    numbers, at each and next to it on the other side of where the comparison turns."""
     phrases: list[str] = []
     clock = next((item for item in inputs if item[0] == "clock"), None)
     if clock is not None:
@@ -2670,7 +2676,40 @@ def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
                 shown.append(f"{more} more")
             named = _either(shown)
         phrases.append(f"a case where {quote(subject)} is an instance of a subclass of {named}")
+    thresholds = [
+        turn
+        for kind, text, _ in inputs
+        if kind == "threshold" and (turn := threshold_parts(text)) is not None
+    ]
+    if thresholds:
+        phrases.append(_threshold_phrase(thresholds))
     return phrases
+
+
+def _threshold_phrase(thresholds: Sequence[tuple[str, str, float, bool]]) -> str:
+    """The value the first threshold orders, at each number it is compared with and next to it
+    on the other side of where the comparison turns (see `extract.threshold_parts`)."""
+    subject = thresholds[0][0]
+    turns: dict[tuple[str, bool], float] = {}
+    for named, shown, value, above in thresholds:
+        if named == subject:
+            turns.setdefault((shown, above), value)
+    ordered = sorted(turns, key=turns.__getitem__)
+    kept = ordered[:MAX_QUOTED_THRESHOLDS]
+    more = [f"{len(ordered) - len(kept)} more"] if len(ordered) > len(kept) else []
+    numbers = [quote(shown) for shown in dict.fromkeys(shown for shown, _ in kept)]
+    sides = {above for _, above in ordered}
+    if len(sides) == 1:
+        side = "above" if sides.pop() else "below"
+        near = f"just {side} {quote(kept[0][0])}" if len(ordered) == 1 else f"just {side} each"
+    else:
+        near = _either(
+            [f"just {'above' if above else 'below'} {quote(shown)}" for shown, above in kept] + more
+        )
+    return (
+        f"a case where {quote(subject)} is exactly {_either(numbers + more)}, and one where it is "
+        f"{near}"
+    )
 
 
 # What leads the inputs a scenario's input names to tell the code from a plausible slip, which the
@@ -2708,9 +2747,13 @@ def _with_inputs(scenarios: tuple[Scenario, ...], change: Change) -> tuple[Scena
     """
     inputs = change.inputs
     if change.kind != "symbol_added":
+        # A changed comparison's boundary is `_boundary_scenarios`': a threshold is named for an
+        # added callable alone.
         quoted = " ".join((*change.added, *change.removed))
         inputs = tuple(
-            item for item in inputs if any(part in quoted for part in item[1].split("\n"))
+            item
+            for item in inputs
+            if item[0] != "threshold" and any(part in quoted for part in item[1].split("\n"))
         )
     phrases = _input_phrases(inputs)
     if not scenarios or not phrases:
