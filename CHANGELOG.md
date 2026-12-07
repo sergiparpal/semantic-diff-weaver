@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.33.0 - 2026-12-06
+## 0.33.0 - 2026-12-07
 
 A finding whose changed code picks the first item that passes some conditions asks for an item
 that fails them before two that pass them.
