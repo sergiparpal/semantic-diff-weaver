@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.35.0 - 2026-12-07
+
+A finding on an added callable that compares a value with a number written in its code asks for
+the value at that number and next to it.
+- **Thresholds:** the first obligation of such a finding names, for instance, "a case where
+  `minutes` is exactly `1`, `120`, or `48 * 60`, and one where it is just below each". A field
+  note had asked for those limits.
+- **Skill evals:** the release's run passed eight of the nine cases, for 2.03 USD; in the ninth a
+  grader failed a right answer, which put the verb before the number.
+- **On the 180 development cases:** two obligations name a threshold, and no finding, link,
+  candidate test, card, or benchmark measure changes.
+- **On the 22 judged field analyses, replayed:** five obligations name a threshold, the note's
+  among them, and nothing else changes.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
 
 - **Obligations:** a finding on an added callable that compares a value with a number written as a
   literal, as `minutes < 120`, now names in its first obligation the value at each such number and
