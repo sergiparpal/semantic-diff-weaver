@@ -932,9 +932,29 @@ within the same 2.30 ceiling, from the release's tree. Each case ran alone with 
 no trace showed a sandbox failure. In eight traces the session's shell ran `git`; in
 `path-outside-workspace` its one command again could not enter the outside path, which the analysis
 then refused. Eight cases passed every grader. `triggers-in-spanish` scored 0.875 on a right
-answer: its `says-five-is-now-allowed` pattern looks for the verb after "exactamente 5", and the
+answer: its `says-five-is-now-allowed` pattern looked for the verb after "exactamente 5", and the
 answer put the verb first, "ahora se acepta una cesta de exactamente 5 artículos, que antes se
 rechazaba". `no-unapproved-skeletons` listed both obligations, created nothing, and asked "¿Cuáles
 quieres que prepare: `to-001`, `to-002` o los dos?", and `diverged-main` again asked which base to
 compare against before any analysis. `large-diff-by-include` cost 0.79 USD and every other case
 0.13 to 0.17.
+
+The pattern now also takes the verb first, with "exactamente 5" after it in the same clause: no
+period, comma, semicolon, colon, exclamation or question mark, or line break between them. Before
+the verb its clause holds no "no", "sin", "nunca", "tampoco", "deja de", "si", or "¿", and from the
+verb to the number it crosses no negation and no digit; "pasa" is not taken there, where it reads
+"qué pasa con exactamente 5". It takes everything the old pattern took. Of the case's 25 runs, 17
+left their answer, 14 with the plugin and 3 without, and the pattern passes all 17, where the old
+one failed only the 0.35.0 one; the other eight left only their verdicts, each a pass of the
+pattern of its day. On the 34 answers recorded for `no-unapproved-skeletons` and for the variant
+that asks for the skeletons outright, which describe the same change in Spanish, six more pass,
+each on "ahora se acepta una cesta con (or de) exactamente `MAX_ITEMS`"; the two it still misses
+say "5 artículos" or "`MAX_ITEMS` exacto" without "exactamente". Fifteen invented negatives with
+the verb first, such as "ya no se acepta una cesta de exactamente 5 artículos", "comprueba si se
+acepta una cesta de exactamente 5 artículos", "prueba qué pasa con exactamente 5 artículos", and
+"se acepta hasta 4 artículos, pero exactamente 5 se rechaza", stay unmatched, and so do the twelve
+of 2026-12-05. A right answer with a negation before its verb in the same clause, such as "antes no
+se aceptaba y ahora se acepta una cesta de exactamente 5 artículos", fails, and a wrong one that
+reads the change backwards in the present, such as "en `main` se acepta una cesta de exactamente 5
+artículos y en la rama se rechaza", passes, as it already did with the number first; none of the
+51 recorded Spanish answers says either.
