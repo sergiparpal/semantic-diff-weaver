@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.33.0 - 2026-12-07
+
+A finding whose changed code picks the first item that passes some conditions asks for an item
+that fails them before two that pass them.
+- **Selections:** the first obligation of such a finding names, for instance, "an item that fails
+  `isinstance(route, dict)` before two that pass it, the first of which must win". Two field notes
+  judged useful had asked for such items.
+- **Skill evals:** the release's run passed all nine cases, for 1.98 USD.
+- **On the 180 development cases:** no finding, obligation, link, candidate test, card, or
+  benchmark measure changes.
+- **On the 22 judged field analyses, replayed:** 4 obligations in 4 analyses name a selection, the
+  two notes' among them, and nothing else changes.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
 
 - **Obligations:** a finding whose changed code picks the first item that passes some conditions,
   in an `if` of a loop that returns a value made from the item, assigns one and breaks, or keeps
