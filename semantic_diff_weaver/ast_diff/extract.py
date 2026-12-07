@@ -961,8 +961,9 @@ class HintNodes:
     tenth. The tests whose truth decides a branch, the calls that read the calendar clock, the
     tuples the code keys something by, the names it keys something by, the assignments of a tuple,
     the tuples it returns, the conditions of each compound filter, and those of each selection the
-    first item passing them wins, with the code it spans and its last line, and the tests of the
-    slots such a selection keeps an item in. Code in a lambda is code of its own."""
+    first item passing them wins, with the code it spans and its last line, the tests of the slots
+    such a selection keeps an item in, and the comparisons that test a value's exact type. Code in
+    a lambda is code of its own."""
 
     tests: list[ast.expr] = field(default_factory=list)
     clocks: list[ast.Call] = field(default_factory=list)
@@ -973,6 +974,7 @@ class HintNodes:
     filters: list[list[ast.expr]] = field(default_factory=list)
     firsts: list[tuple[list[ast.expr], ast.stmt | ast.expr, int]] = field(default_factory=list)
     slots: set[int] = field(default_factory=set)
+    exacts: list[ast.Compare] = field(default_factory=list)
 
 
 def _conjuncts(test: ast.expr) -> list[ast.expr]:
@@ -1060,6 +1062,152 @@ def _selection(body: list[ast.stmt]) -> list[ast.stmt]:
     return [node for node in body if isinstance(node, (ast.Assign, ast.AnnAssign, ast.Break))]
 
 
+# The types of the `types` module no class can subclass, written as its attributes or bare.
+_FIXED_TYPES_MODULE_NAMES = frozenset(
+    {
+        "AsyncGeneratorType",
+        "BuiltinFunctionType",
+        "BuiltinMethodType",
+        "CapsuleType",
+        "CellType",
+        "ClassMethodDescriptorType",
+        "CodeType",
+        "CoroutineType",
+        "EllipsisType",
+        "FrameType",
+        "FunctionType",
+        "GeneratorType",
+        "GetSetDescriptorType",
+        "LambdaType",
+        "MappingProxyType",
+        "MemberDescriptorType",
+        "MethodDescriptorType",
+        "MethodType",
+        "MethodWrapperType",
+        "NoneType",
+        "NotImplementedType",
+        "TracebackType",
+        "UnionType",
+        "WrapperDescriptorType",
+    }
+)
+# The types no class can subclass, as code: Python 3.11 to 3.14 refuses each as a base, so an
+# exact test of one rejects no instance `isinstance` takes. The type of `None`, `...`,
+# `NotImplemented`, or a bool is one too (see `_fixed_type`).
+FIXED_TYPES = frozenset(
+    {
+        "bool",
+        "memoryview",
+        "range",
+        "slice",
+        *_FIXED_TYPES_MODULE_NAMES,
+        *(f"types.{name}" for name in _FIXED_TYPES_MODULE_NAMES),
+    }
+)
+
+
+def _type_of(node: ast.expr) -> ast.expr | None:
+    """The value whose type `type(value)` reads, in the builtin's form of one argument."""
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "type"
+        and len(node.args) == 1
+        and not isinstance(node.args[0], ast.Starred)
+        and not node.keywords
+    ):
+        return node.args[0]
+    return None
+
+
+def _fixed_type(node: ast.expr) -> bool:
+    """Whether an expression names a type no class can subclass: one of `FIXED_TYPES`, or the type
+    of `None`, `...`, `NotImplemented`, or a bool."""
+    named = _type_of(node)
+    if named is None:
+        return _chain(node) in FIXED_TYPES
+    if isinstance(named, ast.Constant):
+        return named.value is None or named.value is Ellipsis or isinstance(named.value, bool)
+    return isinstance(named, ast.Name) and named.id in {"Ellipsis", "NotImplemented"}
+
+
+# The forms of an expression that can name a type or hold types: a name, an attribute, an item,
+# or what a call returns, as `type(b)` does. A constant or a display is no type.
+_TYPE_FORMS = (ast.Name, ast.Attribute, ast.Subscript, ast.Call)
+
+
+def _a_type(node: ast.expr) -> bool:
+    """Whether what a value's type is compared with can be a type a class subclasses: a form that
+    can name a type, and not a type no class can subclass."""
+    return isinstance(node, _TYPE_FORMS) and not _fixed_type(node)
+
+
+def exact_type_test(node: ast.AST) -> tuple[ast.expr, list[ast.expr], ast.expr | None] | None:
+    """What a comparison that tests a value's exact type tests: the value, the types it compares
+    the value's type with that a class can subclass, and, for `in` an expression that holds them
+    rather than a listing written in place, that expression; None for any other comparison.
+
+    `type(x) is T` rejects an instance of a subclass of `T` that `isinstance(x, T)` takes, so such
+    an instance tells the code from a slip to `isinstance`, or from it. In the Action's field test,
+    `type(exc) in (ValueError, LookupError)` logged a `KeyError`, a subclass of `LookupError`, as
+    an error with its traceback where an exact one was a warning. A comparison with a constant or
+    with a type no class can subclass names no such instance (see `_fixed_type`), and a listing
+    with an element written with `*` names no types to quote.
+    """
+    if not isinstance(node, ast.Compare) or len(node.ops) != 1:
+        return None
+    operator, right = node.ops[0], node.comparators[0]
+    if isinstance(operator, (ast.In, ast.NotIn)):
+        subject = _type_of(node.left)
+        if subject is None:
+            return None
+        if not isinstance(right, (ast.Tuple, ast.List, ast.Set)):
+            return (subject, [], right) if isinstance(right, _TYPE_FORMS) else None
+        if any(isinstance(item, ast.Starred) for item in right.elts):
+            return None
+        types = [item for item in right.elts if _a_type(item)]
+        return (subject, types, None) if types else None
+    if not isinstance(operator, (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)):
+        return None
+    subject, other = _type_of(node.left), right
+    if subject is None:
+        subject, other = _type_of(right), node.left
+    if subject is None or not _a_type(other):
+        return None
+    return subject, [other], None
+
+
+# What `redact_text` leaves in place of a credential.
+_REDACTED = "[REDACTED]"
+
+
+def exact_type_parts(text: str) -> tuple[str, tuple[str, ...], str] | None:
+    """`exact_type_test` of a comparison's text, as `input_hints` records it: each part as code,
+    and the listing empty where the types are written in place. None for a text that is no longer
+    such a comparison, as a cut one is not, and for one redaction changed, since `[REDACTED]`
+    parses as a list its parts would quote. The text is parsed as any repository code is (see
+    `parse_python`)."""
+    if _REDACTED in text:
+        return None
+    try:
+        body = parse_python(text).body
+        found = (
+            exact_type_test(body[0].value)
+            if len(body) == 1 and isinstance(body[0], ast.Expr)
+            else None
+        )
+        if found is None:
+            return None
+        subject, types, listing = found
+        return (
+            ast.unparse(subject),
+            tuple(ast.unparse(item) for item in types),
+            "" if listing is None else ast.unparse(listing),
+        )
+    except (MemoryError, RecursionError, SyntaxError, TypeError, ValueError):
+        return None
+
+
 # The last names of the calls in `CALENDAR_CLOCKS`, which a call must end with to read the clock.
 _CLOCK_ATTRIBUTES = frozenset(clock.rpartition(".")[2] for clock in CALENDAR_CLOCKS)
 
@@ -1098,6 +1246,10 @@ def input_hints(
     any item passing gives the same result. The field test's turn whose claims carried a malformed
     route and then two valid ones, of which `if what['route'] is None and isinstance(route, dict)`
     keeps the first, was one. Its hint spans the `if`, up to what its body takes, or the call.
+
+    An exact type test compares `type(x)` with a type, or looks for it among types, that a class
+    can subclass (see `exact_type_test`): an instance of a subclass tells the code from a slip to
+    `isinstance`. Its hint spans the comparison.
     """
     visitor = FeatureVisitor(node)
     visitor.visit(node)
@@ -1150,6 +1302,8 @@ def hints_of(
     for conditions, at, last in nodes.firsts:
         parts = "\n".join(unparse_redacted(item, limits.MAX_EXIT_CHARS) for item in conditions)
         hint("first", parts, at, last)
+    for comparison in nodes.exacts:
+        hint("exact", comparison, comparison)
     found.sort(key=lambda item: (item[0], item[1]))
     return tuple(item for _, _, item in found[: limits.MAX_INPUT_HINTS])
 
@@ -2973,6 +3127,8 @@ class FeatureVisitor(ast.NodeVisitor):
                 self.hints.keyed[id(node.left)] = node.left
             elif isinstance(node.left, ast.Name):
                 self.hints.keyed_names.add(node.left.id)
+        if not self._lambdas and exact_type_test(node) is not None:
+            self.hints.exacts.append(node)
         operators = ",".join(type(item).__name__ for item in node.ops)
         self.comparisons.append((f"{unparse_redacted(node)} [{operators}]", node.lineno))
         self.probes["comparisons"].append(category_probe(node))

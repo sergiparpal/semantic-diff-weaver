@@ -31,7 +31,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 
 from .ast_diff import StructuralDelta
-from .ast_diff.extract import CUT_DIGEST
+from .ast_diff.extract import CUT_DIGEST, exact_type_parts
 from .ast_diff.types import (
     BARE_RAISE,
     CAUGHT_AGAIN,
@@ -695,7 +695,7 @@ def _exits(value: object) -> tuple[FunctionExit, ...]:
 
 
 # The kinds of what a changed code reads that calls for a discriminating input.
-_INPUT_KINDS = frozenset({"falsy", "none", "type", "key", "clock", "filter", "first"})
+_INPUT_KINDS = frozenset({"falsy", "none", "type", "key", "clock", "filter", "first", "exact"})
 
 
 def _inputs(value: object) -> tuple[tuple[str, str, int], ...]:
@@ -893,6 +893,12 @@ def _series(items: Sequence[str]) -> str:
     if len(items) <= 2:
         return " and ".join(items)
     return f"{', '.join(items[:-1])}, and {items[-1]}"
+
+
+def _either(items: Sequence[str]) -> str:
+    if len(items) <= 2:
+        return " or ".join(items)
+    return f"{', '.join(items[:-1])}, or {items[-1]}"
 
 
 def quotes(values: Sequence[str], total: int) -> str:
@@ -2595,7 +2601,8 @@ def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
     reads (see `Change.inputs`): the clock first, then the fields whose truth, being `None`, or
     type decides a test, then a key's parts, then a filter's conditions, each failed alone, then
     those of a selection the first item passing them wins, failed before two items pass them: on
-    the filter's phrase where it is the same filter."""
+    the filter's phrase where it is the same filter. Last, a value whose exact type a comparison
+    tests, as an instance of a subclass of the types it names."""
     phrases: list[str] = []
     clock = next((item for item in inputs if item[0] == "clock"), None)
     if clock is not None:
@@ -2614,9 +2621,7 @@ def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
         shown = [quote(text) for text in fields[:MAX_QUOTED_VALUES]]
         if more := len(fields) - len(shown):
             shown.append(f"{more} more")
-        joined = (
-            " or ".join(shown) if len(shown) <= 2 else f"{', '.join(shown[:-1])}, or {shown[-1]}"
-        )
+        joined = _either(shown)
         if kind == "none" and all(".get(" in text for text in fields):
             # A field read with `get` is `None` when the record lacks it too.
             ending = "is missing or `None`"
@@ -2647,6 +2652,24 @@ def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
         else:
             failing = parts[0] if len(parts) == 1 else f"one of {_series(parts)}"
             phrases.append(f"an item that fails {failing} before {tail}")
+    exact = next(
+        (
+            found
+            for kind, text, _ in inputs
+            if kind == "exact" and (found := exact_type_parts(text)) is not None
+        ),
+        None,
+    )
+    if exact is not None:
+        subject, types, listing = exact
+        if listing:
+            named = f"a type in {quote(listing)}"
+        else:
+            shown = [quote(text) for text in types[:MAX_QUOTED_VALUES]]
+            if more := len(types) - len(shown):
+                shown.append(f"{more} more")
+            named = _either(shown)
+        phrases.append(f"a case where {quote(subject)} is an instance of a subclass of {named}")
     return phrases
 
 
