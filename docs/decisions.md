@@ -553,6 +553,64 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Two items under one key, measured and left out (2026-12-07)
+
+The survey that led to the compound filter (2026-12-02) found a sixth shape, its last: code that
+gathers or counts items by a key, as `groups[key].append(item)`, `groups.setdefault(key, [])`,
+`counts[key] += 1`, `Counter(...)`, or `len({...})`. Two items with one key tell such code from a
+slip that keeps the last item, counts by another key, or keeps apart what it should join. In the
+Action's field test, claim-ledger's commit 32ab858 added `_by_configuration`, which groups turns by
+`record.read_config_baseline(root, t["session"])`, the configuration their session opened with.
+The note on what the analysis missed asked for two sessions with one configuration hash: the
+summary must gather their turns in one group and say they come from two sessions. No obligation
+named them. The shape was measured in two variants, each against a criterion written before it
+ran. Both failed, and neither was taken up.
+
+- **What was measured.** A hint for each statement of a function's own code that gathers or counts
+  by a key in a `for` loop whose item the key reads, its target or a name the body assigns from
+  it, and for each `Counter(...)` or `len({...})` of one generator. Left out were keys no two items
+  share, as the index `enumerate` yields, a number of `range`, a mapping's key from `.items()` or
+  `.keys()`, or a set's element, and a loop inside another whose keys come back on each outer
+  pass. Last among its inputs, the first scenario named "two items with the same `K`" or, where the
+  key is computed from one part `F` of an item, "two items with different `F` and the same `K`":
+  at `_by_configuration`, "two items with different `t['session']` and the same
+  `record.read_config_baseline(root, t['session'])`".
+- **Development cases.** Nothing changed in the 180 cases, and no benchmark measure or count
+  moved: 468 findings, 450 obligations, and 370 cards.
+- **Field replay.** In 7 of the 22 judged field analyses, 13 obligations named two items under one
+  key, the note's among them, and each asked for two items that can share their key. Some were
+  useful: `_patterns` counts the distinct commands its entries ran, which two runs of one command
+  tell from a count of entries, and `_departs` compares two `Counter`s, which two claims of one
+  type and verdict tell from a comparison of sets.
+- **Out of sample, the first variant.** After the tie input (below), whose phrases at large were
+  wrong about a quarter of the time, this criterion added a reading of them: every phrase at the
+  head of the 30 development repositories and the two field ones, of which at most a tenth could
+  ask for two items its loop never gives one key, or for the wrong two. 89 of 21,069 functions
+  gather or count so, and 19 of their phrases, about a fifth, did. Ten were a gather in a loop
+  inside another, whose keys meet across the outer one; two a container that moves with the item,
+  as a trie walked down; three a loop over a mapping's keys the exclusions missed, as `.lists()`;
+  two a phrase with a different `F` where only one `F` gives each key; one a literal tuple of
+  distinct names; one a `while` loop's index.
+- **Out of sample, the second variant.** Written from those 19, it named a group only where the
+  statement sits in one loop, a `for` loop, whose item its container does not read. It also left
+  out a loop over `.lists()`, over a literal of distinct constants, or over a mapping it looks each
+  key up in, and named no different `F` over a lookup. On the corpus it kept 12 of the 13, the
+  note's included; at the 32 heads none of its 64 phrases failed, and eight realistic ones of the
+  first variant went with the 19. Since it was built from those, its test was 12 other
+  repositories, fixed before any was cloned: kombu, trio, oauthlib, python-semver, python-dotenv,
+  sphinx, celery, jinja, aiohttp, mypy, pylint, and scrapy. Of their 27,232 functions, 71 gather
+  or count so, and 17 of the phrases, about a quarter, ask for two items that cannot share the key
+  or for the wrong two, each of a kind the variant was not built against. Seven are a `setdefault`
+  that fills in a default for names that come once, as scrapy's `Request.to_dict` over the class's
+  attribute names, where what collides is a key the dictionary already holds; three a loop over a
+  set made before it, or over `dir()`; five keys the domain keeps distinct, as the module names of
+  one build or the keyword names of one call; two keys that meet only across calls or runs.
+- **What would reopen it.** In the field the input was right every time; at large about a fifth
+  to a quarter of its phrases miss, and the rules written against one sample's failures met new
+  ones in the next. What tells them apart is what a key means, a default filled in or a name the
+  domain keeps unique, which the code's form does not show. Another variant would need its own
+  sample, fixed before it is written, as the second had.
+
 ## Two items that tie on an order's key, measured and left out (2026-12-07)
 
 The survey that led to the compound filter (2026-12-02) found a fifth shape: code that orders items

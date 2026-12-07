@@ -15,6 +15,13 @@
   analyses, two asked for a tie no two different items make, and about a quarter of its phrases
   over every function at the head of the 32 repositories would. It is left out. No code, schema,
   or behavior change.
+- **Evaluation:** `docs/decisions.md` also records the survey's sixth and last input, two items
+  that share the key code groups or counts them by, which failed its criteria in two variants. The
+  first changed 13 obligations on the 22 judged field analyses, each asking for two items that can
+  share a key, the note's among them, but about a fifth of its phrases over every function at the
+  head of the 32 repositories asked for two that cannot, or for the wrong two. The second, built
+  from those, did so for about a quarter of its phrases at the head of 12 repositories it had not
+  seen. It is left out. No code, schema, or behavior change.
 
 ## 0.35.0 - 2026-12-07
 
