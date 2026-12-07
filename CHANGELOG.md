@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.34.0 - 2026-12-07
+
+A finding whose changed code tests a value's exact type asks for an instance of a subclass, which
+`isinstance` would take.
+- **Exact types:** the first obligation of such a finding names, for instance, "a case where `exc`
+  is an instance of a subclass of `ValueError` or `LookupError`". A field note had asked for such
+  an exception.
+- **Skill evals:** the release's run passed all nine cases, for 1.99 USD.
+- **On the 180 development cases:** one obligation names an exact type test, and no finding, link,
+  candidate test, card, or benchmark measure changes.
+- **On the 22 judged field analyses, replayed:** 1 obligation names an exact type test, the note's,
+  and nothing else changes.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
 
 - **Obligations:** a finding whose changed code tests a value's exact type, comparing `type(x)`
   with a type or looking for it among types a class can subclass, now names in its first
