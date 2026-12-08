@@ -553,6 +553,68 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## The changes of 0.31.0 to 0.35.0, judged out of sample (2026-12-08)
+
+Releases 0.31.0 to 0.35.0 each shipped a change whose last criterion was out of sample, the next
+field judgment: a side-effect call's obligation written from the call that changed, one card for a
+symbol added or removed beside the change that holds its obligations (both 2026-12-05), and four
+inputs that tell code from a plausible slip, a compound filter's conditions and a selection's
+(2026-12-06), a value's exact type and a number compared with (2026-12-07). The Action's field test
+then analyzed no Python file after 2026-12-04, so the judgment was made on other repositories of
+the project's author, which no measure had read, against a criterion written before any of them was
+analyzed. Four of the five changes it could judge failed their criterion. What follows for each is
+decided apart, and recorded with it.
+
+- **The corpus.** Every commit on the first-parent line of `main` from 2026-11-20 to 2026-12-08
+  that changes Python, in burgess, adaptive-policy-compilation, mutation-study, distiller, and one
+  private repository: 161 commits, each analyzed from its first parent, deterministically, with
+  every release from 0.30.2 to 0.35.0. 143 analyses read a file, 15 none, and 3 commits exceeded
+  the diff limits.
+- **The items.** Each change's items are what changed between the release before it and its own:
+  30 side-effect obligations, 285 compound-filter clauses, 69 first-item clauses, 190 thresholds,
+  13 joined cards, and no exact-type clause. Nothing else differed between any two consecutive
+  releases, in any of the 143 analyses that read a file. Twelve of each kind were drawn with a
+  fixed seed, and the author judged the 60, each with a note: a clause useful, indifferent, or
+  misleading; a side-effect obligation's former and new text, shown side by side in an order drawn
+  at random, each useful or not; a joined card right, joining unrelated changes, or repeating
+  another card.
+- **The side-effect obligation holds.** The new text was useful for 12 of the 12 obligations and the
+  former template for 4, and no former text was useful where the new one was not. Each former text
+  judged not useful could not tell the change apart, most often because a test of it would pass on
+  the code before the change, where the call already happened. Each new one asks what the call now
+  writes, prints, or leaves, or what it is passed. Out of sample, 5 of the 30 obligations do not
+  keep the former Given, against a condition of the measure: a call that leaves the process falls
+  to the scenario for its arguments, which quotes that call alone.
+- **The threshold fails, with 2 of 12 misleading.** 10 were useful. In the two others the result
+  does not turn on the number named: in one, another condition decides the outcome on both sides of
+  it; in the other, the boundary that matters is the subject against another field.
+- **The compound filter fails, with 4 of 12 misleading.** 5 were useful, and 3 indifferent: filters
+  whose own tests already fail each condition alone. Three of the misleading ones ask for an item
+  that fails one condition alone where the conditions depend on each other: in mutation-study,
+  `cols and cols[0] == 'FAILED'` over a line split by tabs, where `cols` is never empty; in burgess,
+  a `has_span` that guards a call reading the span, and an empty `unsupported` that leaves
+  `waits(...)` false as well. The fourth names a filter whose effect the method does not return.
+- **The first item fails, with 8 of 12 misleading.** 3 were useful and 1 indifferent. Five of the
+  eight select by an equality on a key that valid data holds once, as burgess's `e.id == item_id`,
+  or `r.sha256_text == text_sha`, where `kg_source_add` refuses a second source with the same text:
+  two items that pass would be a duplicate the data cannot hold. Two are its tail on a compound
+  filter whose conditions depend on each other, and one loops over a pair of candidates, where one
+  failing before two passing cannot happen. Seven of the eight compare with `==`, and none of the
+  four others does.
+- **The joined card fails, with 4 of 12 joining unrelated changes.** 8 were right. In the four, the
+  shared obligation cannot see what the joined symbol does, and the join is `obligations._folded`'s,
+  made before the brief, through the symbols the call graph relates. In burgess's `evidence.py`, the
+  call graph takes the `super().__init__(...)` of `EvidenceError.__init__` and of
+  `_Extractor.__init__` each for a call to the other, so the two constructors joined; and
+  `CallGraph.users`, which reaches a symbol from any name that reads alike, counts the dataclass
+  `Copy` among `_Extractor`'s users, since its field `extractor` reads like it, so the parser and
+  its methods joined `Copy`. The other two are helpers whose work is a state change, a cache's
+  `_keep` and a method that picks the reads a log records: they return nothing, so they count as
+  weakly anchored and fold into a related symbol's obligation, which does not see that change.
+  Without the card, each of the four would again be a card that repeats another's obligation.
+- **The exact type stays open.** No change in the 143 analyses compares a value's exact type, so
+  its criterion still waits for the field.
+
 ## Two items under one key, measured and left out (2026-12-07)
 
 The survey that led to the compound filter (2026-12-02) found a sixth shape, its last: code that
