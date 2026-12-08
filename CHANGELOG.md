@@ -22,6 +22,14 @@
   head of the 32 repositories asked for two that cannot, or for the wrong two. The second, built
   from those, did so for about a quarter of its phrases at the head of 12 repositories it had not
   seen. It is left out. No code, schema, or behavior change.
+- **Evaluation:** `docs/decisions.md` records the out-of-sample judgment of the changes of 0.31.0
+  to 0.35.0, made on 143 analyses of other repositories of the project's author against a
+  criterion written before any was analyzed. A side-effect call's obligation written from the call
+  held: its new text was useful for 12 of the 12 judged, the former template for 4. Four changes
+  failed: the threshold, with 2 of 12 clauses misleading; the compound filter, with 4; the first
+  item, with 8; and the one card for a symbol beside the change that holds its obligations, with 4
+  of 12 joining unrelated changes. No change compared a value's exact type, so that criterion still
+  waits. What follows for each failed change is decided apart. No code, schema, or behavior change.
 
 ## 0.35.0 - 2026-12-07
 
