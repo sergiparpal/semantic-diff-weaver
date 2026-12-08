@@ -1,0 +1,161 @@
+"""A symbol added joins the card of the code that names it, and keeps its own where it leaves state
+that outlives the call.
+
+The out-of-sample judgment of 2026-12-08 read twelve cards that symbols added or removed joined,
+and four joined unrelated changes. In burgess, `EvidenceError.__init__` calls
+`super().__init__(...)`, which the call graph took for a call to the `__init__` of the HTML parser
+`_Extractor`, and the dataclass `Copy` has a field `extractor`, which reads like `_Extractor`: the
+parser and its methods joined both. And two helpers that return nothing but change state beyond the
+call, burgess's `_record_reads_after_write` and adaptive-policy-compilation's `Builder._keep`,
+joined obligations a test could pass while the helper did its own work wrong.
+"""
+
+from __future__ import annotations
+
+from semantic_diff_weaver.models import AnalysisResult
+from semantic_diff_weaver.renderer import render_markdown
+from semantic_diff_weaver.service import analyze
+
+
+def _analysis(repo_factory, old: str, new: str) -> AnalysisResult:
+    repo, base, head = repo_factory({"src/tools.py": old}, {"src/tools.py": new})
+    envelope = analyze(
+        {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "json"}
+    )
+    return AnalysisResult.model_validate(envelope)
+
+
+def _ids(result: AnalysisResult, symbol: str) -> set[str]:
+    return {item.id for item in result.behavior_changes if item.evidence[0].symbol == symbol}
+
+
+def _obligations(result: AnalysisResult, symbol: str) -> set[str]:
+    ids = _ids(result, symbol)
+    return {item.id for item in result.test_obligations if ids & set(item.behavior_change_ids)}
+
+
+def _card(result: AnalysisResult, symbol: str) -> str:
+    """The brief's card that names the finding on `symbol`."""
+    (behavior,) = _ids(result, symbol)
+    section = render_markdown(result).split("### Inferred behavior changes")[1].split("### ")[0]
+    (card,) = [
+        line for line in section.splitlines() if line.startswith("- **") and f"`{behavior}`" in line
+    ]
+    return card
+
+
+PARSER = (
+    "from dataclasses import dataclass\n"
+    "from html.parser import HTMLParser\n\n\n"
+    "class EvidenceError(Exception):\n"
+    "    def __init__(self, code, detail=''):\n"
+    "        super().__init__(f'{code}: {detail}' if detail else code)\n"
+    "        self.code = code\n\n\n"
+    "class _Extractor(HTMLParser):\n"
+    "    def __init__(self):\n"
+    "        super().__init__(convert_charrefs=True)\n"
+    "        self.parts = []\n\n"
+    "    def handle_data(self, data):\n"
+    "        self.parts.append(data)\n\n\n"
+    "def html_text(markup):\n"
+    "    parser = _Extractor()\n"
+    "    parser.feed(markup)\n"
+    "    return ' '.join(parser.parts)\n\n\n"
+    "@dataclass\n"
+    "class Copy:\n"
+    "    text: str\n"
+    "    extractor: str = ''\n"
+)
+
+
+def test_a_class_joins_neither_super_init_elsewhere_nor_a_field_that_reads_like_it(
+    repo_factory,
+) -> None:
+    result = _analysis(repo_factory, '"""Evidence."""\n', '"""Evidence."""\n' + PARSER)
+    parser = _obligations(result, "_Extractor") | _obligations(result, "_Extractor.__init__")
+    assert parser
+    assert not parser & _obligations(result, "EvidenceError.__init__")
+    assert not parser & _obligations(result, "Copy")
+    # The parser's methods share its obligation, which runs it through `html_text`.
+    assert _obligations(result, "_Extractor.handle_data") == _obligations(result, "_Extractor")
+    card = _card(result, "_Extractor")
+    for symbol in ("_Extractor.__init__", "_Extractor.handle_data"):
+        assert f"`{next(iter(_ids(result, symbol)))}`" in card
+    for symbol in ("EvidenceError.__init__", "Copy"):
+        assert f"`{next(iter(_ids(result, symbol)))}`" not in card
+
+
+BUILDER = (
+    "class Builder:\n"
+    "    def __init__(self, cap):\n"
+    "        self.cap = cap\n"
+    "        self._dec = {}\n\n"
+    "    def _keep(self, cache, key, value):\n"
+    "        if len(cache) >= self.cap:\n"
+    "            cache.clear()\n"
+    "        cache[key] = value\n\n"
+    "    def _decide(self, cells, out):\n"
+    "        for cell in cells:\n"
+    "            out[cell] = cell * 2\n\n"
+    "    def decisions(self, n):\n"
+    "        got = self._dec.get(n)\n"
+    "        if got is None:\n"
+    "            out = bytearray(n)\n"
+    "            self._decide(range(n), out)\n"
+    "            got = bytes(out)\n"
+    "            self._keep(self._dec, n, got)\n"
+    "        return got\n"
+)
+
+
+def test_a_helper_changing_a_cache_its_caller_holds_keeps_its_own_card(repo_factory) -> None:
+    result = _analysis(repo_factory, '"""Decisions."""\n', '"""Decisions."""\n' + BUILDER)
+    (keep,) = [
+        item
+        for item in result.test_obligations
+        if set(item.behavior_change_ids) == _ids(result, "Builder._keep")
+    ]
+    assert keep.title == "Exercise the new `Builder._keep` through `Builder.decisions`"
+    assert keep.then == (
+        "What `Builder._keep` leaves in `cache`, through `Builder.decisions`, is asserted"
+    )
+    assert _card(result, "Builder._keep") != _card(result, "Builder.decisions")
+    # The bytes its caller returns show what `_decide` writes in them.
+    assert _card(result, "Builder._decide") == _card(result, "Builder.decisions")
+
+
+def test_a_helper_changing_an_instance_of_a_class_there_before_keeps_its_own_card(
+    repo_factory,
+) -> None:
+    old = (
+        "class Engine:\n"
+        "    def __init__(self):\n"
+        "        self._seen = set()\n\n"
+        "    def write(self, items):\n"
+        "        return len(items)\n\n"
+        "    def _append(self, lines):\n"
+        "        return bool(lines)\n"
+    )
+    new = (
+        "class Engine:\n"
+        "    def __init__(self):\n"
+        "        self._seen = set()\n\n"
+        "    def write(self, items):\n"
+        "        self._record(items)\n"
+        "        return len(items)\n\n"
+        "    def _append(self, lines):\n"
+        "        return bool(lines)\n\n"
+        "    def _record(self, items):\n"
+        "        if items:\n"
+        "            self._seen.update(items)\n"
+    )
+    result = _analysis(repo_factory, old, new)
+    (record,) = [
+        item
+        for item in result.test_obligations
+        if set(item.behavior_change_ids) == _ids(result, "Engine._record")
+    ]
+    assert record.then == (
+        "What `Engine._record` leaves in `self._seen`, through `Engine.write`, is asserted"
+    )
+    assert _card(result, "Engine._record") != _card(result, "Engine.write")

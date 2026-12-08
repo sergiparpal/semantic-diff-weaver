@@ -72,6 +72,10 @@ MAX_EXIT_CONDITIONS = 4
 # it prints, at most `MAX_EXIT_CHARS` of it, and its path, beside how many there are (see
 # `extract.callable_exits`).
 MAX_FUNCTION_PRINTS = 12
+# How many of the statements a callable's own code changes its instance or a parameter's object in
+# place with its snapshot records, each with what it changes, at most `MAX_EXIT_CHARS` of it, and
+# its path, beside how many there are (see `extract.callable_exits`).
+MAX_LEFT_CHANGES = 6
 # How many of the reads of a callable's own code that call for a discriminating input its
 # snapshot records, and how many items of a value that lists cases an assignment's record keeps,
 # each at most `MAX_EXIT_CHARS` (see `extract.input_hints` and `extract.listed_items`).

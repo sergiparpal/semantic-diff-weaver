@@ -1475,6 +1475,19 @@ def compare_symbol(
                     if new.printed
                     else {}
                 ),
+                # And what it leaves changed on its instance or its parameters, on which path.
+                **(
+                    {
+                        "left": [
+                            [how, what, shown, [list(condition) for condition in conditions]]
+                            for how, what, shown, conditions in new.left
+                        ],
+                        "left_total": new.left_total,
+                        "left_parameters": [list(item) for item in new.left_parameters],
+                    }
+                    if new.left
+                    else {}
+                ),
             }
             if new.exits
             else {}

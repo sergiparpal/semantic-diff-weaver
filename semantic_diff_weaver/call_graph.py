@@ -650,6 +650,21 @@ class CallGraph:
         dataclass's field `extractor` only reads like a class `_Extractor`."""
         return self._spelling(node, called=False)
 
+    def handing_state(self, node: Node, slots: frozenset[str]) -> frozenset[Node]:
+        """Those of the code calling `node` (see `calling`) that hand it their own instance, or
+        what that holds, at one of `slots`, positions and keywords: `self._keep(self._dec, key,
+        got)` hands `_keep` the cache `self._dec` at `0`, and what `_keep` changes in it outlives
+        the call."""
+        name = node[1].rpartition(".")[2]
+        return frozenset(
+            user
+            for user in self.calling(node)
+            if any(
+                (name, slot) in self.modules[user[0]].symbols[user[1]].state_arguments
+                for slot in slots
+            )
+        )
+
     def _spelling(self, node: Node, *, called: bool) -> frozenset[Node]:
         owner, _, name = node[1].rpartition(".")
         # A method is reached as an attribute, never by its bare name; a function by either.
