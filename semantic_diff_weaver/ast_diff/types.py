@@ -306,6 +306,9 @@ class SymbolReferences:
     # The attributes a method reads on its own instance or class, `self.path`, which only its
     # class and the classes it inherits from define.
     own_attributes: frozenset[str] = frozenset()
+    # The attributes it reads through `super()`, `super().__init__`, which only the classes its
+    # class inherits from define: an `__init__` of another class in the module is not one.
+    super_attributes: frozenset[str] = frozenset()
     # A class's bases as written, each a name or an attribute chain: its instances inherit
     # their methods.
     bases: tuple[str, ...] = ()
@@ -316,11 +319,12 @@ class SymbolReferences:
     # unless it declares them `global`: a local `config` is no module's `config`.
     bound: frozenset[str] = frozenset()
     # Of those names and attributes, the ones its code calls: `f(...)`, `x.f(...)`, and, for a
-    # method, `self.f(...)`. A name it only hands on, `register(f)`, runs where whatever it is
-    # handed to calls it, which need not be this code.
+    # method, `self.f(...)` and `super().f(...)`. A name it only hands on, `register(f)`, runs
+    # where whatever it is handed to calls it, which need not be this code.
     called_names: frozenset[str] = frozenset()
     called_attributes: frozenset[str] = frozenset()
     called_own_attributes: frozenset[str] = frozenset()
+    called_super_attributes: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)

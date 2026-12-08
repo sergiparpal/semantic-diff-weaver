@@ -3644,6 +3644,13 @@ _REFERENCE_NODES = frozenset(
 _NONE: frozenset[str] = frozenset()
 
 
+def _is_super(node: ast.AST) -> bool:
+    """Whether an expression calls `super`, as `super().__init__` does."""
+    if not isinstance(node, ast.Call):
+        return False
+    return isinstance(node.func, ast.Name) and node.func.id == "super"
+
+
 def symbol_references(node: ast.AST, kind: str) -> SymbolReferences:
     """What a symbol's code uses — every name and attribute, called or not — and its chains, and
     which of those names and attributes it calls."""
@@ -3651,11 +3658,13 @@ def symbol_references(node: ast.AST, kind: str) -> SymbolReferences:
     dotted: set[str] = set()
     attributes: set[str] = set()
     own_attributes: set[str] = set()
+    super_attributes: set[str] = set()
     bound: set[str] = set()
     declared: set[str] = set()
     called_names: set[str] = set()
     called_attributes: set[str] = set()
     called_own_attributes: set[str] = set()
+    called_super_attributes: set[str] = set()
     receiver = _receiver(node, kind)
     for child in ast.walk(node):
         if type(child) not in _REFERENCE_NODES:
@@ -3667,6 +3676,8 @@ def symbol_references(node: ast.AST, kind: str) -> SymbolReferences:
         elif isinstance(child, ast.Attribute):
             if isinstance(child.value, ast.Name) and child.value.id == receiver:
                 own_attributes.add(child.attr)
+            elif _is_super(child.value):
+                super_attributes.add(child.attr)
             else:
                 attributes.add(child.attr)
             if chain := _dotted(child):
@@ -3684,6 +3695,8 @@ def symbol_references(node: ast.AST, kind: str) -> SymbolReferences:
             elif isinstance(function, ast.Attribute):
                 if isinstance(function.value, ast.Name) and function.value.id == receiver:
                     called_own_attributes.add(function.attr)
+                elif _is_super(function.value):
+                    called_super_attributes.add(function.attr)
                 else:
                     called_attributes.add(function.attr)
     returns = getattr(node, "returns", None)
@@ -3694,12 +3707,16 @@ def symbol_references(node: ast.AST, kind: str) -> SymbolReferences:
         dotted=frozenset(dotted),
         attributes=frozenset(attributes),
         own_attributes=frozenset(own_attributes),
+        super_attributes=frozenset(super_attributes) if super_attributes else _NONE,
         bases=_bases(node) if isinstance(node, ast.ClassDef) else (),
         returns=_written_names(returns) if isinstance(returns, ast.expr) else frozenset(),
         bound=frozenset(bound - declared),
         called_names=frozenset(called_names) if called_names else _NONE,
         called_attributes=frozenset(called_attributes) if called_attributes else _NONE,
         called_own_attributes=frozenset(called_own_attributes) if called_own_attributes else _NONE,
+        called_super_attributes=(
+            frozenset(called_super_attributes) if called_super_attributes else _NONE
+        ),
     )
 
 

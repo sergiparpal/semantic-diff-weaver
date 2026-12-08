@@ -2532,8 +2532,9 @@ class Context:
     # The symbols whose code calls the symbol the finding adds.
     callers: tuple[str, ...] = ()
     # The findings' symbols, as (path, symbol), whose obligation speaks for this one when its
-    # own would say little: the code calling a private symbol it adds, the code that stopped
-    # calling one it removes, and the other symbols of its class.
+    # own would say little: the code naming a private symbol it adds as it is (see
+    # `CallGraph.naming`), the code that stopped calling one it removes, and the other symbols of
+    # its class.
     related: tuple[tuple[str, str], ...] = ()
     # For a function that changed only as the functions nested in it did, those of them whose
     # findings are in its category, in its module: they say what changed, and a test reaches
@@ -3000,7 +3001,11 @@ def contexts_of(
             # candidate tests but no such claim.
             calling = graph.calling((path, symbol))
             callers = tuple(dict.fromkeys(node[1] for node in users if node in calling))
-            related.extend(users)
+            # And the code whose finding speaks for it names it, calling it or handing it on: a
+            # dataclass's field `extractor` that reads like a class `_Extractor` says nothing of
+            # what `_Extractor` does.
+            naming = graph.naming((path, symbol))
+            related.extend(node for node in users if node in naming)
         if kind == "symbol_removed":
             owner, _, name = symbol.rpartition(".")
             # A removed constructor was called by its class's name.

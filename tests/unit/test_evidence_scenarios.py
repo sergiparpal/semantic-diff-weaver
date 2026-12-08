@@ -1503,9 +1503,10 @@ class _Graph:
 
     incomplete = False
 
-    def __init__(self, readers=None, users=None) -> None:
+    def __init__(self, readers=None, users=None, naming=None) -> None:
         self._readers = readers or {}
         self._users = users or {}
+        self._naming = naming
 
     def readers(self, path: str, variable: str):
         return frozenset(self._readers.get((path, variable), ()))
@@ -1515,6 +1516,11 @@ class _Graph:
 
     def calling(self, node):
         return self.users(node)
+
+    def naming(self, node):
+        if self._naming is None:
+            return self.users(node)
+        return frozenset(self._naming.get(node, ()))
 
 
 def test_the_context_of_a_finding_names_its_readers_callers_and_related_symbols() -> None:
@@ -1558,6 +1564,23 @@ def test_the_context_of_a_finding_names_its_readers_callers_and_related_symbols(
     assert "bc-003" not in contexts
     # Without a call graph, nothing is known to call it.
     assert contexts_of([helper], changes, None) == {}
+
+
+def test_code_whose_names_only_read_like_an_added_symbol_is_not_related_to_it() -> None:
+    """burgess's `Copy` dataclass has a field `extractor`, which reads like the class `_Extractor`
+    it adds: `users` reaches `_Extractor` from it, and the class joined `Copy`'s obligation.
+    Only the code naming it as it is, `html_text` making one, speaks for it."""
+    extractor = _evidence_behavior(1, BehaviorCategory.UNKNOWN, "symbol_added", symbol="_Extractor")
+    copy = _evidence_behavior(2, BehaviorCategory.UNKNOWN, "symbol_added", symbol="Copy")
+    html_text = _evidence_behavior(3, BehaviorCategory.UNKNOWN, "symbol_added", symbol="html_text")
+    changes = {f"ev-00{index}": Change(kind="symbol_added") for index in (1, 2, 3)}
+    node = ("m.py", "_Extractor")
+    graph = _Graph(
+        users={node: {("m.py", "Copy"), ("m.py", "html_text")}},
+        naming={node: {("m.py", "html_text")}},
+    )
+    contexts = contexts_of([extractor, copy, html_text], changes, graph)  # type: ignore[arg-type]
+    assert contexts["bc-001"].related == (("m.py", "html_text"),)
 
 
 def test_a_private_helper_joins_the_obligation_of_the_code_that_calls_it() -> None:
