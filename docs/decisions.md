@@ -587,13 +587,15 @@ decided apart, and recorded with it.
   to the scenario for its arguments, which quotes that call alone.
 - **The threshold fails, with 2 of 12 misleading.** 10 were useful. In the two others the result
   does not turn on the number named: in one, another condition decides the outcome on both sides of
-  it; in the other, the boundary that matters is the subject against another field.
+  it; in the other, the boundary that matters is the subject against another field. The threshold
+  is removed, as its entry below records.
 - **The compound filter fails, with 4 of 12 misleading.** 5 were useful, and 3 indifferent: filters
   whose own tests already fail each condition alone. Three of the misleading ones ask for an item
   that fails one condition alone where the conditions depend on each other: in mutation-study,
   `cols and cols[0] == 'FAILED'` over a line split by tabs, where `cols` is never empty; in burgess,
   a `has_span` that guards a call reading the span, and an empty `unsupported` that leaves
   `waits(...)` false as well. The fourth names a filter whose effect the method does not return.
+  The filter is removed, as its entry below records.
 - **The first item fails, with 8 of 12 misleading.** 3 were useful and 1 indifferent. Five of the
   eight select by an equality on a key that valid data holds once, as burgess's `e.id == item_id`,
   or `r.sha256_text == text_sha`, where `kg_source_add` refuses a second source with the same text:
@@ -769,6 +771,14 @@ values just below, at, and above each; the obligation asked only for each outcom
   reach the comparison; of the 1,238 thresholds at those heads, 2 stand behind such a guard.
 - **Fitted to this note.** The shape came from the survey this note led to, so the next field
   judgments are the first unseen test.
+- **Removed (2026-12-08).** Judged out of sample on the author's other repositories (see "The
+  changes of 0.31.0 to 0.35.0, judged out of sample"), 10 of 12 thresholds were useful and 2
+  misled: in one, another condition decides the outcome on both sides of the number named; in the
+  other, the boundary that matters is the value against another field. The criterion allowed no
+  misleading clause, so a threshold is no hint any more, and the ten useful clauses go with the
+  two. The obligations read as before it; the compound filter's entry, removed with it, records
+  what that changes. A variant that reads what decides the outcome around the comparison would
+  need items not yet judged.
 
 ## A value's exact type, tested with an instance of a subclass (2026-12-07)
 
@@ -949,6 +959,18 @@ one condition of a compound filter, which the change's own tests lacked:
   `install`'s note asked.
 - **Fitted to these notes.** The shape came from the survey these notes led to, so the next field
   judgments are the first unseen test.
+- **Removed (2026-12-08).** Judged out of sample on the author's other repositories (see "The
+  changes of 0.31.0 to 0.35.0, judged out of sample"), 4 of 12 clauses misled, three where the
+  conditions depend on each other, so that an item cannot fail one of them alone, as in
+  `cols and cols[0] == 'FAILED'` over a line split by tabs, where `cols` is never empty. The
+  criterion failed, so a compound filter is no hint any more, and the obligations read as before
+  it. A hint keeps its last line, which the exact type test uses. Removed with the threshold,
+  which failed the same judgment, it leaves the 143 analyses of that judgment as 0.31.0 wrote
+  them: the 430 obligations the two had changed, 285 by the filter and 190 by the threshold, 45
+  by both, lose their phrase, and nothing else changes. On the 180 development cases and the 22
+  judged field analyses, the 3 and the 16 obligations they changed read as before them, and
+  nothing else differs from 0.31.0 but the exact type test's own clause, once in each. A variant
+  that leaves out a condition guarding the next would need items not yet judged.
 
 ## The selection's order, measured against real red runs (2026-12-06)
 

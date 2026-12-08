@@ -960,9 +960,8 @@ class HintNodes:
     visit meets it: a walk of its own over every body slowed the full-service timing fixture by a
     tenth. The tests whose truth decides a branch, the calls that read the calendar clock, the
     tuples the code keys something by, the names it keys something by, the assignments of a tuple,
-    the tuples it returns, the conditions of each compound filter, the comparisons that test a
-    value's exact type, and each pair of a comparison that orders a value against a number written
-    as a literal, with that comparison. Code in a lambda is code of its own."""
+    the tuples it returns, and the comparisons that test a value's exact type. Code in a lambda is
+    code of its own."""
 
     tests: list[ast.expr] = field(default_factory=list)
     clocks: list[ast.Call] = field(default_factory=list)
@@ -970,32 +969,7 @@ class HintNodes:
     keyed_names: set[str] = field(default_factory=set)
     assigned: list[tuple[list[ast.expr], ast.Tuple]] = field(default_factory=list)
     returned: list[ast.Tuple] = field(default_factory=list)
-    filters: list[list[ast.expr]] = field(default_factory=list)
     exacts: list[ast.Compare] = field(default_factory=list)
-    thresholds: list[tuple[ast.Compare, ast.Compare]] = field(default_factory=list)
-
-
-def _conjuncts(test: ast.expr) -> list[ast.expr]:
-    """The conditions an `and` joins, those of an `and` inside it too; the test itself for any
-    other test."""
-    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
-        return [part for value in test.values for part in _conjuncts(value)]
-    return [test]
-
-
-def _selects(body: list[ast.stmt]) -> bool:
-    """Whether the body of an `if` in a loop keeps the item, with `.append` or `.add`, returns,
-    yields, or skips to the next: the `if` filters the items the loop goes through."""
-    return any(
-        isinstance(node, (ast.Return, ast.Yield, ast.Continue))
-        or (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in {"append", "add"}
-        )
-        for statement in body
-        for node in ast.walk(statement)
-    )
 
 
 # The types of the `types` module no class can subclass, written as its attributes or bare.
@@ -1144,94 +1118,6 @@ def exact_type_parts(text: str) -> tuple[str, tuple[str, ...], str] | None:
         return None
 
 
-# The operators that order two values, each of which turns at some value of either side.
-_ORDERINGS = (ast.Lt, ast.LtE, ast.Gt, ast.GtE)
-
-
-def _number_literal(node: ast.expr) -> bool:
-    """Whether an expression is a number written as a literal: an int or a float, not a bool, `-`
-    of one, or `+` or `*` of two, as `48 * 60`. Read without recursion and without computing it,
-    since the code is the repository's."""
-    pending = [node]
-    while pending:
-        item = pending.pop()
-        if isinstance(item, ast.UnaryOp) and isinstance(item.op, ast.USub):
-            pending.append(item.operand)
-        elif isinstance(item, ast.BinOp) and isinstance(item.op, (ast.Add, ast.Mult)):
-            pending.extend((item.left, item.right))
-        elif not (
-            isinstance(item, ast.Constant)
-            and isinstance(item.value, (int, float))
-            and not isinstance(item.value, bool)
-        ):
-            return False
-    return True
-
-
-def threshold_pairs(node: ast.Compare) -> list[ast.Compare]:
-    """Each pair of a comparison that orders a value against a number written as a literal, as a
-    comparison of its own: `x < 10` of `0 <= x < 10` too, and the comparison itself where it is
-    one pair. A side that is a constant of another kind, or a number too, orders no value."""
-    if not any(isinstance(operator, _ORDERINGS) for operator in node.ops):
-        return []
-    sides = [node.left, *node.comparators]
-    pairs: list[ast.Compare] = []
-    for index, operator in enumerate(node.ops):
-        if not isinstance(operator, _ORDERINGS):
-            continue
-        left, right = sides[index], sides[index + 1]
-        number_left, number_right = _number_literal(left), _number_literal(right)
-        if number_left == number_right or isinstance(right if number_left else left, ast.Constant):
-            continue
-        pairs.append(
-            node
-            if len(node.ops) == 1
-            else ast.Compare(left=left, ops=[operator], comparators=[right])
-        )
-    return pairs
-
-
-def _number_value(node: ast.expr) -> float:
-    """The value of a number written as a literal (see `_number_literal`)."""
-    if isinstance(node, ast.UnaryOp):
-        return -_number_value(node.operand)
-    if isinstance(node, ast.BinOp):
-        left, right = _number_value(node.left), _number_value(node.right)
-        return left + right if isinstance(node.op, ast.Add) else left * right
-    return float(ast.literal_eval(node))
-
-
-def threshold_parts(text: str) -> tuple[str, str, float, bool] | None:
-    """A threshold's text as `input_hints` records it, read back: the value it orders, and the
-    number, each as code, the number's value, and whether the comparison turns between the number
-    and just above it rather than just below it (`x <= 5` and `x > 5` above, `x < 5` and `x >= 5`
-    below). None for a text that is no longer one pair ordering a value against a number, and for
-    one redaction changed. None too for a text as long as `MAX_EXIT_CHARS`, which the hint may have
-    cut: `x < 1000` cut after `x < 10` still reads as a threshold, at another number. Below that
-    length its number is small to compute."""
-    if _REDACTED in text or len(text) >= limits.MAX_EXIT_CHARS:
-        return None
-    try:
-        body = parse_python(text).body
-        if not (
-            len(body) == 1
-            and isinstance(body[0], ast.Expr)
-            and isinstance(body[0].value, ast.Compare)
-            and len(body[0].value.ops) == 1
-            and threshold_pairs(body[0].value)
-        ):
-            return None
-        pair = body[0].value
-        operator, right = pair.ops[0], pair.comparators[0]
-        if _number_literal(right):
-            above = isinstance(operator, (ast.LtE, ast.Gt))
-            return ast.unparse(pair.left), ast.unparse(right), _number_value(right), above
-        above = isinstance(operator, (ast.Lt, ast.GtE))
-        return ast.unparse(right), ast.unparse(pair.left), _number_value(pair.left), above
-    except (MemoryError, RecursionError, SyntaxError, TypeError, ValueError):
-        return None
-
-
 # The last names of the calls in `CALENDAR_CLOCKS`, which a call must end with to read the clock.
 _CLOCK_ATTRIBUTES = frozenset(clock.rpartition(".")[2] for clock in CALENDAR_CLOCKS)
 
@@ -1248,29 +1134,17 @@ def input_hints(
     own tests did not cover: a turn of 0 seconds that `if t['seconds']` dropped; a commit whose
     `turn_number` was missing, which `not isinstance(e.record.get('turn_number'), int)` let
     through; two sessions with the same turn number, which `(row.get('session'),
-    row.get('turn_number'))` tells apart; a meal registered as midnight passed between two reads of
-    `date.today()`; and a plugin listing that mixes other plugins, scopes, and projects, each entry
-    failing one condition of `isinstance(entry, dict) and entry.get('id') == PLUGIN and ...`.
+    row.get('turn_number'))` tells apart; and a meal registered as midnight passed between two
+    reads of `date.today()`.
 
     A tuple keys something when it is a subscript's index, a set's element, a dict
     comprehension's key, what an `in` test looks for, a name the code uses so, or what a function
     returns that `makers` names (see `key_makers`). `makers` may be a callable that finds them,
     called only for a function that returns a tuple of one record's fields.
 
-    A filter is a comprehension's condition of two or more parts, its `if`s or the operands of an
-    `and`, or the `and` of two or more conditions that an `if` directly in a loop's body tests,
-    where the `if` keeps the item, returns, yields, or skips to the next (see `_selects`). Its hint
-    spans the lines of its conditions, since one added on a line of its own changes the filter.
-
     An exact type test compares `type(x)` with a type, or looks for it among types, that a class
     can subclass (see `exact_type_test`): an instance of a subclass tells the code from a slip to
     `isinstance`. Its hint spans the comparison.
-
-    A threshold orders a value against a number written as a literal, `minutes < 120` (see
-    `threshold_pairs`): the value at the number and next to it on the other side tell the code
-    from a slip of `<` for `<=` or of the number by one, as the field test's `ago` called for at
-    60 seconds, 2 hours, and 48 hours. Its hint spans the comparison. The thresholds are capped
-    apart, since many functions compare numbers so and would push out every other hint.
     """
     visitor = FeatureVisitor(node)
     visitor.visit(node)
@@ -1294,9 +1168,9 @@ def hints_of(
         keyed.update((id(item), item) for item in returned)
     found: list[tuple[int, int, InputHint]] = []
 
-    def hint(kind: str, shown: ast.AST | str, at: ast.expr, last: int | None = None) -> None:
+    def hint(kind: str, shown: ast.AST | str, at: ast.expr) -> None:
         text = shown if isinstance(shown, str) else unparse_redacted(shown, limits.MAX_EXIT_CHARS)
-        end = last if last is not None else (at.end_lineno or at.lineno)
+        end = at.end_lineno or at.lineno
         found.append((at.lineno, at.col_offset, (kind, text, at.lineno, end)))
 
     for call in nodes.clocks:
@@ -1312,20 +1186,10 @@ def hints_of(
         if fields:
             parts = "\n".join(unparse_redacted(item, limits.MAX_EXIT_CHARS) for item in fields)
             hint("key", parts, tuple_node)
-    for conditions in nodes.filters:
-        parts = "\n".join(unparse_redacted(item, limits.MAX_EXIT_CHARS) for item in conditions)
-        last = max(item.end_lineno or item.lineno for item in conditions)
-        hint("filter", parts, conditions[0], last)
     for comparison in nodes.exacts:
         hint("exact", comparison, comparison)
     found.sort(key=lambda item: (item[0], item[1]))
-    kept = [item for _, _, item in found[: limits.MAX_INPUT_HINTS]]
-    # Many functions compare numbers so: capped apart, the thresholds push out no other hint.
-    found.clear()
-    for pair, comparison in nodes.thresholds:
-        hint("threshold", pair, comparison)
-    found.sort(key=lambda item: (item[0], item[1]))
-    return (*kept, *(item for _, _, item in found[: limits.MAX_INPUT_HINTS]))
+    return tuple(item for _, _, item in found[: limits.MAX_INPUT_HINTS])
 
 
 TYPING_MODULES = frozenset({"typing", "typing_extensions"})
@@ -3084,9 +2948,6 @@ class FeatureVisitor(ast.NodeVisitor):
     def visit_comprehension(self, node: ast.comprehension) -> None:
         if not self._lambdas:
             self.hints.tests.extend(node.ifs)
-            conditions = [part for test in node.ifs for part in _conjuncts(test)]
-            if len(conditions) >= 2:
-                self.hints.filters.append(conditions)
         self._bind(node.target)
         self.generic_visit(node)
 
@@ -3147,8 +3008,6 @@ class FeatureVisitor(ast.NodeVisitor):
                 self.hints.keyed_names.add(node.left.id)
         if not self._lambdas and exact_type_test(node) is not None:
             self.hints.exacts.append(node)
-        if not self._lambdas:
-            self.hints.thresholds.extend((pair, node) for pair in threshold_pairs(node))
         operators = ",".join(type(item).__name__ for item in node.ops)
         self.comparisons.append((f"{unparse_redacted(node)} [{operators}]", node.lineno))
         self.probes["comparisons"].append(category_probe(node))
@@ -3276,20 +3135,7 @@ class FeatureVisitor(ast.NodeVisitor):
         self.loops.append((label, lineno))
         self.probes["loops"].append(category_probe(*nodes))
 
-    def _record_filters(self, body: list[ast.stmt]) -> None:
-        """Keep the conditions of each `if` of a loop's own body that tests an `and` and filters
-        the items the loop goes through (see `_selects`)."""
-        for statement in body:
-            if (
-                isinstance(statement, ast.If)
-                and isinstance(statement.test, ast.BoolOp)
-                and isinstance(statement.test.op, ast.And)
-                and _selects(statement.body)
-            ):
-                self.hints.filters.append(_conjuncts(statement.test))
-
     def visit_For(self, node: ast.For) -> None:
-        self._record_filters(node.body)
         self._record_loop(
             f"for {unparse_redacted(node.target, 100)} in {unparse_redacted(node.iter, 250)}",
             node.lineno,
@@ -3300,7 +3146,6 @@ class FeatureVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
-        self._record_filters(node.body)
         self._record_loop(
             f"async for {unparse_redacted(node.target, 100)} in {unparse_redacted(node.iter, 250)}",
             node.lineno,
