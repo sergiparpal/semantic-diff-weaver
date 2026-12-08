@@ -24,10 +24,7 @@ FunctionPrint = tuple[str, ExitPath]
 # the fields of one record a tuple keys something by, each a line of the text; `clock`, a read of
 # the calendar's date or time, `date.today()`; `filter`, the conditions of a compound filter,
 # each a line of the text, `[t for t in rows if t.open and t.owner == me]`, where an item failing
-# only one of them tells the code from a slip that drops or flips it; `first`, the conditions of
-# a selection the first item passing them wins, each a line of the text,
-# `next(t for t in rows if t.open)`, where an item failing them before two that pass them tells
-# the code from a slip that keeps the last or stops at the first item; `exact`, a comparison that
+# only one of them tells the code from a slip that drops or flips it; `exact`, a comparison that
 # tests a value's exact type, `type(exc) in (ValueError, LookupError)`, where an instance of a
 # subclass tells the code from a slip to `isinstance`; and `threshold`, a comparison that orders a
 # value against a number written as a literal, `minutes < 120`, where the value at the number and
