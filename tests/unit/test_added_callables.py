@@ -369,9 +369,7 @@ def test_an_added_function_s_obligation_lists_each_outcome_on_its_branch() -> No
             "Assert each outcome of the new `check`",
             "`check` is new: `(x)`; it raises `ValueError(x)` when `x < 0`, or returns `None` "
             "otherwise",
-            # `0` returns and `-1` raises: the inputs that tell `x < 0` from `x <= 0`.
-            "`check` is called once for each outcome, including a case where `x` is exactly `0`, "
-            "and one where it is just below `0`",
+            "`check` is called once for each outcome",
             id="a-raise-or-none",
         ),
         pytest.param(

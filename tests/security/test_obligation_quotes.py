@@ -198,32 +198,3 @@ def test_a_credential_in_an_exact_type_test_is_never_read_as_a_type_or_a_value(
     assert not any("subclass" in text for text in texts), texts
     assert not any(secret in text for text in texts)
     assert secret not in envelope["markdown"]
-
-
-def test_a_credential_in_a_threshold_is_never_named_as_the_value_it_orders(repo_factory) -> None:
-    secret = f"ghp_{'a' * 36}"
-    old = {"api.py": "def kind(value):\n    return value\n"}
-    new = {
-        "api.py": (
-            "def kind(value):\n    return value\n\n\n"
-            f"def held({secret}, value):\n    return {secret} > 1 or value < 5\n"
-        )
-    }
-    repo, base, head = repo_factory(old, new)
-    envelope = analyze(
-        {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "both"}
-    )
-    texts = [
-        text
-        for item in envelope["analysis"]["test_obligations"]
-        for text in (item["title"], item["given"], item["when"], item["then"])
-    ]
-    # The first comparison is quoted redacted, and redaction's `[REDACTED]`, which parses as a
-    # list, is never named as the value a threshold orders: the next threshold is.
-    assert any("[REDACTED]" in text for text in texts), texts
-    assert not any("`[REDACTED]` is exactly" in text for text in texts), texts
-    assert any(
-        "`value` is exactly `5`, and one where it is just below `5`" in text for text in texts
-    ), texts
-    assert not any(secret in text for text in texts)
-    assert secret not in envelope["markdown"]

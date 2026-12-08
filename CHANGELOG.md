@@ -10,6 +10,15 @@
   asked to be `None`. On the 143 analyses of that judgment, the 69 obligations it had changed lose
   the clause and nothing else changes; the 180 development cases do not change, and on the 22
   judged field analyses the 4 it changed read as before. No schema change.
+- **Obligations:** a finding's first obligation no longer asks for an item that fails only one
+  condition of a compound filter, which 0.32.0 added, nor, for a new function, for a value at
+  each number it compares with and next to it, which 0.35.0 added. Judged on the author's other
+  repositories, 4 of 12 filter clauses misled, most where the conditions depend on each other and
+  an item cannot fail one alone, and 2 of 12 thresholds, where the outcome does not turn on the
+  number named. Their obligations read as before them. On the 143 analyses of that judgment, the
+  430 obligations they had changed read as 0.31.0 wrote them and nothing else changes; on the 180
+  development cases and the 22 judged field analyses, the 3 and 16 they changed read as before.
+  No schema change.
 - **Tests:** a Claude Code skill eval grader failed a right answer in the 0.35.0 run, and now
   passes it. In `triggers-in-spanish`, the pattern of `says-five-is-now-allowed` took a word of
   permitting, accepting, admitting, or passing only after "exactamente 5", and missed "ahora se
