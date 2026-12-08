@@ -6,8 +6,7 @@ they missed was such an input: a turn of 0 seconds that `if t['seconds']` droppe
 with one turn number, which `(row.get('session'), row.get('turn_number'))` tells apart; a meal
 registered as midnight passed between two reads of `date.today()`; the labels a new `LABELS`
 tuple holds, each a case its readers handle; a plugin listing that mixes other plugins, scopes,
-and projects, each entry failing one condition of the filter that picks the installed one; a turn
-whose claims carried a malformed route and then two valid ones, of which the first is kept; and a
+and projects, each entry failing one condition of the filter that picks the installed one; a
 `KeyError`, which `type(exc) in (ValueError, LookupError)` logs as an error where an exact
 `LookupError` is a warning; and the limits of `ago`, 60 seconds, 2 hours, and 48 hours, each at
 and just below.
@@ -281,7 +280,6 @@ def test_inputs_and_gained_items_out_of_shape_are_dropped() -> None:
         ]
     ) == (("falsy", "t['x']", 0), ("clock", "date.today()", 2))
     assert _inputs([["filter", "a\nb"]]) == (("filter", "a\nb", 0),)
-    assert _inputs([["first", "a"]]) == (("first", "a", 0),)
     assert _inputs([["exact", "type(x) is int"]]) == (("exact", "type(x) is int", 0),)
     assert _gained("junk") == ()
     assert _gained(
@@ -333,46 +331,6 @@ def test_inputs_and_gained_items_out_of_shape_are_dropped() -> None:
             ],
         ),
         (
-            [("first", "e.id == x", 0)],
-            ["an item that fails `e.id == x` before two that pass it, the first of which must win"],
-        ),
-        (
-            [("first", "a\nb", 0)],
-            [
-                "an item that fails one of `a` and `b` before two that pass both, the first of "
-                "which must win"
-            ],
-        ),
-        (
-            [("first", "a\nb\nc", 0)],
-            [
-                "an item that fails one of `a`, `b`, and `c` before two that pass them all, the "
-                "first of which must win"
-            ],
-        ),
-        (
-            [("filter", "a\nb", 0), ("first", "a\nb", 0)],
-            [
-                "an item that fails only `a`, and one that fails only `b`, before two that pass "
-                "both, the first of which must win"
-            ],
-        ),
-        (
-            [("first", "a\nb\nc", 0), ("filter", "a\nb\nc", 0)],
-            [
-                "for each of `a`, `b`, and `c`, an item that fails only that condition, before "
-                "two that pass them all, the first of which must win"
-            ],
-        ),
-        (
-            [("filter", "a\nb", 0), ("first", "c", 0), ("none", "x['k']", 0)],
-            [
-                "a case where `x['k']` is `None`",
-                "an item that fails only `a`, and one that fails only `b`",
-                "an item that fails `c` before two that pass it, the first of which must win",
-            ],
-        ),
-        (
             [("exact", "type(exc) in (ValueError, LookupError)", 0)],
             ["a case where `exc` is an instance of a subclass of `ValueError` or `LookupError`"],
         ),
@@ -390,10 +348,10 @@ def test_inputs_and_gained_items_out_of_shape_are_dropped() -> None:
             ["a case where `y` is an instance of a subclass of `int`"],
         ),
         (
-            [("exact", "type(y) is int", 0), ("first", "c", 0), ("none", "x['k']", 0)],
+            [("exact", "type(y) is int", 0), ("filter", "a\nb", 0), ("none", "x['k']", 0)],
             [
                 "a case where `x['k']` is `None`",
-                "an item that fails `c` before two that pass it, the first of which must win",
+                "an item that fails only `a`, and one that fails only `b`",
                 "a case where `y` is an instance of a subclass of `int`",
             ],
         ),
@@ -727,8 +685,7 @@ FILTER = "e.id == wanted\nnot e.active"
 )
 def test_a_compound_filter_s_conditions_are_a_hint(source: str) -> None:
     hints = input_hints(_any_function(source))
-    # A loop that returns the first item passing the filter is also a selection, a hint of its own.
-    assert [(kind, text) for kind, text, _, _ in hints if kind != "first"] == [("filter", FILTER)]
+    assert [(kind, text) for kind, text, _, _ in hints] == [("filter", FILTER)]
 
 
 def test_an_and_inside_a_filter_s_condition_gives_its_own_conditions() -> None:
@@ -780,8 +737,7 @@ def test_an_and_inside_a_filter_s_condition_gives_its_own_conditions() -> None:
     ],
 )
 def test_a_condition_of_one_part_or_one_that_filters_no_items_is_no_filter(source: str) -> None:
-    # The `if` inside an `if` of the loop still selects the first item passing it.
-    assert [hint for hint in _hints(source) if hint[0] != "first"] == []
+    assert _hints(source) == []
 
 
 def test_a_hint_spans_its_lines_and_counts_when_any_of_them_changed() -> None:
@@ -797,21 +753,10 @@ def test_a_hint_spans_its_lines_and_counts_when_any_of_them_changed() -> None:
     (symbol,) = [item for item in extract_symbols(source) if item.qualified_name == "pick"]
     conditions = "isinstance(entry, dict)\nentry.get('scope') == 'local'"
     key = "entry['a']\nentry['b']"
-    # The loop returns the first entry passing the filter, a selection that spans what it returns.
-    assert symbol.inputs == (
-        ("first", conditions, 3, 5),
-        ("filter", conditions, 3, 4),
-        ("key", key, 6, 7),
-    )
+    assert symbol.inputs == (("filter", conditions, 3, 4), ("key", key, 6, 7))
     # A condition added to the filter on a line of its own, and a key's second line.
-    assert changed_inputs(symbol, {4, 7}) == [
-        ["first", conditions],
-        ["filter", conditions],
-        ["key", key],
-    ]
-    # What the selection returns changed, not which entries pass.
-    assert changed_inputs(symbol, {5}) == [["first", conditions]]
-    assert changed_inputs(symbol, {2}) == []
+    assert changed_inputs(symbol, {4, 7}) == [["filter", conditions], ["key", key]]
+    assert changed_inputs(symbol, {2, 5}) == []
 
 
 def test_a_condition_added_on_a_line_of_its_own_carries_the_filter_on_the_delta() -> None:
@@ -872,355 +817,10 @@ def test_an_added_function_s_obligation_names_each_condition_of_its_filter() -> 
         when.endswith(
             "including for each of `isinstance(entry, dict)`, `entry.get('id') == 'sdw'`, "
             "`entry.get('scope') == 'local'`, and `entry.get('path') == project`, an item that "
-            "fails only that condition, before two that pass them all, the first of which must win"
+            "fails only that condition"
         )
         for when in whens
     ), whens
-
-
-def _firsts(source: str) -> list[str]:
-    """The conditions of each selection the first item passing them wins in a function's code."""
-    return [text for kind, text, _, _ in input_hints(_any_function(source)) if kind == "first"]
-
-
-KEPT = (
-    "def kept(claims):\n"
-    "    what = {'route': None}\n"
-    "    for claim in claims:\n"
-    "        route = claim.get('route')\n"
-    "        if what['route'] is None and isinstance(route, dict):\n"
-    "            what['route'] = route\n"
-    "    return what\n"
-)
-
-
-@pytest.mark.parametrize(
-    ("source", "firsts"),
-    [
-        pytest.param(
-            "def f(rows, wanted):\n"
-            "    for row in rows:\n"
-            "        if row.id == wanted:\n"
-            "            return row\n",
-            ["row.id == wanted"],
-            id="loop-return",
-        ),
-        pytest.param(
-            "def f(rows):\n    for row in rows:\n        if row.ok:\n            return row['name']\n",
-            ["row.ok"],
-            id="a-field-of-the-item",
-        ),
-        pytest.param(
-            "def f(entries):\n"
-            "    for entry in entries:\n"
-            "        route = entry.get('route')\n"
-            "        if isinstance(route, dict):\n"
-            "            return route\n",
-            ["isinstance(route, dict)"],
-            id="a-name-the-loop-makes",
-        ),
-        pytest.param(
-            "def f(rows):\n"
-            "    for row in rows:\n"
-            "        if (name := row.name) and name.startswith('x'):\n"
-            "            return name\n",
-            ["(name := row.name)\nname.startswith('x')"],
-            id="a-name-the-test-makes",
-        ),
-        pytest.param(
-            "def f(rows):\n"
-            "    for row in rows:\n"
-            "        total: int = row.size\n"
-            "        total += row.extra\n"
-            "        if total > 10:\n"
-            "            return total\n",
-            ["total > 10"],
-            id="an-annotated-name",
-        ),
-        pytest.param(
-            "def f(groups):\n"
-            "    for group in groups:\n"
-            "        for row in group.rows:\n"
-            "            best = row\n"
-            "        if best.closed:\n"
-            "            return best\n",
-            ["best.closed"],
-            id="a-name-an-inner-loop-makes",
-        ),
-        pytest.param(
-            "def f(groups, wanted):\n"
-            "    for group in groups:\n"
-            "        for key in wanted:\n"
-            "            if key in group:\n"
-            "                return group\n",
-            ["key in group"],
-            id="an-enclosing-loop-s-item-once",
-        ),
-        pytest.param(
-            "def f(rows):\n"
-            "    for row in rows:\n"
-            "        if row.ready:\n"
-            "            if row.open and row.mine:\n"
-            "                return row\n",
-            ["row.open\nrow.mine"],
-            id="inside-an-if",
-        ),
-        pytest.param(
-            "def f(paths, lock):\n"
-            "    for path in paths:\n"
-            "        with lock:\n"
-            "            try:\n"
-            "                with open(path) as handle:\n"
-            "                    if handle.read().startswith('#!'):\n"
-            "                        return path\n"
-            "            except OSError:\n"
-            "                continue\n",
-            ["handle.read().startswith('#!')"],
-            id="inside-a-with-or-try",
-        ),
-        pytest.param(
-            "def f(rows):\n"
-            "    for row in rows:\n"
-            "        def check(other):\n"
-            "            found = other\n"
-            "            return found\n"
-            "        pick = lambda other: other.id\n"
-            "        if check(row) and pick(row) == 3:\n"
-            "            return row\n",
-            ["check(row)\npick(row) == 3"],
-            id="beside-a-function-and-a-lambda",
-        ),
-        pytest.param(
-            "def f(rows):\n"
-            "    for row in rows:\n"
-            "        if row.a:\n"
-            "            return row\n"
-            "        if row.b:\n"
-            "            return row.b\n",
-            ["row.a", "row.b"],
-            id="two-in-one-loop",
-        ),
-        pytest.param(
-            "def f(rows, wanted):\n"
-            "    found = None\n"
-            "    for row in rows:\n"
-            "        if row.id == wanted:\n"
-            "            found = row\n"
-            "            break\n"
-            "    return found\n",
-            ["row.id == wanted"],
-            id="assigned-then-break",
-        ),
-        pytest.param(
-            "def f(rows):\n"
-            "    for row in rows:\n"
-            "        if row.ok:\n"
-            "            found: Row = row\n"
-            "            break\n",
-            ["row.ok"],
-            id="annotated-then-break",
-        ),
-        pytest.param(KEPT, ["isinstance(route, dict)"], id="kept-in-a-slot"),
-        pytest.param(
-            "def f(rows):\n"
-            "    best: Row | None = None\n"
-            "    for row in rows:\n"
-            "        if best is None and row.ok:\n"
-            "            best: Row = row\n"
-            "    return best\n",
-            ["row.ok"],
-            id="kept-in-an-annotated-slot",
-        ),
-        pytest.param(
-            "def f(rows, wanted):\n    return next(row for row in rows if row.id == wanted)\n",
-            ["row.id == wanted"],
-            id="next-of-a-generator",
-        ),
-        pytest.param(
-            "def f(rows, wanted):\n"
-            "    return next((row.name for row in rows if row.id == wanted and row.open), None)\n",
-            ["row.id == wanted\nrow.open"],
-            id="next-with-a-default",
-        ),
-        pytest.param(
-            "def f(rows):\n    return next(cell for row in rows for cell in row if cell.ok)\n",
-            ["cell.ok"],
-            id="next-of-nested-generators",
-        ),
-        pytest.param(
-            "async def f(rows, wanted):\n"
-            "    async for row in rows:\n"
-            "        if row.id == wanted:\n"
-            "            return row\n",
-            ["row.id == wanted"],
-            id="async-loop",
-        ),
-    ],
-)
-def test_a_selection_the_first_item_passing_wins_is_a_hint(source: str, firsts: list[str]) -> None:
-    assert _firsts(source) == firsts
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        pytest.param(
-            "def f(rows):\n"
-            "    for row in rows:\n"
-            "        if row.last:\n"
-            "            break\n"
-            "        show(row)\n",
-            id="a-stop-condition",
-        ),
-        pytest.param(
-            "def f(rows):\n"
-            "    found = False\n"
-            "    for row in rows:\n"
-            "        if row.ok:\n"
-            "            found = True\n"
-            "            break\n"
-            "    return found\n",
-            id="a-break-that-keeps-a-constant",
-        ),
-        pytest.param(
-            "def f(rows):\n"
-            "    for row in rows:\n"
-            "        if row.bad:\n"
-            "            return False\n"
-            "    return True\n",
-            id="a-constant-return",
-        ),
-        pytest.param(
-            "def f(rows):\n    for row in rows:\n        if row.bad:\n            return\n",
-            id="a-bare-return",
-        ),
-        pytest.param(
-            "def get(self, request, tokens):\n"
-            "    for token in tokens:\n"
-            "        if token.allows(request.scopes):\n"
-            "            uri, headers = self.authorize(request)\n"
-            "            return self.redirect(uri)\n",
-            id="made-from-the-request-alone",
-        ),
-        pytest.param(
-            "def f(rows):\n    for row in rows:\n        if row.ok:\n            show(row)\n",
-            id="keeps-nothing",
-        ),
-        pytest.param(
-            "def f(rows):\n"
-            "    kept = None\n"
-            "    for row in rows:\n"
-            "        if kept is None:\n"
-            "            kept = row\n"
-            "    return kept\n",
-            id="a-slot-and-nothing-else",
-        ),
-        pytest.param(
-            "def f(rows):\n"
-            "    while rows:\n"
-            "        row = rows.pop()\n"
-            "        if row.ok:\n"
-            "            return row\n",
-            id="a-while-loop",
-        ),
-        pytest.param(
-            "def f(rows):\n    return next((True for row in rows if row.ok), False)\n",
-            id="next-of-a-constant",
-        ),
-        pytest.param("def f(rows):\n    return next(row for row in rows)\n", id="next-of-all"),
-        pytest.param("def f(rows):\n    return next(iter(rows))\n", id="next-of-a-call"),
-        pytest.param(
-            "def f(rows):\n"
-            "    def inner():\n"
-            "        for row in rows:\n"
-            "            if row.ok:\n"
-            "                return row\n"
-            "    return inner\n",
-            id="a-nested-function",
-        ),
-        pytest.param(
-            "def f(rows):\n    pick = lambda rs: next(r for r in rs if r.ok)\n    return pick\n",
-            id="a-lambda",
-        ),
-    ],
-)
-def test_a_selection_whose_result_no_item_makes_is_no_hint(source: str) -> None:
-    assert _firsts(source) == []
-
-
-def test_a_selection_s_hint_spans_its_if_up_to_what_its_body_takes_or_its_call() -> None:
-    source = (
-        "def f(rows, claims):\n"
-        "    for row in rows:\n"
-        "        if row.ok:\n"
-        "            log(row)\n"
-        "            found = row\n"
-        "            break\n"
-        "    return next(\n"
-        "        (claim for claim in claims if claim.ok),\n"
-        "        found,\n"
-        "    )\n"
-    )
-    assert [hint for hint in input_hints(_function(source)) if hint[0] == "first"] == [
-        ("first", "row.ok", 3, 6),
-        ("first", "claim.ok", 7, 10),
-    ]
-
-
-def test_a_slot_a_selection_keeps_the_item_in_is_no_input_of_its_own() -> None:
-    # Whether `what['route']` is `None` only says a route was kept already.
-    assert input_hints(_function(KEPT)) == (("first", "isinstance(route, dict)", 5, 6),)
-    # The same test, where the body keeps nothing in the field, reads whether it is `None`.
-    unkept = KEPT.replace("what['route'] = route", "show(route)")
-    assert _hints(unkept) == [("none", "what['route']")]
-
-
-def test_an_added_function_s_obligation_names_the_item_that_must_win() -> None:
-    whens = [when for _, when in _obligations(BASE, BASE + KEPT)]
-    assert any(
-        when.endswith(
-            "including an item that fails `isinstance(route, dict)` before two that pass it, the "
-            "first of which must win"
-        )
-        for when in whens
-    ), whens
-    assert not any("`None`" in when for when in whens), whens
-
-
-def test_a_changed_selection_carries_its_conditions_on_the_delta() -> None:
-    old = KEPT.replace("isinstance(route, dict)", "route")
-    hunk = SourceHunk(id="hunk-001", old_start=5, old_count=1, new_start=5, new_count=1)
-    deltas = analyze_ast(
-        [
-            SourceRevisionPair(
-                path="m.py",
-                old_path="m.py",
-                new_path="m.py",
-                hunks=(hunk,),
-                old_text=old,
-                new_text=KEPT,
-            )
-        ]
-    ).deltas
-    assert deltas
-    for delta in deltas:
-        assert delta.metadata["inputs"] == [["first", "isinstance(route, dict)"]]
-
-
-def test_a_changed_symbol_s_finding_names_a_selection_its_evidence_quotes() -> None:
-    inputs = (("first", "isinstance(route, dict)", 0),)
-    quoted = Change(
-        kind="condition_change",
-        added=("what['route'] is None and isinstance(route, dict)",),
-        inputs=inputs,
-    )
-    (scenario,) = _with_inputs((SCENARIO,), quoted)
-    assert scenario.when == (
-        "`f` runs, including an item that fails `isinstance(route, dict)` before two that pass "
-        "it, the first of which must win"
-    )
-    elsewhere = Change(kind="condition_change", added=("lang not in langs",), inputs=inputs)
-    assert _with_inputs((SCENARIO,), elsewhere) == (SCENARIO,)
 
 
 EXACT = "type(exc) in (ValueError, LookupError)"

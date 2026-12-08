@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Obligations:** a finding whose changed code picks the first item that passes some conditions
+  no longer asks, in its first obligation, for an item that fails them before two that pass them,
+  "the first of which must win", which 0.33.0 added. Judged on the author's other repositories, 8
+  of 12 such clauses misled, most for a key that valid data holds once, where two items that pass
+  cannot exist. Its obligations read as before 0.33.0, so a slot that keeps the first item is again
+  asked to be `None`. On the 143 analyses of that judgment, the 69 obligations it had changed lose
+  the clause and nothing else changes; the 180 development cases do not change, and on the 22
+  judged field analyses the 4 it changed read as before. No schema change.
 - **Tests:** a Claude Code skill eval grader failed a right answer in the 0.35.0 run, and now
   passes it. In `triggers-in-spanish`, the pattern of `says-five-is-now-allowed` took a word of
   permitting, accepting, admitting, or passing only after "exactamente 5", and missed "ahora se

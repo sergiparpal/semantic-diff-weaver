@@ -960,11 +960,9 @@ class HintNodes:
     visit meets it: a walk of its own over every body slowed the full-service timing fixture by a
     tenth. The tests whose truth decides a branch, the calls that read the calendar clock, the
     tuples the code keys something by, the names it keys something by, the assignments of a tuple,
-    the tuples it returns, the conditions of each compound filter, and those of each selection the
-    first item passing them wins, with the code it spans and its last line, the tests of the slots
-    such a selection keeps an item in, the comparisons that test a value's exact type, and each
-    pair of a comparison that orders a value against a number written as a literal, with that
-    comparison. Code in a lambda is code of its own."""
+    the tuples it returns, the conditions of each compound filter, the comparisons that test a
+    value's exact type, and each pair of a comparison that orders a value against a number written
+    as a literal, with that comparison. Code in a lambda is code of its own."""
 
     tests: list[ast.expr] = field(default_factory=list)
     clocks: list[ast.Call] = field(default_factory=list)
@@ -973,8 +971,6 @@ class HintNodes:
     assigned: list[tuple[list[ast.expr], ast.Tuple]] = field(default_factory=list)
     returned: list[ast.Tuple] = field(default_factory=list)
     filters: list[list[ast.expr]] = field(default_factory=list)
-    firsts: list[tuple[list[ast.expr], ast.stmt | ast.expr, int]] = field(default_factory=list)
-    slots: set[int] = field(default_factory=set)
     exacts: list[ast.Compare] = field(default_factory=list)
     thresholds: list[tuple[ast.Compare, ast.Compare]] = field(default_factory=list)
 
@@ -1000,68 +996,6 @@ def _selects(body: list[ast.stmt]) -> bool:
         for statement in body
         for node in ast.walk(statement)
     )
-
-
-def _per_item(body: list[ast.stmt]) -> Iterator[ast.If]:
-    """Each `if` a loop's body runs for an item: one of its own statements, or one inside an `if`,
-    `with`, or `try` of it, but not one of an inner loop, whose items are its own."""
-    pending = list(reversed(body))
-    while pending:
-        statement = pending.pop()
-        inner: list[ast.stmt] = []
-        if isinstance(statement, ast.If):
-            yield statement
-            inner = [*statement.body, *statement.orelse]
-        elif isinstance(statement, (ast.With, ast.AsyncWith)):
-            inner = statement.body
-        elif isinstance(statement, (ast.Try, ast.TryStar)):
-            inner = [
-                *statement.body,
-                *(line for handler in statement.handlers for line in handler.body),
-                *statement.orelse,
-                *statement.finalbody,
-            ]
-        pending.extend(reversed(inner))
-
-
-def _kept_slot(
-    statement: ast.If, conditions: list[ast.expr]
-) -> tuple[ast.Compare, list[ast.stmt]] | None:
-    """The part `slot is None` of an `if`'s conditions whose own body assigns `slot`, with those
-    assignments: the slot keeps the first item passing the other conditions, as in
-    `if kept is None and fits(item): kept = item`, and is no input of its own."""
-    for part in conditions:
-        if not (
-            isinstance(part, ast.Compare)
-            and len(part.ops) == 1
-            and isinstance(part.ops[0], ast.Is)
-            and isinstance(part.comparators[0], ast.Constant)
-            and part.comparators[0].value is None
-        ):
-            continue
-        slot = ast.unparse(part.left)
-        assignments: list[ast.stmt] = [
-            node
-            for node in statement.body
-            if (isinstance(node, ast.Assign) and any(ast.unparse(t) == slot for t in node.targets))
-            or (isinstance(node, ast.AnnAssign) and ast.unparse(node.target) == slot)
-        ]
-        if assignments:
-            return part, assignments
-    return None
-
-
-def _selection(body: list[ast.stmt]) -> list[ast.stmt]:
-    """What an `if`'s own body takes from the item it stops at: its first `return` of a value, or,
-    where it breaks, its assignments and its `break`."""
-    returned: list[ast.stmt] = [
-        node for node in body if isinstance(node, ast.Return) and node.value is not None
-    ]
-    if returned:
-        return returned[:1]
-    if not any(isinstance(node, ast.Break) for node in body):
-        return []
-    return [node for node in body if isinstance(node, (ast.Assign, ast.AnnAssign, ast.Break))]
 
 
 # The types of the `types` module no class can subclass, written as its attributes or bare.
@@ -1328,15 +1262,6 @@ def input_hints(
     where the `if` keeps the item, returns, yields, or skips to the next (see `_selects`). Its hint
     spans the lines of its conditions, since one added on a line of its own changes the filter.
 
-    A selection is where the first item passing some conditions wins: an `if` that a `for` loop
-    runs for an item (see `_per_item`) whose own body returns a value made from the item, assigns
-    one and breaks, or keeps it in a slot the `if` tests for `None` (see `_kept_slot`); or `next`
-    of a generator with conditions whose element is the item. A value made from the item reads the
-    loop's target, or a name the loop assigns from it: where it is made from the request alone,
-    any item passing gives the same result. The field test's turn whose claims carried a malformed
-    route and then two valid ones, of which `if what['route'] is None and isinstance(route, dict)`
-    keeps the first, was one. Its hint spans the `if`, up to what its body takes, or the call.
-
     An exact type test compares `type(x)` with a type, or looks for it among types, that a class
     can subclass (see `exact_type_test`): an instance of a subclass tells the code from a slip to
     `isinstance`. Its hint spans the comparison.
@@ -1369,9 +1294,7 @@ def hints_of(
         keyed.update((id(item), item) for item in returned)
     found: list[tuple[int, int, InputHint]] = []
 
-    def hint(
-        kind: str, shown: ast.AST | str, at: ast.stmt | ast.expr, last: int | None = None
-    ) -> None:
+    def hint(kind: str, shown: ast.AST | str, at: ast.expr, last: int | None = None) -> None:
         text = shown if isinstance(shown, str) else unparse_redacted(shown, limits.MAX_EXIT_CHARS)
         end = last if last is not None else (at.end_lineno or at.lineno)
         found.append((at.lineno, at.col_offset, (kind, text, at.lineno, end)))
@@ -1382,8 +1305,6 @@ def hints_of(
         for part in _tested(test):
             if _record_field(part):
                 hint("falsy", part, part)
-            elif id(part) in nodes.slots:
-                continue
             elif (absent := _absence(part)) is not None:
                 hint(absent[0], absent[1], part)
     for tuple_node in keyed.values():
@@ -1395,9 +1316,6 @@ def hints_of(
         parts = "\n".join(unparse_redacted(item, limits.MAX_EXIT_CHARS) for item in conditions)
         last = max(item.end_lineno or item.lineno for item in conditions)
         hint("filter", parts, conditions[0], last)
-    for conditions, at, last in nodes.firsts:
-        parts = "\n".join(unparse_redacted(item, limits.MAX_EXIT_CHARS) for item in conditions)
-        hint("first", parts, at, last)
     for comparison in nodes.exacts:
         hint("exact", comparison, comparison)
     found.sort(key=lambda item: (item[0], item[1]))
@@ -3117,8 +3035,6 @@ class FeatureVisitor(ast.NodeVisitor):
         self.kept: set[str] = set()
         self.nested: list[ast.AST] = []
         self._comprehensions = 0
-        # The targets of the loops around the code the visit is in, outermost first.
-        self._loop_targets: list[ast.expr] = []
 
     def _bind(self, *targets: ast.expr | None) -> None:
         """Gather the names the targets bind: the function's own, or kept where a lambda or a
@@ -3288,30 +3204,6 @@ class FeatureVisitor(ast.NodeVisitor):
             chain = _chain(node.func) or ""
             if any(chain == clock or chain.endswith(f".{clock}") for clock in CALENDAR_CLOCKS):
                 self.hints.clocks.append(node)
-        if (
-            not self._lambdas
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "next"
-            and node.args
-            and isinstance(node.args[0], ast.GeneratorExp)
-        ):
-            generated = node.args[0]
-            conditions = [
-                part
-                for generator in generated.generators
-                for test in generator.ifs
-                for part in _conjuncts(test)
-            ]
-            bound = {
-                found.id
-                for generator in generated.generators
-                for found in _target_names(generator.target)
-            }
-            if conditions and any(
-                isinstance(found, ast.Name) and found.id in bound
-                for found in ast.walk(generated.elt)
-            ):
-                self.hints.firsts.append((conditions, node, node.end_lineno or node.lineno))
         name = call_name(node.func)
         if not self.touches_files and file_operation(node, name) is not None:
             self.touches_files = True
@@ -3396,92 +3288,8 @@ class FeatureVisitor(ast.NodeVisitor):
             ):
                 self.hints.filters.append(_conjuncts(statement.test))
 
-    def _item_names(self, node: ast.For | ast.AsyncFor) -> set[str]:
-        """The names that hold an item of the loop, or of a loop around it, or what the loop's
-        body makes of one: the loops' targets, and each name the body assigns a value that reads
-        one of them, whatever the order of the assignments."""
-        names = {
-            found.id
-            for target in (*self._loop_targets, node.target)
-            for found in _target_names(target)
-        }
-        bindings: list[tuple[set[str], set[str]]] = []
-        pending: list[ast.AST] = list(node.body)
-        while pending:
-            current = pending.pop()
-            if isinstance(
-                current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
-            ):
-                continue
-            pairs: list[tuple[ast.expr, ast.expr]] = []
-            if isinstance(current, ast.Assign):
-                pairs = [(target, current.value) for target in current.targets]
-            elif isinstance(current, (ast.AnnAssign, ast.AugAssign)) and current.value is not None:
-                pairs = [(current.target, current.value)]
-            elif isinstance(current, ast.NamedExpr):
-                pairs = [(current.target, current.value)]
-            elif isinstance(current, (ast.For, ast.AsyncFor)):
-                pairs = [(current.target, current.iter)]
-            elif isinstance(current, (ast.With, ast.AsyncWith)):
-                pairs = [
-                    (item.optional_vars, item.context_expr)
-                    for item in current.items
-                    if item.optional_vars is not None
-                ]
-            for target, value in pairs:
-                bound = {found.id for found in _target_names(target)}
-                if bound:
-                    read = {found.id for found in ast.walk(value) if isinstance(found, ast.Name)}
-                    bindings.append((bound, read))
-            pending.extend(ast.iter_child_nodes(current))
-        grown = True
-        while grown:
-            grown = False
-            for bound, read in bindings:
-                if read & names and not bound <= names:
-                    names |= bound
-                    grown = True
-        return names
-
-    def _record_firsts(self, node: ast.For | ast.AsyncFor) -> None:
-        """Keep the conditions of each selection the loop makes, where the first item passing them
-        wins (see `input_hints`), with the `if` and the last line of what its body takes."""
-        names: set[str] | None = None
-        for statement in _per_item(node.body):
-            conditions = _conjuncts(statement.test)
-            kept = _kept_slot(statement, conditions)
-            if kept is not None:
-                conditions = [part for part in conditions if part is not kept[0]]
-                taken = kept[1]
-            else:
-                taken = _selection(statement.body)
-            read = {
-                found.id
-                for item in taken
-                if isinstance(item, (ast.Return, ast.Assign, ast.AnnAssign))
-                and item.value is not None
-                for found in ast.walk(item.value)
-                if isinstance(found, ast.Name)
-            }
-            if not conditions or not read:
-                continue
-            if names is None:
-                names = self._item_names(node)
-            if not read & names:
-                # Any item passing gives the same result, as `return True` or a value made from
-                # the request rather than the item does: which one is first changes nothing.
-                continue
-            if kept is not None:
-                self.hints.slots.add(id(kept[0]))
-            last = max(
-                *(part.end_lineno or part.lineno for part in conditions),
-                *(item.end_lineno or item.lineno for item in taken),
-            )
-            self.hints.firsts.append((conditions, statement, last))
-
     def visit_For(self, node: ast.For) -> None:
         self._record_filters(node.body)
-        self._record_firsts(node)
         self._record_loop(
             f"for {unparse_redacted(node.target, 100)} in {unparse_redacted(node.iter, 250)}",
             node.lineno,
@@ -3489,13 +3297,10 @@ class FeatureVisitor(ast.NodeVisitor):
             node.iter,
         )
         self._bind(node.target)
-        self._loop_targets.append(node.target)
         self.generic_visit(node)
-        self._loop_targets.pop()
 
     def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
         self._record_filters(node.body)
-        self._record_firsts(node)
         self._record_loop(
             f"async for {unparse_redacted(node.target, 100)} in {unparse_redacted(node.iter, 250)}",
             node.lineno,
@@ -3503,9 +3308,7 @@ class FeatureVisitor(ast.NodeVisitor):
             node.iter,
         )
         self._bind(node.target)
-        self._loop_targets.append(node.target)
         self.generic_visit(node)
-        self._loop_targets.pop()
 
     def visit_While(self, node: ast.While) -> None:
         self.hints.tests.append(node.test)

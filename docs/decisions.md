@@ -600,7 +600,7 @@ decided apart, and recorded with it.
   two items that pass would be a duplicate the data cannot hold. Two are its tail on a compound
   filter whose conditions depend on each other, and one loops over a pair of candidates, where one
   failing before two passing cannot happen. Seven of the eight compare with `==`, and none of the
-  four others does.
+  four others does. The selection is removed, as its entry below records.
 - **The joined card fails, with 4 of 12 joining unrelated changes.** 8 were right. In the four, the
   shared obligation cannot see what the joined symbol does, and the join is `obligations._folded`'s,
   made before the brief, through the symbols the call graph relates. In burgess's `evidence.py`, the
@@ -880,6 +880,16 @@ notes judged useful asked for the input it calls for:
   absolute path, is not named.
 - **Fitted to these notes.** The shape came from the survey these notes led to, so the next field
   judgments are the first unseen test.
+- **Removed (2026-12-08).** Judged out of sample on the author's other repositories (see "The
+  changes of 0.31.0 to 0.35.0, judged out of sample"), 8 of 12 clauses misled, five by the reading
+  above: an equality on a key that valid data holds once asks for two items that pass it, which
+  cannot exist. The criterion failed, so a selection is no hint any more, and the obligations read
+  as before it. Of the 143 analyses of that judgment, the 69 obligations it had changed lose its
+  phrase, 64 back to their 0.32.0 text and five keeping the threshold 0.35.0 added, and nothing
+  else changes. The 180 development cases do not change, and in the field replay the four
+  obligations it changed read as before it, `_kept` asking again for `what['route']` being `None`.
+  Whether a key holds once or repeats is what it means, which the code's form does not show, so a
+  narrower variant would need items not yet judged.
 
 ## A compound filter's conditions, each failed alone (2026-12-06)
 

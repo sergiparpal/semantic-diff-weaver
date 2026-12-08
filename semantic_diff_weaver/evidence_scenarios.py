@@ -698,9 +698,7 @@ def _exits(value: object) -> tuple[FunctionExit, ...]:
 
 
 # The kinds of what a changed code reads that calls for a discriminating input.
-_INPUT_KINDS = frozenset(
-    {"falsy", "none", "type", "key", "clock", "filter", "first", "exact", "threshold"}
-)
+_INPUT_KINDS = frozenset({"falsy", "none", "type", "key", "clock", "filter", "exact", "threshold"})
 
 
 def _inputs(value: object) -> tuple[tuple[str, str, int], ...]:
@@ -2604,11 +2602,10 @@ def evidence_scenarios(
 def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
     """What a test passes to tell the change's code from a plausible slip, from what the code
     reads (see `Change.inputs`): the clock first, then the fields whose truth, being `None`, or
-    type decides a test, then a key's parts, then a filter's conditions, each failed alone, then
-    those of a selection the first item passing them wins, failed before two items pass them: on
-    the filter's phrase where it is the same filter. Then a value whose exact type a comparison
-    tests, as an instance of a subclass of the types it names, and last a value compared with
-    numbers, at each and next to it on the other side of where the comparison turns."""
+    type decides a test, then a key's parts, then a filter's conditions, each failed alone. Then a
+    value whose exact type a comparison tests, as an instance of a subclass of the types it names,
+    and last a value compared with numbers, at each and next to it on the other side of where the
+    comparison turns."""
     phrases: list[str] = []
     clock = next((item for item in inputs if item[0] == "clock"), None)
     if clock is not None:
@@ -2648,16 +2645,6 @@ def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
             if len(parts) == 2
             else f"for each of {_series(parts)}, an item that fails only that condition"
         )
-    first = next((text for kind, text, _ in inputs if kind == "first"), None)
-    if first is not None:
-        parts = [quote(part) for part in first.split("\n")]
-        passing = "it" if len(parts) == 1 else "both" if len(parts) == 2 else "them all"
-        tail = f"two that pass {passing}, the first of which must win"
-        if first == conditions:
-            phrases[-1] = f"{phrases[-1]}, before {tail}"
-        else:
-            failing = parts[0] if len(parts) == 1 else f"one of {_series(parts)}"
-            phrases.append(f"an item that fails {failing} before {tail}")
     exact = next(
         (
             found
