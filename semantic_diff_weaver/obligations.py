@@ -206,7 +206,10 @@ def _folded(
 
     A behavior whose scenario quotes a call that only computes a value, an assignment, or a
     private symbol added or removed says where to look but not what to assert. The first behavior
-    of its symbol whose scenario does say it stands for both; else one of a related symbol, the
+    of its symbol whose scenario does say it stands for both. Else, for a symbol removed, the
+    behavior whose changed call stopped calling it: distiller's `run` stopped calling
+    `_evaluated_runs` among calls that now print its report, and its first behavior, a new
+    handler, says nothing of what `_evaluated_runs` did. Else one of a related symbol, the
     context's: the code calling an added private symbol, the code that stopped calling a removed
     one, its class's own, and the class's other members where the change adds the class or
     removes the symbol. Without one, an assignment joins the symbol's call, whose scenario asks at
@@ -220,11 +223,14 @@ def _folded(
     strong: dict[tuple[str, str], str] = {}
     calls: dict[tuple[str, str], str] = {}
     first: dict[tuple[str, str], str] = {}
+    # The behaviors whose scenario can speak for another's.
+    speaking: set[str] = set()
     # The first behavior of each symbol in each category.
     alike: dict[tuple[tuple[str, str], BehaviorCategory], str] = {}
     for behavior in behaviors:
         if not quoting[behavior.id] or behavior.presentation is Presentation.REVIEW_QUESTION:
             continue
+        speaking.add(behavior.id)
         symbol = _symbol(behavior)
         first.setdefault(symbol, behavior.id)
         alike.setdefault((symbol, behavior.category), behavior.id)
@@ -242,6 +248,9 @@ def _folded(
         candidates = [
             *(alike.get(((symbol[0], name), behavior.category)) for name in context.nested),
             strong.get(symbol),
+            # A symbol removed: the behavior of the call that stopped calling it comes before the
+            # first of the code's other behaviors.
+            *(item for item in context.stopping if item in speaking),
             *(strong.get(node) for node in related),
         ]
         if kinds[behavior.id] == "assignment_change":

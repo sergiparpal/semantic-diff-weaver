@@ -2666,6 +2666,10 @@ class Context:
     # `cache` handed `self._dec`. What it leaves there is what a test of it asserts, which the
     # obligations of that code do not list (see `_leaves`).
     leaves: tuple[str, ...] = ()
+    # For a symbol the finding removes, the findings whose changed call stopped calling it: what
+    # the code does in its place is where a test of that code sees what the symbol did, which
+    # the code's other findings, as a handler it gained, need not reach.
+    stopping: tuple[str, ...] = ()
 
 
 NO_CONTEXT = Context()
@@ -3127,6 +3131,7 @@ def contexts_of(
             # what `_Extractor` does.
             naming = graph.naming((path, symbol))
             related.extend(node for node in users if node in naming)
+        stopping: list[str] = []
         if kind == "symbol_removed":
             owner, _, name = symbol.rpartition(".")
             # A removed constructor was called by its class's name.
@@ -3140,7 +3145,9 @@ def contexts_of(
                     if (change := changes.get(item.id)) is not None and change.kind == "call_change"
                     for call in change.removed
                 ):
+                    # The code that stopped calling it, and the finding of the call that did.
                     related.append(nodes[other.id])
+                    stopping.append(other.id)
         if kind in LIFECYCLE_KINDS and is_private(symbol):
             owner = symbol.rpartition(".")[0]
             # Its class's own finding, as the `pass` a first method replaces, and the class's other
@@ -3201,6 +3208,7 @@ def contexts_of(
                 followed,
                 covering,
                 leaves,
+                tuple(stopping),
             )
     return found
 

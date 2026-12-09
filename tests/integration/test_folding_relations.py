@@ -11,7 +11,10 @@ joined obligations a test could pass while the helper did its own work wrong.
 
 The judgment of that fix, on 2026-12-09, found one more: burgess's `KGEngine` gained
 `_take_passage` and `_annotate_passages`, and the first, whose caller had a candidate test it had
-not, joined the second's obligation as one more symbol of its class.
+not, joined the second's obligation as one more symbol of its class. The judgment of the fix of
+that, the same day, found one more: distiller's `run` gained a handler and stopped calling
+`_evaluated_runs` among calls that now print its report, and the removed function joined the
+handler's card, the first of `run`'s findings, which says nothing of what it did.
 """
 
 from __future__ import annotations
@@ -230,3 +233,72 @@ def test_a_method_added_to_a_class_there_before_joins_no_other_new_method(repo_f
     assert take.title == "Exercise the new `Engine._take` through `Engine.propose`"
     assert not _obligations(result, "Engine._take") & _obligations(result, "Engine._annotate")
     assert _card(result, "Engine._take") != _card(result, "Engine._annotate")
+
+
+REPORT = (
+    "import sys\n\n\n"
+    "def run(paths):\n"
+    "    recorded = _read_records(paths)\n"
+    "    runs = _evaluated_runs(recorded)\n"
+    "    for line in [_count_line(runs)]:\n"
+    "        print(line)\n"
+    "    return 0\n\n\n"
+    "def _read_records(paths):\n"
+    "    recorded = []\n"
+    "    for path in paths:\n"
+    "        recorded.extend(_records_in(path))\n"
+    "    return recorded\n\n\n"
+    "def _records_in(path):\n"
+    "    with open(path, encoding='utf-8') as handle:\n"
+    "        return [line.strip() for line in handle if line.strip()]\n\n\n"
+    "def _evaluated_runs(recorded):\n"
+    "    by_key = {}\n"
+    "    for record in recorded:\n"
+    "        if not record.startswith('rejected'):\n"
+    "            by_key.setdefault(record.split(':')[0], set()).add(record)\n"
+    "    return [min(records) for records in by_key.values()]\n\n\n"
+    "def _count_line(runs):\n"
+    "    return f'{len(runs)} runs'\n"
+)
+# `run` reads the files itself, under a new handler, and prints what a new function builds: both
+# functions it called are gone.
+REPORT_WITH_HANDLER = (
+    "import sys\n\n\n"
+    "class NotARecord(Exception):\n"
+    "    pass\n\n\n"
+    "def run(paths):\n"
+    "    lines = []\n"
+    "    for path in paths:\n"
+    "        try:\n"
+    "            lines_of_file = _records_in(path)\n"
+    "        except NotARecord as error:\n"
+    "            print(f'not a record: {error}', file=sys.stderr)\n"
+    "            return 1\n"
+    "        lines.extend(lines_of_file)\n"
+    "    for line in _report_lines(lines):\n"
+    "        print(line)\n"
+    "    return 0\n\n\n"
+    "def _records_in(path):\n"
+    "    with open(path, encoding='utf-8') as handle:\n"
+    "        records = [line.strip() for line in handle if line.strip()]\n"
+    "    if any(':' not in record for record in records):\n"
+    "        raise NotARecord(path)\n"
+    "    return records\n\n\n"
+    "def _report_lines(lines):\n"
+    "    kept = [record for record in lines if not record.startswith('rejected')]\n"
+    "    keys = {record.split(':')[0] for record in kept}\n"
+    "    return [_count_line(sorted(keys))]\n\n\n"
+    "def _count_line(runs):\n"
+    "    return f'{len(runs)} runs'\n"
+)
+
+
+def test_a_removed_function_joins_the_call_that_stopped_calling_it(repo_factory) -> None:
+    result = _analysis(repo_factory, REPORT, REPORT_WITH_HANDLER)
+    by_title = {item.title: set(item.behavior_change_ids) for item in result.test_obligations}
+    removed = _ids(result, "_evaluated_runs") | _ids(result, "_read_records")
+    assert len(removed) == 2
+    assert removed < by_title["Assert what `run` now prints"]
+    (handling,) = by_title["Verify recovery or propagation through the changed handler of `run`"]
+    assert f"`{handling}`" not in _card(result, "_evaluated_runs")
+    assert _card(result, "_evaluated_runs") == _card(result, "_read_records")

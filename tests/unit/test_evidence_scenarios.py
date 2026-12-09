@@ -1559,8 +1559,10 @@ def test_the_context_of_a_finding_names_its_readers_callers_and_related_symbols(
     assert contexts["bc-002"].callers == ("Box.open",)
     # Its caller, not the other symbols of its class, which was there before the change.
     assert contexts["bc-002"].related == (("m.py", "Box.open"),)
-    # A removed constructor's class was called by its name: `log` stopped calling it.
+    # A removed constructor's class was called by its name: `log` stopped calling it, in the
+    # call of its finding `bc-005`.
     assert contexts["bc-004"].related == (("m.py", "log"),)
+    assert contexts["bc-004"].stopping == ("bc-005",)
     assert "bc-003" not in contexts
     # Without a call graph, nothing is known to call it.
     assert contexts_of([helper], changes, None) == {}
@@ -1652,6 +1654,59 @@ def test_a_private_helper_with_only_weak_relatives_joins_any_of_their_obligation
         [helper, caller], {}, False, WeaverConfig().rules, changes=changes, contexts=contexts
     )
     assert [item.behavior_change_ids for item in obligations] == [["bc-001", "bc-002"]]
+
+
+def test_a_removed_symbol_joins_the_finding_whose_call_stopped_calling_it() -> None:
+    """distiller's `run` gained a handler and stopped calling `_evaluated_runs` among calls that
+    now print its report. The removed function joined the handler's obligation, the first of
+    `run`'s, which says nothing of what it did: the finding of the call that stopped calling it
+    speaks for it."""
+    removed = _evidence_behavior(1, BehaviorCategory.UNKNOWN, "symbol_removed", symbol="_evaluated")
+    handler = _evidence_behavior(2, BehaviorCategory.UNKNOWN, "condition_change", symbol="run")
+    prints = _evidence_behavior(3, BehaviorCategory.SIDE_EFFECT, "call_change", symbol="run")
+    changes = {
+        "ev-001": Change(kind="symbol_removed"),
+        "ev-002": Change(kind="condition_change", added=("lines is None",), added_total=1),
+        "ev-003": Change(
+            kind="call_change",
+            added=("print(line)",),
+            added_total=1,
+            removed=("_evaluated(recorded)",),
+            removed_total=1,
+        ),
+    }
+    behaviors = [removed, handler, prints]
+    contexts = contexts_of(behaviors, changes, None)
+    assert contexts["bc-001"].related == (("m.py", "run"),)
+    assert contexts["bc-001"].stopping == ("bc-003",)
+    obligations, _ = generate_obligations(
+        behaviors, {}, False, WeaverConfig().rules, changes=changes, contexts=contexts
+    )
+    assert {item.title: item.behavior_change_ids for item in obligations} == {
+        "Exercise both outcomes of the changed condition in `run`": ["bc-002"],
+        "Assert what `run` now prints": ["bc-001", "bc-003"],
+    }
+    # A call that only computes a value hands the link on to what speaks for it.
+    computes = _evidence_behavior(
+        3, BehaviorCategory.DEPENDENCY_INTERACTION, "call_change", symbol="run"
+    )
+    changes["ev-003"] = Change(
+        kind="call_change",
+        added=("_lines(paths)",),
+        added_total=1,
+        removed=("_evaluated(recorded)",),
+        removed_total=1,
+    )
+    behaviors = [removed, handler, computes]
+    obligations, _ = generate_obligations(
+        behaviors,
+        {},
+        False,
+        WeaverConfig().rules,
+        changes=changes,
+        contexts=contexts_of(behaviors, changes, None),
+    )
+    assert [item.behavior_change_ids for item in obligations] == [["bc-001", "bc-002", "bc-003"]]
 
 
 def test_links_are_followed_to_the_end_and_a_circle_keeps_its_own() -> None:
