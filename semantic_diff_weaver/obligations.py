@@ -208,10 +208,11 @@ def _folded(
     private symbol added or removed says where to look but not what to assert. The first behavior
     of its symbol whose scenario does say it stands for both; else one of a related symbol, the
     context's: the code calling an added private symbol, the code that stopped calling a removed
-    one, the other symbols of its class. Without one, an assignment joins the symbol's call, whose
-    scenario asks at least for the symbol's outcome, and a private symbol any behavior of a related
-    symbol. A function that changed only as the functions nested in it did joins the behavior of
-    its category on the first of them. Only behaviors whose coverage status agrees are linked, so
+    one, its class's own, and the class's other members where the change adds the class or
+    removes the symbol. Without one, an assignment joins the symbol's call, whose scenario asks at
+    least for the symbol's outcome, and a private symbol any behavior of a related symbol. A
+    function that changed only as the functions nested in it did joins the behavior of its
+    category on the first of them. Only behaviors whose coverage status agrees are linked, so
     the obligation's status and candidates stay true of each, and a review question keeps its own.
     An anchor that is linked in turn hands the link on; behaviors that would link in a circle keep
     their own.

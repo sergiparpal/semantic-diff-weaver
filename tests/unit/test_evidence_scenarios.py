@@ -1557,8 +1557,8 @@ def test_the_context_of_a_finding_names_its_readers_callers_and_related_symbols(
     )
     assert contexts["bc-001"].readers == ("select", "pick")
     assert contexts["bc-002"].callers == ("Box.open",)
-    # Its caller first, then the other symbols of its class.
-    assert contexts["bc-002"].related == (("m.py", "Box.open"), ("m.py", "_Box.size"))
+    # Its caller, not the other symbols of its class, which was there before the change.
+    assert contexts["bc-002"].related == (("m.py", "Box.open"),)
     # A removed constructor's class was called by its name: `log` stopped calling it.
     assert contexts["bc-004"].related == (("m.py", "log"),)
     assert "bc-003" not in contexts
@@ -1581,6 +1581,45 @@ def test_code_whose_names_only_read_like_an_added_symbol_is_not_related_to_it() 
     )
     contexts = contexts_of([extractor, copy, html_text], changes, graph)  # type: ignore[arg-type]
     assert contexts["bc-001"].related == (("m.py", "html_text"),)
+
+
+def test_a_method_added_relates_to_other_members_only_of_a_class_the_change_adds() -> None:
+    """burgess's `KGEngine` gained `_take_passage`, which `kg_propose` calls, and
+    `_annotate_passages`, which `kg_generate` calls. The caller's finding had a candidate test and
+    `_take_passage` none, so the two could not link, and `_take_passage` joined the obligation of
+    the class's other new method, which runs another tool. The members of a class the change adds
+    are new with it, and those a change removes went out together; a method added to a class there
+    before relates to the code naming it and to the class's own finding alone."""
+    take = _evidence_behavior(1, BehaviorCategory.UNKNOWN, "symbol_added", symbol="Engine._take")
+    annotate = _evidence_behavior(
+        2, BehaviorCategory.UNKNOWN, "symbol_added", symbol="Engine._annotate"
+    )
+    index = _evidence_behavior(3, BehaviorCategory.UNKNOWN, "symbol_added", symbol="_Index")
+    built = _evidence_behavior(
+        4, BehaviorCategory.UNKNOWN, "symbol_added", symbol="_Index.__init__"
+    )
+    covered = _evidence_behavior(5, BehaviorCategory.UNKNOWN, "symbol_added", symbol="_Index.cover")
+    dropped = _evidence_behavior(
+        6, BehaviorCategory.UNKNOWN, "symbol_removed", symbol="Engine._old"
+    )
+    changes = {
+        **{f"ev-00{number}": Change(kind="symbol_added") for number in range(1, 6)},
+        "ev-006": Change(kind="symbol_removed"),
+    }
+    graph = _Graph(users={("m.py", "Engine._take"): {("m.py", "Engine.propose")}})
+    behaviors = [take, annotate, index, built, covered, dropped]
+    contexts = contexts_of(behaviors, changes, graph)  # type: ignore[arg-type]
+    assert contexts["bc-001"].related == (("m.py", "Engine.propose"),)
+    assert "bc-002" not in contexts
+    assert contexts["bc-004"].related == (("m.py", "_Index"), ("m.py", "_Index.cover"))
+    assert contexts["bc-006"].related == (("m.py", "Engine._annotate"), ("m.py", "Engine._take"))
+    # Where the class's own lines changed too, as the `pass` a first method replaces, its finding
+    # speaks for the method.
+    engine = _evidence_behavior(7, BehaviorCategory.UNKNOWN, "assignment_change", symbol="Engine")
+    changes["ev-007"] = Change(kind="assignment_change", assigned_names=("limit",))
+    contexts = contexts_of([*behaviors, engine], changes, graph)  # type: ignore[arg-type]
+    assert contexts["bc-001"].related == (("m.py", "Engine.propose"), ("m.py", "Engine"))
+    assert contexts["bc-002"].related == (("m.py", "Engine"),)
 
 
 def test_a_private_helper_joins_the_obligation_of_the_code_that_calls_it() -> None:

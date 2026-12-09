@@ -395,5 +395,5 @@ def test_what_it_leaves_names_fewer_changes_where_all_would_not_fit() -> None:
     assert every.startswith("it calls `self._seen.update(...)` for an item of `rows` when `verb")
     assert every.endswith(", and 2 more")
     fewer = _left_text(change, 120)
-    assert fewer == ("it calls `self._seen.update(...)` on a path through 2 conditions, and 5 more")
+    assert fewer == "it calls `self._seen.update(...)` on a path through 2 conditions, and 5 more"
     assert _left_text(change, 10) == _left_text(change, 0)

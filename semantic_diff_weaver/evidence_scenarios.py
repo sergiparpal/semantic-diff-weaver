@@ -3099,7 +3099,7 @@ def contexts_of(
                     _callee(call) for call in change.called_anew
                 )
     # The symbols the change adds: a method of one of these classes changes no state the code
-    # before it had.
+    # before it had, and relates to the class's other symbols.
     added = {
         (item.path, item.symbol or "<module>")
         for behavior in behaviors
@@ -3143,6 +3143,12 @@ def contexts_of(
                     related.append(nodes[other.id])
         if kind in LIFECYCLE_KINDS and is_private(symbol):
             owner = symbol.rpartition(".")[0]
+            # Its class's own finding, as the `pass` a first method replaces, and the class's other
+            # symbols where they are new with it, sharing the state it holds, or went out with it.
+            # A method added to a class there before shares nothing with the class's other members
+            # but the class: burgess's `KGEngine` gained `_take_passage` and `_annotate_passages`,
+            # called from different tools, and the first joined the second's obligation.
+            members = kind == "symbol_removed" or (path, owner) in added
             if owner:
                 related.extend(
                     sorted(
@@ -3150,7 +3156,7 @@ def contexts_of(
                         for node in set(nodes.values())
                         if node[0] == path
                         and node != (path, symbol)
-                        and (node[1] == owner or node[1].startswith(f"{owner}."))
+                        and (node[1] == owner or (members and node[1].startswith(f"{owner}.")))
                     )
                 )
         nested = _nested_in(behavior, kind, behaviors, nodes)

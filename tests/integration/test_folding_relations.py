@@ -8,6 +8,10 @@ and four joined unrelated changes. In burgess, `EvidenceError.__init__` calls
 parser and its methods joined both. And two helpers that return nothing but change state beyond the
 call, burgess's `_record_reads_after_write` and adaptive-policy-compilation's `Builder._keep`,
 joined obligations a test could pass while the helper did its own work wrong.
+
+The judgment of that fix, on 2026-12-09, found one more: burgess's `KGEngine` gained
+`_take_passage` and `_annotate_passages`, and the first, whose caller had a candidate test it had
+not, joined the second's obligation as one more symbol of its class.
 """
 
 from __future__ import annotations
@@ -159,3 +163,70 @@ def test_a_helper_changing_an_instance_of_a_class_there_before_keeps_its_own_car
         "What `Engine._record` leaves in `self._seen`, through `Engine.write`, is asserted"
     )
     assert _card(result, "Engine._record") != _card(result, "Engine.write")
+
+
+ENGINE = (
+    "class Engine:\n"
+    "    def __init__(self, sources):\n"
+    "        self.sources = sources\n\n"
+    "    def propose(self, items):\n"
+    "        passages = {'recorded': [], 'not_recorded': []}\n"
+    "        for item in items:\n"
+    "            item['notes'] = ''\n"
+    "        return passages\n\n"
+    "    def generate(self, candidates):\n"
+    "        return {'candidates': candidates}\n"
+)
+ENGINE_WITH_PASSAGES = (
+    "class Engine:\n"
+    "    def __init__(self, sources):\n"
+    "        self.sources = sources\n\n"
+    "    def propose(self, items):\n"
+    "        passages = {'recorded': [], 'not_recorded': []}\n"
+    "        for item in items:\n"
+    "            if item.get('passage'):\n"
+    "                self._take(item, item['passage'], passages)\n"
+    "        return passages\n\n"
+    "    def generate(self, candidates):\n"
+    "        counts = self._annotate(candidates)\n"
+    "        return {'candidates': candidates, 'passages': counts}\n\n"
+    "    def _take(self, item, passage, passages):\n"
+    "        if passage not in self.sources:\n"
+    "            passages['not_recorded'].append(item['id'])\n"
+    "            return\n"
+    "        item['notes'] = passage\n"
+    "        passages['recorded'].append(item['id'])\n\n"
+    "    def _annotate(self, candidates):\n"
+    "        counts = {'in_source': 0, 'outside_source': 0}\n"
+    "        for candidate in candidates:\n"
+    "            held = candidate.get('passage') in self.sources\n"
+    "            counts['in_source' if held else 'outside_source'] += 1\n"
+    "        return counts if any(counts.values()) else None\n"
+)
+# The test reaches `propose` by its name alone, as burgess's tools are reached: `propose`'s finding
+# has a candidate test, and `_take`, which no test is seen to run, has none.
+ENGINE_TEST = (
+    "from engine import Engine\n\n\n"
+    "def test_propose_records_nothing_without_passages():\n"
+    "    tool = getattr(Engine([]), 'propose')\n"
+    "    assert tool([{'id': 1}]) == {'recorded': [], 'not_recorded': []}\n"
+)
+
+
+def test_a_method_added_to_a_class_there_before_joins_no_other_new_method(repo_factory) -> None:
+    repo, base, head = repo_factory(
+        {"src/engine.py": ENGINE, "tests/test_engine.py": ENGINE_TEST},
+        {"src/engine.py": ENGINE_WITH_PASSAGES, "tests/test_engine.py": ENGINE_TEST},
+    )
+    envelope = analyze(
+        {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "json"}
+    )
+    result = AnalysisResult.model_validate(envelope)
+    (take,) = [
+        item
+        for item in result.test_obligations
+        if set(item.behavior_change_ids) == _ids(result, "Engine._take")
+    ]
+    assert take.title == "Exercise the new `Engine._take` through `Engine.propose`"
+    assert not _obligations(result, "Engine._take") & _obligations(result, "Engine._annotate")
+    assert _card(result, "Engine._take") != _card(result, "Engine._annotate")
