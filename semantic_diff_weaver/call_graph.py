@@ -472,7 +472,7 @@ class CallGraph:
     ) -> set[Node]:
         named = self._named[path]
         uses: set[Node] = set()
-        for name in item.names | item.attributes | item.own_attributes:
+        for name in item.names | item.attributes | item.own_attributes | item.super_attributes:
             # A name in the module's own code, by name alone: `self._helper()` reaches the
             # method, at the cost of every other symbol called `_helper`.
             uses.update((path, symbol) for symbol in named.get(bare_name(name), ()))
@@ -539,7 +539,9 @@ class CallGraph:
         held: dict[Node, frozenset[Node]] = {}
         # The attributes each symbol uses: the names of the methods it may call.
         calls = {
-            (path, qualified): frozenset(bare_name(name) for name in item.attributes)
+            (path, qualified): frozenset(
+                bare_name(name) for name in item.attributes | item.super_attributes
+            )
             for path, module in self.modules.items()
             for qualified, item in module.symbols.items()
         }
@@ -627,17 +629,43 @@ class CallGraph:
 
     def calling(self, node: Node) -> frozenset[Node]:
         """Those of `node`'s users whose own code calls it by its name as it is: a function's
-        `_clean(name)` or `text._clean(name)`, and a method's `box._clean()`, or `self._clean()`
-        in a method of its class or of one inheriting from it.
+        `_clean(name)` or `text._clean(name)`, and a method's `box._clean()`, `self._clean()` in a
+        method of its class or of one inheriting from it, or `super()._clean()` in a method of a
+        class inheriting from its class.
 
         `users` also counts every name that reads alike, as `self._helper()` reaching the method
         needs, at the cost of a variable `branch` reaching `_branch`, an attribute `.exits`
-        reaching `_exits`, and a method's `self._label()` reaching a function `_label`: a test may
-        reach the symbol that way, but no call shows it. And it counts a name the code only hands
-        on, as attrs's `add_replace` hands the `__replace__` it defines to `_add_method_dunders`,
-        which stores it on the class: what is handed on runs when something else calls it, so
-        running the code that hands it on need not reach it.
+        reaching `_exits`, a method's `self._label()` reaching a function `_label`, and
+        `super().__init__()` reaching every `__init__` in the module: a test may reach the symbol
+        that way, but no call shows it. And it counts a name the code only hands on, as attrs's
+        `add_replace` hands the `__replace__` it defines to `_add_method_dunders`, which stores it
+        on the class: what is handed on runs when something else calls it, so running the code
+        that hands it on need not reach it.
         """
+        return self._spelling(node, called=True)
+
+    def naming(self, node: Node) -> frozenset[Node]:
+        """Those of `node`'s users whose own code names it as it is, calling it or handing it on,
+        by the rules `calling` reads a call by: `register(_clean)` names `_clean`, while a
+        dataclass's field `extractor` only reads like a class `_Extractor`."""
+        return self._spelling(node, called=False)
+
+    def handing_state(self, node: Node, slots: frozenset[str]) -> frozenset[Node]:
+        """Those of the code calling `node` (see `calling`) that hand it their own instance, or
+        what that holds, at one of `slots`, positions and keywords: `self._keep(self._dec, key,
+        got)` hands `_keep` the cache `self._dec` at `0`, and what `_keep` changes in it outlives
+        the call."""
+        name = node[1].rpartition(".")[2]
+        return frozenset(
+            user
+            for user in self.calling(node)
+            if any(
+                (name, slot) in self.modules[user[0]].symbols[user[1]].state_arguments
+                for slot in slots
+            )
+        )
+
+    def _spelling(self, node: Node, *, called: bool) -> frozenset[Node]:
         owner, _, name = node[1].rpartition(".")
         # A method is reached as an attribute, never by its bare name; a function by either.
         cls = (node[0], owner) if owner and (node[0], owner) in self._bases else None
@@ -645,11 +673,24 @@ class CallGraph:
         for user in self.users(node):
             # Every user is a symbol of an indexed module: `users` reads no other.
             item = self.modules[user[0]].symbols[user[1]]
-            if name in item.called_attributes or (cls is None and name in item.called_names):
+            if called:
+                names, attributes = item.called_names, item.called_attributes
+                own, inherited = item.called_own_attributes, item.called_super_attributes
+            else:
+                names, attributes = item.names, item.attributes
+                own, inherited = item.own_attributes, item.super_attributes
+            if name in attributes or (cls is None and name in names):
                 found.add(user)
-            elif cls is not None and name in item.called_own_attributes:
+            elif cls is not None and (name in own or name in inherited):
                 family = self._family(user)
-                if family is not None and cls in _closure(family, self._bases):
+                if family is None:
+                    continue
+                ancestors = _closure(family, self._bases)
+                # `self._clean` is a member of the method's own class or of one it inherits
+                # from, and `super()._clean` of one it inherits from alone.
+                if (name in own and cls in ancestors) or (
+                    name in inherited and cls != family and cls in ancestors
+                ):
                     found.add(user)
         return frozenset(found)
 

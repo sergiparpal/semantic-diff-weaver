@@ -643,6 +643,62 @@ def test_the_code_calling_a_symbol_spells_its_name_and_a_name_that_reads_alike_d
     assert graph.calling(method) == {("tools.py", "Box.name"), ("tools.py", "Crate.tag")}
 
 
+def test_super_calls_and_names_only_a_method_of_a_class_the_caller_inherits_from() -> None:
+    """burgess's `EvidenceError.__init__` calls `super().__init__(...)`, which `users` reads as
+    every `__init__` in the module, its `_Extractor.__init__` included. `calling` and `naming`
+    keep `super().f` for the classes the caller's class inherits from, never its own."""
+    graph = graph_of(
+        {
+            "tools.py": (
+                "class Base:\n    def __init__(self, code):\n        self.code = code\n\n"
+                "    def close(self):\n        return None\n\n\n"
+                "class Error(Base):\n"
+                "    def __init__(self, code):\n        super().__init__(code)\n\n"
+                "    def close(self):\n        return 1\n\n"
+                "    def reset(self):\n        return super().close()\n\n\n"
+                "class _Extractor:\n    def __init__(self):\n        self.parts = []\n"
+            ),
+        }
+    )
+    init, reset = ("tools.py", "Error.__init__"), ("tools.py", "Error.reset")
+    other = ("tools.py", "_Extractor.__init__")
+    assert init in graph.users(other)
+    assert graph.calling(other) == graph.naming(other) == frozenset()
+    assert graph.calling(("tools.py", "Base.__init__")) == {init}
+    assert graph.calling(("tools.py", "Base.close")) == {reset}
+    # `super()` skips the caller's own class: `Error.reset` never runs `Error.close`.
+    assert reset in graph.users(("tools.py", "Error.close"))
+    assert graph.calling(("tools.py", "Error.close")) == frozenset()
+    assert graph.naming(("tools.py", "Error.close")) == frozenset()
+
+
+def test_the_code_naming_a_symbol_spells_its_name_whether_it_calls_it_or_hands_it_on() -> None:
+    """`keep` hands `_label` on and names it, as `show` does calling it; `count`'s variable
+    `label` and the dataclass field `extractor` only read alike, which `users` also counts."""
+    graph = graph_of(
+        {
+            "tools.py": (
+                "def _label(x):\n    return str(x)\n\n\n"
+                "def show(x):\n    return _label(x)\n\n\n"
+                "def keep(registry):\n    registry.append(_label)\n    return registry\n\n\n"
+                "def count(items):\n    label = len(items)\n    return label\n\n\n"
+                "class Copy:\n    extractor: str = ''\n\n\n"
+                "class _Extractor:\n    pass\n\n\n"
+                "def html_text(markup):\n    return _Extractor()\n\n\n"
+                "class Box:\n    def name(self):\n        return self._fill\n\n"
+                "    def _fill(self):\n        return 'box'\n"
+            ),
+        }
+    )
+    label, extractor = ("tools.py", "_label"), ("tools.py", "_Extractor")
+    assert ("tools.py", "count") in graph.users(label)
+    assert graph.naming(label) == {("tools.py", "show"), ("tools.py", "keep")}
+    assert ("tools.py", "Copy") in graph.users(extractor)
+    assert graph.naming(extractor) == {("tools.py", "html_text")}
+    assert graph.naming(("tools.py", "Box._fill")) == {("tools.py", "Box.name")}
+    assert graph.calling(("tools.py", "Box._fill")) == frozenset()
+
+
 def test_code_that_only_hands_a_symbol_on_does_not_call_it() -> None:
     """attrs's `add_replace` defines `__replace__` and hands it to `_add_method_dunders`, which
     stores it on the class: running `add_replace` never runs it. `users` keeps such code, since

@@ -40,6 +40,7 @@ from .ast_diff.types import (
     ExitPath,
     FunctionExit,
     FunctionPrint,
+    FunctionWrite,
     HandledFailure,
     LocalAssignment,
     LocalChange,
@@ -54,6 +55,7 @@ from .models import (
     ObligationType,
 )
 from .semantic_candidates import (
+    METHOD_KINDS,
     NAMING_NOTHING,
     SIDE_EFFECT_TERMS,
     evidence_id,
@@ -359,6 +361,13 @@ class Change:
     # prints and the conditions on its path; and how many calls print.
     printed: tuple[FunctionPrint, ...] = ()
     printed_total: int = 0
+    # What an added callable's own code leaves changed in place on its instance or on what a
+    # parameter names, as `ast_diff` records it: each how, what is left changed, the statement's
+    # target or call as code, and the conditions on its path; how many statements do; and each
+    # parameter so changed, with the position a caller passes it at, -1 for a keyword alone.
+    left: tuple[FunctionWrite, ...] = ()
+    left_total: int = 0
+    left_parameters: tuple[tuple[str, int], ...] = ()
     # What its symbol's changed code reads that calls for a discriminating input, as `ast_diff`
     # records it (see `ast_diff.analyze.changed_inputs`): each a kind, what it reads, and, for the
     # calendar clock, how many reads.
@@ -504,6 +513,9 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         exits_total=_count(metadata.get("exits_total"), len(exits)),
         printed=(printed := _printed(metadata.get("printed"))),
         printed_total=_count(metadata.get("printed_total"), len(printed)),
+        left=(left := _left(metadata.get("left"))),
+        left_total=_count(metadata.get("left_total"), len(left)),
+        left_parameters=_left_parameters(metadata.get("left_parameters")),
         inputs=_inputs(metadata.get("inputs")),
         gained_items=_gained(metadata.get("gained_items")),
         definitions=_definitions(metadata.get("definitions")),
@@ -752,6 +764,46 @@ def _printed(value: object) -> tuple[FunctionPrint, ...]:
             if path is not None:
                 found.append((item[0], path))
     return tuple(found)
+
+
+_LEFT_HOWS = frozenset({"set", "delete", "call"})
+
+
+def _left(value: object) -> tuple[FunctionWrite, ...]:
+    """What a delta's metadata records an added callable leaves changed, each how, what, the
+    statement as code, and the conditions on its path. One out of shape is dropped."""
+    if not isinstance(value, (list, tuple)):
+        return ()
+    found: list[FunctionWrite] = []
+    for item in value:
+        if (
+            isinstance(item, (list, tuple))
+            and len(item) == 4
+            and item[0] in _LEFT_HOWS
+            and all(isinstance(part, str) and part for part in item[1:3])
+        ):
+            path = _path(item[3])
+            if path is not None:
+                found.append((item[0], item[1], item[2], path))
+    return tuple(found)
+
+
+def _left_parameters(value: object) -> tuple[tuple[str, int], ...]:
+    """The parameters a delta's metadata records an added callable changes, each a name and the
+    position a caller passes it at. One out of shape is dropped."""
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(
+        (item[0], item[1])
+        for item in value
+        if isinstance(item, (list, tuple))
+        and len(item) == 2
+        and isinstance(item[0], str)
+        and item[0]
+        and isinstance(item[1], int)
+        and not isinstance(item[1], bool)
+        and item[1] >= -1
+    )
 
 
 def _path(value: object) -> ExitPath | None:
@@ -1133,6 +1185,8 @@ class _Finding:
     # it; and those of them the module adds whose readers' findings say how they read them.
     read_by: tuple[tuple[str, tuple[str, ...]], ...] = ()
     covered: tuple[str, ...] = ()
+    # What a private callable it adds leaves changed that outlives its callers' calls.
+    leaves: tuple[str, ...] = ()
 
     @property
     def runs(self) -> str:
@@ -1870,6 +1924,32 @@ def _printed_text(change: Change, outcomes: Sequence[_Outcome], room: int) -> st
     return fitting[0] if fitting else texts[-1]
 
 
+_LEFT_VERBS = {"set": "sets", "delete": "deletes", "call": "calls"}
+
+
+def _left_line(how: str, shown: str, path: ExitPath, summary: bool) -> str:
+    said = f"{_LEFT_VERBS[how]} {quote(shown)}"
+    return f"{said} {_path_text(path, summary)}" if path else said
+
+
+def _left_text(change: Change, room: int) -> str:
+    """`it calls `cache.clear()` when `len(cache) >= self.cap`, and sets `cache[key]``: how an
+    added callable's own code changes what outlives the call, each with the conditions on its
+    path, in at most `room` characters. Where that is longer, fewer changes are named, and then
+    how many conditions a long path has."""
+    writes = change.left
+    texts = []
+    for count, summary in ((len(writes), False), (len(writes), True), (2, True), (1, True)):
+        shown = [_left_line(how, code, path, summary) for how, _, code, path in writes[:count]]
+        if more := change.left_total - len(shown):
+            shown.append(f"{more} more")
+        # A comma ends a path's condition before the next change: `when `a`, and sets `b``.
+        pathed = len(shown) == 2 and bool(writes[0][3])
+        texts.append(f"it {shown[0]}, and {shown[1]}" if pathed else f"it {_series(shown)}")
+    fitting = [text for text in texts if len(text) <= room]
+    return fitting[0] if fitting else texts[-1]
+
+
 def _lifecycle_scenario(found: _Finding) -> Scenario:
     added = found.change.kind == "symbol_added"
     shown = quote(found.evidence.new if added else found.evidence.old)
@@ -1887,6 +1967,9 @@ def _lifecycle_scenario(found: _Finding) -> Scenario:
     outcomes = outcomes_of(found.change) if added else []
     # What it prints, where what it returns tells nothing apart: a command's exit status `0`.
     printing = added and bool(found.change.printed) and says_little(outcomes)
+    # What it leaves changed beyond the call, where it returns and prints nothing.
+    leaving = added and bool(found.leaves) and not outcomes and not found.change.printed
+    left_in = quotes(found.leaves, len(found.leaves))
     many = len(outcomes) > 1
     if added and found.callers and is_private(found.evidence.symbol or ""):
         # A private helper is tested through the code that calls it, whose input a test chooses.
@@ -1916,6 +1999,15 @@ def _lifecycle_scenario(found: _Finding) -> Scenario:
                 f"{f'leads {found.subject} to each outcome' if many else f'reaches {found.subject}'}",
                 f"What {caller} returns, raises, or leaves is asserted{' for each' if many else ''}",
             )
+        if leaving:
+            given = f"{found.subject} is new: {shown}, and {callers} {verb} it; "
+            return found.scenario(
+                ObligationType.REGRESSION,
+                title,
+                given + _left_text(found.change, MAX_OBLIGATION_TEXT_CHARS - len(given)),
+                f"{caller} runs with input that reaches {found.subject}",
+                f"What {found.subject} leaves in {left_in}, through {caller}, is asserted",
+            )
         return found.scenario(
             ObligationType.REGRESSION,
             title,
@@ -1936,6 +2028,18 @@ def _lifecycle_scenario(found: _Finding) -> Scenario:
             "What it prints is asserted line by line, not only what it returns"
             if outcomes
             else "What it prints is asserted line by line",
+        )
+    if leaving:
+        given = f"{found.subject} is new: {shown}; "
+        paths = any(path for *_, path in found.change.left)
+        return found.scenario(
+            ObligationType.POSITIVE,
+            f"Assert what the new {found.subject} leaves in {left_in}",
+            given + _left_text(found.change, MAX_OBLIGATION_TEXT_CHARS - len(given)),
+            f"{found.called} once for each path to what it changes"
+            if paths
+            else f"{found.called} with a representative input",
+            f"What it leaves in {left_in} is asserted",
         )
     if added and outcomes:
         first = outcomes[0]
@@ -2532,8 +2636,9 @@ class Context:
     # The symbols whose code calls the symbol the finding adds.
     callers: tuple[str, ...] = ()
     # The findings' symbols, as (path, symbol), whose obligation speaks for this one when its
-    # own would say little: the code calling a private symbol it adds, the code that stopped
-    # calling one it removes, and the other symbols of its class.
+    # own would say little: the code naming a private symbol it adds as it is (see
+    # `CallGraph.naming`), the code that stopped calling one it removes, and the other symbols of
+    # its class.
     related: tuple[tuple[str, str], ...] = ()
     # For a function that changed only as the functions nested in it did, those of them whose
     # findings are in its category, in its module: they say what changed, and a test reaches
@@ -2555,6 +2660,16 @@ class Context:
     # own module first: their findings say all the finding does, and it joins the first of them
     # (`service._join_covered_names_to_reader`).
     covering: tuple[tuple[str, str], ...] = ()
+    # What a private callable the finding adds, returning nothing, leaves changed that outlives
+    # the calls of the code calling it: its own instance, as `self._seen`, in a class there
+    # before the change, or what that code hands it from its own instance, as a parameter
+    # `cache` handed `self._dec`. What it leaves there is what a test of it asserts, which the
+    # obligations of that code do not list (see `_leaves`).
+    leaves: tuple[str, ...] = ()
+    # For a symbol the finding removes, the findings whose changed call stopped calling it: what
+    # the code does in its place is where a test of that code sees what the symbol did, which
+    # the code's other findings, as a handler it gained, need not reach.
+    stopping: tuple[str, ...] = ()
 
 
 NO_CONTEXT = Context()
@@ -2735,6 +2850,7 @@ def _found(
         callers=context.callers,
         read_by=context.read_by,
         covered=context.covered,
+        leaves=context.leaves,
     )
 
 
@@ -2842,12 +2958,14 @@ def weakly_anchored(
         return not context.readers
     # A private callable added with something to assert keeps its own obligation, which lists
     # it: the code calling it says nothing of what it returns, as the field test's `_blend` did,
-    # or of what it prints, as `_set_against` did, joined to the obligation of `earlier`.
+    # of what it prints, as `_set_against` did, joined to the obligation of `earlier`, or of what
+    # it leaves changed beyond the call (see `Context.leaves`).
     return (
         change.kind in LIFECYCLE_KINDS
         and is_private(evidence.symbol or "")
         and not outcomes_of(change)
         and not change.printed
+        and not context.leaves
     )
 
 
@@ -2984,6 +3102,14 @@ def contexts_of(
                 called_anew[(item.path, item.symbol or "<module>")].update(
                     _callee(call) for call in change.called_anew
                 )
+    # The symbols the change adds: a method of one of these classes changes no state the code
+    # before it had, and relates to the class's other symbols.
+    added = {
+        (item.path, item.symbol or "<module>")
+        for behavior in behaviors
+        for item in behavior.evidence
+        if (change := changes.get(item.id)) is not None and change.kind == "symbol_added"
+    }
     found: dict[str, Context] = {}
     for behavior in behaviors:
         path, symbol = nodes[behavior.id]
@@ -3000,7 +3126,12 @@ def contexts_of(
             # candidate tests but no such claim.
             calling = graph.calling((path, symbol))
             callers = tuple(dict.fromkeys(node[1] for node in users if node in calling))
-            related.extend(users)
+            # And the code whose finding speaks for it names it, calling it or handing it on: a
+            # dataclass's field `extractor` that reads like a class `_Extractor` says nothing of
+            # what `_Extractor` does.
+            naming = graph.naming((path, symbol))
+            related.extend(node for node in users if node in naming)
+        stopping: list[str] = []
         if kind == "symbol_removed":
             owner, _, name = symbol.rpartition(".")
             # A removed constructor was called by its class's name.
@@ -3014,9 +3145,17 @@ def contexts_of(
                     if (change := changes.get(item.id)) is not None and change.kind == "call_change"
                     for call in change.removed
                 ):
+                    # The code that stopped calling it, and the finding of the call that did.
                     related.append(nodes[other.id])
+                    stopping.append(other.id)
         if kind in LIFECYCLE_KINDS and is_private(symbol):
             owner = symbol.rpartition(".")[0]
+            # Its class's own finding, as the `pass` a first method replaces, and the class's other
+            # symbols where they are new with it, sharing the state it holds, or went out with it.
+            # A method added to a class there before shares nothing with the class's other members
+            # but the class: burgess's `KGEngine` gained `_take_passage` and `_annotate_passages`,
+            # called from different tools, and the first joined the second's obligation.
+            members = kind == "symbol_removed" or (path, owner) in added
             if owner:
                 related.extend(
                     sorted(
@@ -3024,7 +3163,7 @@ def contexts_of(
                         for node in set(nodes.values())
                         if node[0] == path
                         and node != (path, symbol)
-                        and (node[1] == owner or node[1].startswith(f"{owner}."))
+                        and (node[1] == owner or (members and node[1].startswith(f"{owner}.")))
                     )
                 )
         nested = _nested_in(behavior, kind, behaviors, nodes)
@@ -3053,7 +3192,12 @@ def contexts_of(
                 covering = tuple(
                     dict.fromkeys(node for name in change.assigned_names for node in by_name[name])
                 )
-        if readers or callers or related or nested or read_by or followed:
+        leaves = (
+            _leaves(behavior, changes, graph, added)
+            if kind == "symbol_added" and is_private(symbol)
+            else ()
+        )
+        if readers or callers or related or nested or read_by or followed or leaves:
             found[behavior.id] = Context(
                 readers,
                 callers,
@@ -3063,8 +3207,61 @@ def contexts_of(
                 covered,
                 followed,
                 covering,
+                leaves,
+                tuple(stopping),
             )
     return found
+
+
+# What making an instance runs: its own state is the instance's to begin with.
+CONSTRUCTORS = frozenset({"__init__", "__new__", "__post_init__"})
+
+
+def _leaves(
+    behavior: BehaviorChange,
+    changes: Mapping[str, Change],
+    graph: CallGraph | None,
+    added: Collection[tuple[str, str]],
+) -> tuple[str, ...]:
+    """What a private callable the finding adds leaves changed that outlives its callers' calls
+    (see `Context.leaves`).
+
+    A method of a class there before the change that changes its own instance leaves what the
+    class's existing code may read. One of a class the change adds shares the state of the
+    class, which a test of the class reaches: burgess's `_Extractor` parses HTML with methods
+    that each change the parser, and their one obligation runs the parser. A parameter changed
+    in place counts only where code calling the callable hands it that code's own instance or
+    what that holds: a local list a caller fills through it is what that caller returns, which
+    its own obligation asserts.
+    """
+    picked = next(
+        (
+            (item, change)
+            for item in behavior.evidence
+            if (change := changes.get(item.id)) is not None and change.kind == "symbol_added"
+        ),
+        None,
+    )
+    if picked is None or not picked[1].left:
+        return ()
+    evidence, change = picked
+    path, symbol = evidence.path, evidence.symbol or ""
+    owner, _, name = symbol.rpartition(".")
+    if name in CONSTRUCTORS:
+        return ()
+    handed = dict(change.left_parameters)
+    found: list[str] = []
+    for _, what, _, _ in change.left:
+        if what in handed:
+            if graph is None or what in found:
+                continue
+            position = handed[what]
+            slots = frozenset({what, str(position)} if position >= 0 else {what})
+            if graph.handing_state((path, symbol), slots):
+                found.append(what)
+        elif change.symbol_kind in METHOD_KINDS and owner and (path, owner) not in added:
+            found.append(what)
+    return tuple(dict.fromkeys(found))
 
 
 def _nested_in(

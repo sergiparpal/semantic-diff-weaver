@@ -19,6 +19,21 @@
   430 obligations they had changed read as 0.31.0 wrote them and nothing else changes; on the 180
   development cases and the 22 judged field analyses, the 3 and 16 they changed read as before.
   No schema change.
+- **Obligations:** a symbol added or removed joins another finding's obligation, and so its card,
+  only through code that names it as it is or whose changed call stopped calling it. Judged on the
+  author's other repositories, 4 of 12 cards that 0.31.0 joined this way joined unrelated changes.
+  Now `super().f` names only a member of a class the caller's class inherits from; an added symbol
+  no longer relates to a name that only reads like it, nor, as a private method of a class there
+  before the change, to the class's other members; a symbol removed joins the changed call that
+  stopped calling it before a handler the same code gained; and a private callable added that
+  returns nothing but changes its own instance, or what its caller hands it from that caller's own
+  instance, keeps an obligation asking what it leaves there. Measured in three rounds on 411
+  commits of those repositories that no measure had read, the first two each found one more wrong
+  card, which the next change fixed, and the third judged the nine joined cards left, all right.
+  On the 143 analyses of the earlier judgment, the four cards split, two removed functions join
+  the call that replaced them, and one analysis at the cap of 100 obligations leaves out one more.
+  No finding or candidate test changes, nor anything on the 180 development cases or the 22 judged
+  field analyses. No schema change.
 - **Tests:** a Claude Code skill eval grader failed a right answer in the 0.35.0 run, and now
   passes it. In `triggers-in-spanish`, the pattern of `says-five-is-now-allowed` took a word of
   permitting, accepting, admitting, or passing only after "exactamente 5", and missed "ahora se

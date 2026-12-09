@@ -27,6 +27,7 @@ from .types import (
     FileStep,
     FunctionExit,
     FunctionPrint,
+    FunctionWrite,
     HandledFailure,
     InputHint,
     LocalDefinition,
@@ -1973,14 +1974,44 @@ def function_exits(
 
 @dataclass(frozen=True)
 class CallableExits:
-    """A callable's exits as `function_exits` records them, the local variables they read, and
-    what its own code prints."""
+    """A callable's exits as `function_exits` records them, the local variables they read, what
+    its own code prints, and what it leaves changed in place on its instance or its parameters."""
 
     exits: tuple[FunctionExit, ...]
     total: int
     definitions: tuple[LocalDefinition, ...]
     printed: tuple[FunctionPrint, ...] = ()
     printed_total: int = 0
+    left: tuple[FunctionWrite, ...] = ()
+    left_total: int = 0
+    left_parameters: tuple[tuple[str, int], ...] = ()
+
+
+# The methods of the builtin containers, and of `collections.deque`, that change one in place: a
+# call of one for what it does leaves the container changed.
+CONTAINER_MUTATORS = frozenset(
+    {
+        "add",
+        "append",
+        "appendleft",
+        "clear",
+        "difference_update",
+        "discard",
+        "extend",
+        "extendleft",
+        "insert",
+        "intersection_update",
+        "pop",
+        "popitem",
+        "popleft",
+        "remove",
+        "reverse",
+        "setdefault",
+        "sort",
+        "symmetric_difference_update",
+        "update",
+    }
+)
 
 
 def _printed(call: ast.Call) -> list[ast.expr] | None:
@@ -2024,6 +2055,13 @@ def callable_exits(
     dict(state)` returns more than `dict(state)`. A change is `set` and an item or an attribute
     assigned, `delete` and one deleted, or `call` and a call of one of its methods made for what
     it does, its value unused.
+
+    And what outlives the call: each such statement that changes the callable's own instance,
+    `self` or `cls` as its first parameter, below it, or the object a parameter names, unless the
+    code binds that parameter anew, at most `MAX_LEFT_CHANGES` of them in the order of the code,
+    with the parameters so changed. A call counts only as a method of a container that changes it
+    (see `CONTAINER_MUTATORS`): `self._seen.update(found)` does, while `self.close()` calls a
+    method that is code of its own. `*args` and `**kwargs` are made anew for each call.
     """
     if inline and any(
         isinstance(item, (ast.Yield, ast.YieldFrom)) for item, _ in _own_code(node.body)
@@ -2044,6 +2082,13 @@ def callable_exits(
     # What the code prints, and how many calls print.
     printed: list[FunctionPrint] = []
     printed_total = 0
+    arguments = node.args
+    positional = [*arguments.posonlyargs, *arguments.args]
+    receiver = positional[0].arg if positional and positional[0].arg in INSTANCE_NAMES else None
+    # What a caller hands the callable and keeps: not `*args` or `**kwargs`, made for each call.
+    handed = {item.arg for item in (*positional, *arguments.kwonlyargs)} - {receiver}
+    # Each statement changing what outlives the call, kept as its nodes until it proves needed.
+    writes: list[tuple[str, str, str, ast.expr, ExitPath]] = []
 
     def code(expression: ast.AST) -> str:
         return known.get(id(expression)) or unparse_redacted(expression, limits.MAX_EXIT_CHARS)
@@ -2115,6 +2160,31 @@ def callable_exits(
             kept = changed.setdefault(root.id, [])
             if len(kept) < limits.MAX_LOCAL_CHANGES:
                 kept.append((how, shown, path))
+            if root.id == receiver or root.id in handed:
+                leave(how, target, shown, path, root.id)
+
+    def leave(how: str, target: ast.expr, shown: ast.expr, path: ExitPath, root: str) -> None:
+        """Record a change to the callable's own instance or to what a parameter names."""
+        # What is changed: the object an item or an attribute is set on, or a method called on.
+        changed_object = target
+        if how == "call":
+            if not isinstance(target, ast.Attribute) or target.attr not in CONTAINER_MUTATORS:
+                return
+            changed_object = target.value
+        if root != receiver:
+            writes.append((root, how, root, shown, path))
+            return
+        # Below the instance, the attribute holding what changes: `self._seen` for
+        # `self._seen[key] = True`. A method the instance itself is called on is its own code.
+        below = changed_object
+        while isinstance(below, (ast.Attribute, ast.Subscript)) and not (
+            isinstance(below.value, ast.Name) and below.value.id == root
+        ):
+            below = below.value
+        if below is changed_object and how == "call" and isinstance(below, ast.Name):
+            return
+        what = f"{root}.{below.attr}" if isinstance(below, ast.Attribute) else root
+        writes.append((root, how, what, shown, path))
 
     def walk(statements: list[ast.stmt], branches: ExitPath, around: ExitPath) -> None:
         for statement in statements:
@@ -2199,12 +2269,38 @@ def callable_exits(
     walk(node.body, (), ())
     if not _always_exits(node.body):
         record("return", "None", None, (), ())
+    # A parameter the code binds anew may name another object by the time it is changed.
+    kept_writes = [item for item in writes if item[0] == receiver or item[0] not in assigned]
+    left = tuple(
+        (
+            how,
+            what,
+            f"{code(shown.func)}({'...' if shown.args or shown.keywords else ''})"
+            if isinstance(shown, ast.Call)
+            else code(shown),
+            path,
+        )
+        for _, how, what, shown, path in kept_writes[: limits.MAX_LEFT_CHANGES]
+    )
+    after_receiver = [item.arg for item in positional if item.arg != receiver]
+    left_parameters = tuple(
+        (name, after_receiver.index(name) if name in after_receiver else -1)
+        for name in dict.fromkeys(root for root, *_ in kept_writes if root != receiver)
+    )
     if not assigned:
         # What the values read matters only for a name the code assigns: most callables have none.
-        return CallableExits(tuple(found), total, (), tuple(printed), printed_total)
+        return CallableExits(
+            tuple(found),
+            total,
+            (),
+            tuple(printed),
+            printed_total,
+            left,
+            len(kept_writes),
+            left_parameters,
+        )
     reads = (name for value in values for name in _names_read(value))
     read = [name for name in dict.fromkeys(reads) if name in assigned]
-    arguments = node.args
     parameters = {
         item.arg
         for item in (
@@ -2230,7 +2326,16 @@ def callable_exits(
             )
             if len(definitions) == limits.MAX_DEFINED_LOCALS:
                 break
-    return CallableExits(tuple(found), total, tuple(definitions), tuple(printed), printed_total)
+    return CallableExits(
+        tuple(found),
+        total,
+        tuple(definitions),
+        tuple(printed),
+        printed_total,
+        left,
+        len(kept_writes),
+        left_parameters,
+    )
 
 
 def _names_read(expression: ast.expr) -> list[str]:
@@ -3273,6 +3378,9 @@ def snapshot_symbol(
     exits_total = 0
     printed: tuple[FunctionPrint, ...] = ()
     printed_total = 0
+    left: tuple[FunctionWrite, ...] = ()
+    left_total = 0
+    left_parameters: tuple[tuple[str, int], ...] = ()
     inputs: tuple[InputHint, ...] = ()
     renaming: dict[str, str] = {}
     without_local_names: str | None = None
@@ -3303,6 +3411,7 @@ def snapshot_symbol(
         walked = callable_exits(node, inline=inline, texts=visitor.texts)
         exits, exits_total, definitions = walked.exits, walked.total, walked.definitions
         printed, printed_total = walked.printed, walked.printed_total
+        left, left_total, left_parameters = walked.left, walked.left_total, walked.left_parameters
         inputs = hints_of(node.name, visitor.hints, makers)
         # Only a body that binds a name has one to rename, and the dump its fingerprint was made
         # from is where the renaming is applied.
@@ -3369,6 +3478,9 @@ def snapshot_symbol(
         exits_total=exits_total,
         printed=printed,
         printed_total=printed_total,
+        left=left,
+        left_total=left_total,
+        left_parameters=left_parameters,
         dispatches=visitor.dispatches,
         definitions=definitions,
         docstring_only=not body_without_docstring(body),
@@ -3644,6 +3756,13 @@ _REFERENCE_NODES = frozenset(
 _NONE: frozenset[str] = frozenset()
 
 
+def _is_super(node: ast.AST) -> bool:
+    """Whether an expression calls `super`, as `super().__init__` does."""
+    if not isinstance(node, ast.Call):
+        return False
+    return isinstance(node.func, ast.Name) and node.func.id == "super"
+
+
 def symbol_references(node: ast.AST, kind: str) -> SymbolReferences:
     """What a symbol's code uses — every name and attribute, called or not — and its chains, and
     which of those names and attributes it calls."""
@@ -3651,11 +3770,14 @@ def symbol_references(node: ast.AST, kind: str) -> SymbolReferences:
     dotted: set[str] = set()
     attributes: set[str] = set()
     own_attributes: set[str] = set()
+    super_attributes: set[str] = set()
     bound: set[str] = set()
     declared: set[str] = set()
     called_names: set[str] = set()
     called_attributes: set[str] = set()
     called_own_attributes: set[str] = set()
+    called_super_attributes: set[str] = set()
+    state_arguments: set[tuple[str, str]] = set()
     receiver = _receiver(node, kind)
     for child in ast.walk(node):
         if type(child) not in _REFERENCE_NODES:
@@ -3667,6 +3789,8 @@ def symbol_references(node: ast.AST, kind: str) -> SymbolReferences:
         elif isinstance(child, ast.Attribute):
             if isinstance(child.value, ast.Name) and child.value.id == receiver:
                 own_attributes.add(child.attr)
+            elif _is_super(child.value):
+                super_attributes.add(child.attr)
             else:
                 attributes.add(child.attr)
             if chain := _dotted(child):
@@ -3679,13 +3803,20 @@ def symbol_references(node: ast.AST, kind: str) -> SymbolReferences:
             declared.update(child.names)
         elif isinstance(child, ast.Call):
             function = child.func
+            callee = None
             if isinstance(function, ast.Name):
                 called_names.add(function.id)
+                callee = function.id
             elif isinstance(function, ast.Attribute):
                 if isinstance(function.value, ast.Name) and function.value.id == receiver:
                     called_own_attributes.add(function.attr)
+                elif _is_super(function.value):
+                    called_super_attributes.add(function.attr)
                 else:
                     called_attributes.add(function.attr)
+                callee = function.attr
+            if receiver is not None and callee is not None:
+                state_arguments.update(_state_arguments(child, callee, receiver))
     returns = getattr(node, "returns", None)
     return SymbolReferences(
         names=frozenset(names),
@@ -3694,13 +3825,38 @@ def symbol_references(node: ast.AST, kind: str) -> SymbolReferences:
         dotted=frozenset(dotted),
         attributes=frozenset(attributes),
         own_attributes=frozenset(own_attributes),
+        super_attributes=frozenset(super_attributes) if super_attributes else _NONE,
         bases=_bases(node) if isinstance(node, ast.ClassDef) else (),
         returns=_written_names(returns) if isinstance(returns, ast.expr) else frozenset(),
         bound=frozenset(bound - declared),
         called_names=frozenset(called_names) if called_names else _NONE,
         called_attributes=frozenset(called_attributes) if called_attributes else _NONE,
         called_own_attributes=frozenset(called_own_attributes) if called_own_attributes else _NONE,
+        called_super_attributes=(
+            frozenset(called_super_attributes) if called_super_attributes else _NONE
+        ),
+        state_arguments=frozenset(state_arguments) if state_arguments else frozenset(),
     )
+
+
+def _state_arguments(call: ast.Call, callee: str, receiver: str) -> Iterator[tuple[str, str]]:
+    """Each argument of a call that hands on the caller's own instance or what that holds, as the
+    name called and the argument's position or keyword."""
+
+    def rooted(argument: ast.expr) -> bool:
+        while isinstance(argument, (ast.Attribute, ast.Subscript)):
+            argument = argument.value
+        return isinstance(argument, ast.Name) and argument.id == receiver
+
+    for index, argument in enumerate(call.args):
+        # Past an unpacked argument, positions are not known.
+        if isinstance(argument, ast.Starred):
+            break
+        if rooted(argument):
+            yield callee, str(index)
+    for keyword in call.keywords:
+        if keyword.arg is not None and rooted(keyword.value):
+            yield callee, keyword.arg
 
 
 def import_bindings(tree: ast.AST, package: str) -> tuple[dict[str, str], frozenset[str]]:

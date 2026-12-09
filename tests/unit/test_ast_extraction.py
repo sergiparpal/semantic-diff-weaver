@@ -193,6 +193,24 @@ def test_a_method_records_apart_what_it_reads_on_its_own_instance() -> None:
     assert symbols["free"].attributes == {"loose"}
 
 
+def test_a_method_records_apart_what_it_reads_through_super() -> None:
+    """`super().__init__` names a member of a class the method's class inherits from, never the
+    `__init__` of another class in the module."""
+    source = (
+        "class Error(Base):\n"
+        "    def __init__(self, code):\n"
+        "        super().__init__(code)\n"
+        "        self.hook = super(Error, self).close\n"
+        "        other.__init__(code)\n"
+    )
+    init = module_references(source, package="pkg").symbols["Error.__init__"]
+    assert init.super_attributes == {"__init__", "close"}
+    assert init.called_super_attributes == {"__init__"}
+    assert init.attributes == {"__init__"}
+    assert init.called_attributes == {"__init__"}
+    assert init.own_attributes == {"hook"}
+
+
 def test_a_symbol_records_the_names_it_binds_itself_unless_declared_global() -> None:
     """A local `config` is no module's `config`; one written under `global` is the module's."""
     source = (

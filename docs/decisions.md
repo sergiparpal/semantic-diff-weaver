@@ -553,6 +553,82 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## What a symbol added or removed joins, fixed and judged on unseen commits (2026-12-09)
+
+The judgment of 2026-12-08 failed the criterion of one card for a symbol added or removed beside
+the change that holds its obligations (2026-12-05): 4 of 12 joined cards joined unrelated changes.
+The card only shows a link that `obligations._folded` makes before the brief, from a weakly
+anchored finding, whose scenario says little of its own, to the obligation of a finding related to
+it. So the fix is in what `_folded` relates and links. It has five changes, the last two for causes
+found while measuring the first ones. Each was measured in sample, against checks written first,
+and out of sample, against a criterion written before any run, on joined cards the author had not
+seen.
+
+- **The changes.**
+  - **`super()` as a call to its name.** `super().__init__(...)` in burgess's
+    `EvidenceError.__init__` counted as a call to every `__init__` of its module, so two unrelated
+    constructors joined. In `CallGraph.calling` and `naming`, `super().f` now names only a member
+    of a class the caller's class inherits from.
+  - **A name that reads alike.** `CallGraph.users` reaches a symbol from any name that reads like
+    it, as a candidate test needs, so a dataclass field `extractor` counted as a use of the class
+    `_Extractor`. A symbol added now relates only to code spelling its name as it is
+    (`CallGraph.naming`); `users` is unchanged.
+  - **A helper whose work is a state change.** A private callable added that returns nothing was
+    weakly anchored, and joined an obligation that cannot see what it changes: a cache's `_keep`,
+    and a method that picks the reads a log records. One that changes its own instance, in a class
+    there before the change, or what a caller hands it from that caller's own instance, now keeps
+    an obligation that lists each change and asks what it leaves there.
+  - **Two new methods of an old class.** A private method added related to every other member of
+    its class. In burgess's `KGEngine`, the new `_take_passage` had no candidate test where its
+    callers had one, so it could not share their obligation, and it joined another new method,
+    which runs another tool. A method added now relates to code naming it and to its class's own
+    finding, and to the class's other members only where the change adds the class; one removed
+    keeps the whole relation.
+  - **The first finding of the code that stopped calling.** A symbol removed relates to the code
+    whose changed call stopped calling it, but `_folded` took that code's first strong finding: in
+    distiller, `run`'s new handler, rather than the call change that replaced `_evaluated_runs` and
+    `_read_record_files`. The findings whose changed call stopped calling the symbol now come
+    first (`Context.stopping`).
+- **The corpus.** The commits of the same five repositories before 2026-11-20, which the earlier
+  judgment had not read: the 407 on `main`'s first-parent line that change Python, outside the
+  ranges earlier field tests reviewed, and, from the second round on, the four committed since.
+  Each was analyzed deterministically, as in the earlier judgment: 367 analyses read a file, 41
+  none, and 3 exceeded the diff limits.
+- **Each round's criterion.** In sample, on the 2026-12-08 corpus, the development cases, the
+  field analyses, and this corpus: findings and test selection unchanged everywhere, and only the
+  cards named in advance moving. Out of sample: no joined card judged to join unrelated changes or
+  to repeat another (C1); and where the change moves a card, its new card judged useful more often
+  than the old, with at most one useful card lost (C2).
+- **Round 1, the first three changes: C1 failed, 11 of 12 right.** In sample, the four wrong joins
+  split and nothing else moved, but for one side effect: burgess's d8d6fab reaches the cap of 100
+  obligations, and `_Extractor`'s own obligation now pushes one more out, with the cap's warning.
+  Out of sample, the change moved two cards. The new one was useful for a cache's refresh, whose
+  state it now asks for, where the old was not; neither was useful for two helpers of a replay.
+  C2 held. The wrong joined card was `_take_passage`'s, the fourth change's cause.
+- **Round 2, the fourth change: C1 failed, 11 of 12 right.** Its first version also cut the
+  relation to the class's own finding, and failed a test where a constructor added to a class there
+  before joins that finding, whose changed line is the `pass` it replaces; it was amended to keep
+  that relation before any run. In sample, only `_take_passage`'s card moved: it has an obligation
+  of its own, through `kg_propose`. Out of sample nothing moved, so C2 had no items. The wrong
+  joined card was distiller's, the fifth change's cause.
+- **Round 3, the fifth change: C1 held, 9 of 9 right.** In sample, three cards moved, each judged
+  before and judged again, all right. distiller's two removed functions share "Assert what `run`
+  now prints", whose Given quotes the calls it replaced. Two cards judged right before stay right
+  with the changed call that replaced their removed helpers: burgess's `_arm_beats`, with
+  `ideation`'s validation rather than its boundary, and, in the 2026-12-08 corpus, two removed
+  functions of a script, with its changed call rather than its handler. The checks had named the
+  first two; the third was added to the cards judged again before any item was built. Out of
+  sample nothing else moved, and the nine joined cards left unjudged were all right.
+- **Where it stands.** Of the 33 joined cards in this corpus, 32 were judged right where the change
+  leaves them. The other, the two helpers of a replay that round 1 showed as a moved card, was
+  useful in neither version: their shared obligation asks only that the replay no longer raises
+  `NotImplementedError`, not for the line they log. No round moved a development case or a field
+  analysis, so #196's five development joins and three field pairs hold. No finding, candidate
+  test, schema, golden, or benchmark measure changes.
+- **Fitted to these cards.** Each change was written after reading the card it fixes, and judged
+  on cards not yet seen. This corpus has none left, so the next field judgment is the next unseen
+  test.
+
 ## The changes of 0.31.0 to 0.35.0, judged out of sample (2026-12-08)
 
 Releases 0.31.0 to 0.35.0 each shipped a change whose last criterion was out of sample, the next
@@ -613,7 +689,8 @@ decided apart, and recorded with it.
   its methods joined `Copy`. The other two are helpers whose work is a state change, a cache's
   `_keep` and a method that picks the reads a log records: they return nothing, so they count as
   weakly anchored and fold into a related symbol's obligation, which does not see that change.
-  Without the card, each of the four would again be a card that repeats another's obligation.
+  Without the card, each of the four would again be a card that repeats another's obligation. The
+  card stays, and what led to the four is fixed, as the entry above records.
 - **The exact type stays open.** No change in the 143 analyses compares a value's exact type, so
   its criterion still waits for the field.
 
@@ -1068,6 +1145,11 @@ cards held exactly the same obligations, and each time one card repeated the oth
   useful joins another judged useful.
 - **Fitted to these notes.** The rule was written after reading the notes it is measured against,
   so the next field judgments are the first unseen test.
+- **Judged out of sample (2026-12-08).** On the author's other repositories, 4 of 12 joined cards
+  joined unrelated changes (see "The changes of 0.31.0 to 0.35.0, judged out of sample"). Each join
+  was `obligations._folded`'s, which the card only shows, so the rule stays. Five causes in what
+  `_folded` relates and links were fixed, and judged on unseen commits (see "What a symbol added or
+  removed joins, fixed and judged on unseen commits").
 
 ## A side-effect call's obligation, written from the call that changed (2026-12-05)
 

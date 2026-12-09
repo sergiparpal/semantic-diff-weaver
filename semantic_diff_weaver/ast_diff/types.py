@@ -16,6 +16,12 @@ FunctionExit = tuple[str, str, ExitPath]
 # A line a callable's own code prints, as `callable_exits` records it: what it prints as code,
 # empty for an empty line, and the conditions on the path to the call, as an exit's.
 FunctionPrint = tuple[str, ExitPath]
+# A statement of a callable's own code that changes in place what outlives the call, as
+# `callable_exits` records it: its own instance, or what a parameter names. How, `set` for an item
+# or an attribute assigned, `delete` for one deleted, and `call` for a method of a container
+# called for what it does; what is left changed, `self._seen` below the instance or the
+# parameter's name; the target or the call as code; and the conditions on the path to it.
+FunctionWrite = tuple[str, str, str, ExitPath]
 # What a callable's own code reads in a way that calls for a discriminating input, as
 # `extract.input_hints` records it: the kind, what it reads as code, and its first and last line.
 # The kinds: `falsy`, a record's field whose truth decides a test, `if t['seconds']`, which reads
@@ -216,6 +222,13 @@ class SymbolSnapshot:
     # `sys.stdout.write(...)` or `sys.stderr.write(...)`. None for a generator or any other symbol.
     printed: tuple[FunctionPrint, ...] = ()
     printed_total: int = 0
+    # What a callable's own code leaves changed in place on its instance or on what a parameter
+    # names, at most `MAX_LEFT_CHANGES` of the statements that do, and how many there are; and
+    # each parameter so changed, with the position a caller passes it at, past `self` or `cls`,
+    # and -1 for one passed only by keyword. None for a generator or any other symbol.
+    left: tuple[FunctionWrite, ...] = ()
+    left_total: int = 0
+    left_parameters: tuple[tuple[str, int], ...] = ()
     # Each value its own code returns that calls through a table of callables written in place,
     # by its text in `features["returns"]`, with that table (see `extract.dispatch_table`).
     dispatches: dict[str, DispatchTable] = field(default_factory=dict)
@@ -306,6 +319,9 @@ class SymbolReferences:
     # The attributes a method reads on its own instance or class, `self.path`, which only its
     # class and the classes it inherits from define.
     own_attributes: frozenset[str] = frozenset()
+    # The attributes it reads through `super()`, `super().__init__`, which only the classes its
+    # class inherits from define: an `__init__` of another class in the module is not one.
+    super_attributes: frozenset[str] = frozenset()
     # A class's bases as written, each a name or an attribute chain: its instances inherit
     # their methods.
     bases: tuple[str, ...] = ()
@@ -316,11 +332,16 @@ class SymbolReferences:
     # unless it declares them `global`: a local `config` is no module's `config`.
     bound: frozenset[str] = frozenset()
     # Of those names and attributes, the ones its code calls: `f(...)`, `x.f(...)`, and, for a
-    # method, `self.f(...)`. A name it only hands on, `register(f)`, runs where whatever it is
-    # handed to calls it, which need not be this code.
+    # method, `self.f(...)` and `super().f(...)`. A name it only hands on, `register(f)`, runs
+    # where whatever it is handed to calls it, which need not be this code.
     called_names: frozenset[str] = frozenset()
     called_attributes: frozenset[str] = frozenset()
     called_own_attributes: frozenset[str] = frozenset()
+    called_super_attributes: frozenset[str] = frozenset()
+    # For a method, each argument of its calls that hands on its own instance or what that holds,
+    # as the name called and the argument's position or keyword: `self._keep(self._dec, key, got)`
+    # is `("_keep", "0")`. What the callee changes in it outlives the call.
+    state_arguments: frozenset[tuple[str, str]] = frozenset()
 
 
 @dataclass(frozen=True)

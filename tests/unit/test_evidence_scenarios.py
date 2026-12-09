@@ -1503,9 +1503,10 @@ class _Graph:
 
     incomplete = False
 
-    def __init__(self, readers=None, users=None) -> None:
+    def __init__(self, readers=None, users=None, naming=None) -> None:
         self._readers = readers or {}
         self._users = users or {}
+        self._naming = naming
 
     def readers(self, path: str, variable: str):
         return frozenset(self._readers.get((path, variable), ()))
@@ -1515,6 +1516,11 @@ class _Graph:
 
     def calling(self, node):
         return self.users(node)
+
+    def naming(self, node):
+        if self._naming is None:
+            return self.users(node)
+        return frozenset(self._naming.get(node, ()))
 
 
 def test_the_context_of_a_finding_names_its_readers_callers_and_related_symbols() -> None:
@@ -1551,13 +1557,71 @@ def test_the_context_of_a_finding_names_its_readers_callers_and_related_symbols(
     )
     assert contexts["bc-001"].readers == ("select", "pick")
     assert contexts["bc-002"].callers == ("Box.open",)
-    # Its caller first, then the other symbols of its class.
-    assert contexts["bc-002"].related == (("m.py", "Box.open"), ("m.py", "_Box.size"))
-    # A removed constructor's class was called by its name: `log` stopped calling it.
+    # Its caller, not the other symbols of its class, which was there before the change.
+    assert contexts["bc-002"].related == (("m.py", "Box.open"),)
+    # A removed constructor's class was called by its name: `log` stopped calling it, in the
+    # call of its finding `bc-005`.
     assert contexts["bc-004"].related == (("m.py", "log"),)
+    assert contexts["bc-004"].stopping == ("bc-005",)
     assert "bc-003" not in contexts
     # Without a call graph, nothing is known to call it.
     assert contexts_of([helper], changes, None) == {}
+
+
+def test_code_whose_names_only_read_like_an_added_symbol_is_not_related_to_it() -> None:
+    """burgess's `Copy` dataclass has a field `extractor`, which reads like the class `_Extractor`
+    it adds: `users` reaches `_Extractor` from it, and the class joined `Copy`'s obligation.
+    Only the code naming it as it is, `html_text` making one, speaks for it."""
+    extractor = _evidence_behavior(1, BehaviorCategory.UNKNOWN, "symbol_added", symbol="_Extractor")
+    copy = _evidence_behavior(2, BehaviorCategory.UNKNOWN, "symbol_added", symbol="Copy")
+    html_text = _evidence_behavior(3, BehaviorCategory.UNKNOWN, "symbol_added", symbol="html_text")
+    changes = {f"ev-00{index}": Change(kind="symbol_added") for index in (1, 2, 3)}
+    node = ("m.py", "_Extractor")
+    graph = _Graph(
+        users={node: {("m.py", "Copy"), ("m.py", "html_text")}},
+        naming={node: {("m.py", "html_text")}},
+    )
+    contexts = contexts_of([extractor, copy, html_text], changes, graph)  # type: ignore[arg-type]
+    assert contexts["bc-001"].related == (("m.py", "html_text"),)
+
+
+def test_a_method_added_relates_to_other_members_only_of_a_class_the_change_adds() -> None:
+    """burgess's `KGEngine` gained `_take_passage`, which `kg_propose` calls, and
+    `_annotate_passages`, which `kg_generate` calls. The caller's finding had a candidate test and
+    `_take_passage` none, so the two could not link, and `_take_passage` joined the obligation of
+    the class's other new method, which runs another tool. The members of a class the change adds
+    are new with it, and those a change removes went out together; a method added to a class there
+    before relates to the code naming it and to the class's own finding alone."""
+    take = _evidence_behavior(1, BehaviorCategory.UNKNOWN, "symbol_added", symbol="Engine._take")
+    annotate = _evidence_behavior(
+        2, BehaviorCategory.UNKNOWN, "symbol_added", symbol="Engine._annotate"
+    )
+    index = _evidence_behavior(3, BehaviorCategory.UNKNOWN, "symbol_added", symbol="_Index")
+    built = _evidence_behavior(
+        4, BehaviorCategory.UNKNOWN, "symbol_added", symbol="_Index.__init__"
+    )
+    covered = _evidence_behavior(5, BehaviorCategory.UNKNOWN, "symbol_added", symbol="_Index.cover")
+    dropped = _evidence_behavior(
+        6, BehaviorCategory.UNKNOWN, "symbol_removed", symbol="Engine._old"
+    )
+    changes = {
+        **{f"ev-00{number}": Change(kind="symbol_added") for number in range(1, 6)},
+        "ev-006": Change(kind="symbol_removed"),
+    }
+    graph = _Graph(users={("m.py", "Engine._take"): {("m.py", "Engine.propose")}})
+    behaviors = [take, annotate, index, built, covered, dropped]
+    contexts = contexts_of(behaviors, changes, graph)  # type: ignore[arg-type]
+    assert contexts["bc-001"].related == (("m.py", "Engine.propose"),)
+    assert "bc-002" not in contexts
+    assert contexts["bc-004"].related == (("m.py", "_Index"), ("m.py", "_Index.cover"))
+    assert contexts["bc-006"].related == (("m.py", "Engine._annotate"), ("m.py", "Engine._take"))
+    # Where the class's own lines changed too, as the `pass` a first method replaces, its finding
+    # speaks for the method.
+    engine = _evidence_behavior(7, BehaviorCategory.UNKNOWN, "assignment_change", symbol="Engine")
+    changes["ev-007"] = Change(kind="assignment_change", assigned_names=("limit",))
+    contexts = contexts_of([*behaviors, engine], changes, graph)  # type: ignore[arg-type]
+    assert contexts["bc-001"].related == (("m.py", "Engine.propose"), ("m.py", "Engine"))
+    assert contexts["bc-002"].related == (("m.py", "Engine"),)
 
 
 def test_a_private_helper_joins_the_obligation_of_the_code_that_calls_it() -> None:
@@ -1590,6 +1654,59 @@ def test_a_private_helper_with_only_weak_relatives_joins_any_of_their_obligation
         [helper, caller], {}, False, WeaverConfig().rules, changes=changes, contexts=contexts
     )
     assert [item.behavior_change_ids for item in obligations] == [["bc-001", "bc-002"]]
+
+
+def test_a_removed_symbol_joins_the_finding_whose_call_stopped_calling_it() -> None:
+    """distiller's `run` gained a handler and stopped calling `_evaluated_runs` among calls that
+    now print its report. The removed function joined the handler's obligation, the first of
+    `run`'s, which says nothing of what it did: the finding of the call that stopped calling it
+    speaks for it."""
+    removed = _evidence_behavior(1, BehaviorCategory.UNKNOWN, "symbol_removed", symbol="_evaluated")
+    handler = _evidence_behavior(2, BehaviorCategory.UNKNOWN, "condition_change", symbol="run")
+    prints = _evidence_behavior(3, BehaviorCategory.SIDE_EFFECT, "call_change", symbol="run")
+    changes = {
+        "ev-001": Change(kind="symbol_removed"),
+        "ev-002": Change(kind="condition_change", added=("lines is None",), added_total=1),
+        "ev-003": Change(
+            kind="call_change",
+            added=("print(line)",),
+            added_total=1,
+            removed=("_evaluated(recorded)",),
+            removed_total=1,
+        ),
+    }
+    behaviors = [removed, handler, prints]
+    contexts = contexts_of(behaviors, changes, None)
+    assert contexts["bc-001"].related == (("m.py", "run"),)
+    assert contexts["bc-001"].stopping == ("bc-003",)
+    obligations, _ = generate_obligations(
+        behaviors, {}, False, WeaverConfig().rules, changes=changes, contexts=contexts
+    )
+    assert {item.title: item.behavior_change_ids for item in obligations} == {
+        "Exercise both outcomes of the changed condition in `run`": ["bc-002"],
+        "Assert what `run` now prints": ["bc-001", "bc-003"],
+    }
+    # A call that only computes a value hands the link on to what speaks for it.
+    computes = _evidence_behavior(
+        3, BehaviorCategory.DEPENDENCY_INTERACTION, "call_change", symbol="run"
+    )
+    changes["ev-003"] = Change(
+        kind="call_change",
+        added=("_lines(paths)",),
+        added_total=1,
+        removed=("_evaluated(recorded)",),
+        removed_total=1,
+    )
+    behaviors = [removed, handler, computes]
+    obligations, _ = generate_obligations(
+        behaviors,
+        {},
+        False,
+        WeaverConfig().rules,
+        changes=changes,
+        contexts=contexts_of(behaviors, changes, None),
+    )
+    assert [item.behavior_change_ids for item in obligations] == [["bc-001", "bc-002", "bc-003"]]
 
 
 def test_links_are_followed_to_the_end_and_a_circle_keeps_its_own() -> None:
