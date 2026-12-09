@@ -166,10 +166,14 @@ classes, their bases, and each function's return annotation, so a call on an ins
 function it calls returns, one held in such a class's fields, one its own class knows, one a
 module-level variable it uses holds, its own module's or imported, and the bases they inherit
 from, but no subclass's override. An attribute a method reads on `self` names a member of its own
-class or its bases only. Code reading a module-level variable calls what its value names without
-calling it, as a table of functions does — `classify_delta` runs each classifier `CLASSIFIERS`
-holds — through the variables and imports the value copies; what a call in the value calls ran
-when the module loaded, and is left out. From what each test names, with the
+class or its bases only. A name reaches every symbol of its module whose name reads alike, as
+`self._helper()` reaching the method needs; where the analysis says which code calls or names a
+symbol, only code spelling its name as it is counts (`CallGraph.calling` and `naming`), and
+`super().f` only a member of a class the caller's class inherits from. Code reading a module-level
+variable calls what its value names without calling it, as a table of functions does —
+`classify_delta` runs each classifier `CLASSIFIERS` holds — through the variables and imports the
+value copies; what a call in the value calls ran when the module loaded, and is left out.
+From what each test names, with the
 same-file helpers it calls, the methods of its own class it runs, the modules it imports or runs,
 and the names it imports through re-exporting packages, the mapper follows those uses across
 modules: a test reaches whatever it names, whatever that uses in turn, the methods it calls on an
@@ -345,11 +349,20 @@ its own code prints, through `print`, `sys.stdout.write`, or `sys.stderr.write`,
 conditions on its path. Where its outcomes tell nothing apart, none or one constant it returns, as a
 command's exit status, and it prints, its obligation asks for what it prints instead, line by line.
 A private one with something to list keeps that obligation rather than joining its callers', what it
-prints included. A finding's first obligation also names the input that tells its changed code from
-a plausible slip, where that code reads something that calls for one: a record's field whose truth,
-being `None`, or type decides a test, as `0` or empty, or missing; the parts of a key a tuple of one
-record's fields makes, as two items that differ in one part only; two reads of the calendar clock,
-as the date changing between them; a test of a value's exact type, `type(x)` compared with or
+prints included, and so does one that returns and prints nothing but changes in place what outlives
+the call: its own instance, in a class there before the change, or what code calling it hands it
+from that code's own instance, as a cache. Its obligation lists each such change with the conditions
+on its path and asks what it leaves there. A method of a class the change adds shares the class's
+state, which a test of the class reaches, and a list its caller makes and returns is what that
+caller's obligation asserts. Any other private symbol added joins the obligation of code naming it
+as it is, never of code whose names only read like it, and that of another member of its class only
+where the change adds the class. One removed joins the obligation of the changed call that stopped
+calling it before any other of the code that made it: a handler that code gained says nothing of
+what the symbol did. A finding's first obligation also names the input that tells its changed code
+from a plausible slip, where that code reads something that calls for one: a record's field whose
+truth, being `None`, or type decides a test, as `0` or empty, or missing; the parts of a key a tuple
+of one record's fields makes, as two items that differ in one part only; two reads of the calendar
+clock, as the date changing between them; a test of a value's exact type, `type(x)` compared with or
 looked for among types a class can subclass, as an instance of a subclass, which `isinstance` would
 take; and the values a module's listing constant gained. Extraction records each with its first
 and last line (`extract.input_hints`), so a type added to an exact type test on a line of its own
