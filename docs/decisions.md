@@ -151,6 +151,32 @@ validate registration without requiring Hermes or a live model.
   loads in Hermes's dependency environment with both tools and analyzes a change with Pydantic
   2.14.1 and PyYAML 6.0.3, and entry-point and directory discovery pass.
 
+## Compatibility snapshot (2026-12-10)
+
+- Hermes v1.0.0 came out on 2026-12-08, 4,716 commits after v0.23.6 by GitHub's comparison, and
+  release 0.35.1's pre-check found it on 2026-12-10. `hermes-current` moves to it: tag `v1.0.0`,
+  commit `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`, and uv 0.13.5, which its installer still pins.
+- Compared as text between the two tags, what the plugin and the install check read is unchanged:
+  - `agent/plugin_llm.py`, `hermes_cli/version_info.py`, the module `tools.plugin_guard` that
+    forwards to the scanner, the listing `hermes plugins list --json` prints, and the record of the
+    committed dependency environment are as before. So are the signatures of
+    `PluginContext.register_tool` and `register_skill`, `PluginManager.discover_and_load`, and
+    `list_plugins`. `PluginContext` gains `cron_agent_scheduling_allowed` and
+    `webhook_delivery_platforms`, and Hermes a hook `on_tool_start`, none of which the plugin uses.
+  - The install-time scanner, now `plugin-guard-v16`, lets a finding that the Hermes catalog's
+    maintainers reviewed at a catalog entry's pin leave the verdict. That applies only to a catalog
+    install at that pin: an install from a clone, as the check's and a user's of this repository
+    are, keeps every finding's severity. A finding in a test tree is still lowered by one severity,
+    and the pattern set, now `skills-guard-v17`, only stops a DNS lookup from matching on a line a
+    backslash continues, which can clear a finding but never add one.
+  - `hermes plugins install --enable` now first waits, for up to 120 seconds, for an unattended
+    pass that installs the default plugins in another process, whose enables could land between
+    the selection's read and its write: the race the check's retry of 2026-11-28 answers. The
+    check keeps that retry.
+- Hermes was not run locally first. The release pull request's `hermes-current` run installs it,
+  scans it, loads the plugin with both tools in the environment Hermes committed, and runs
+  discovery.
+
 ## Compatibility snapshot (2026-12-02)
 
 - Hermes v0.23.6 came out on 2026-12-02, 2,545 commits after v0.23.5 by GitHub's comparison, and
