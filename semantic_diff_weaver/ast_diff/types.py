@@ -27,10 +27,8 @@ FunctionWrite = tuple[str, str, str, ExitPath]
 # The kinds: `falsy`, a record's field whose truth decides a test, `if t['seconds']`, which reads
 # `0` and an empty value as missing; `none`, one whose being `None` decides a test,
 # `x.get('k') is None`; `type`, one whose type decides it, `isinstance(x.get('k'), int)`; `key`,
-# the fields of one record a tuple keys something by, each a line of the text; `clock`, a read of
-# the calendar's date or time, `date.today()`; and `exact`, a comparison that tests a value's exact
-# type, `type(exc) in (ValueError, LookupError)`, where an instance of a subclass tells the code
-# from a slip to `isinstance`.
+# the fields of one record a tuple keys something by, each a line of the text; and `clock`, a read
+# of the calendar's date or time, `date.today()`.
 InputHint = tuple[str, str, int, int]
 # A local variable an exit's value reads, as `callable_exits` records it: its name, each of its
 # assignments in the callable's own code, in order, and how many it has; and each statement of

@@ -31,7 +31,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 
 from .ast_diff import StructuralDelta
-from .ast_diff.extract import CUT_DIGEST, exact_type_parts
+from .ast_diff.extract import CUT_DIGEST
 from .ast_diff.types import (
     BARE_RAISE,
     CAUGHT_AGAIN,
@@ -707,7 +707,7 @@ def _exits(value: object) -> tuple[FunctionExit, ...]:
 
 
 # The kinds of what a changed code reads that calls for a discriminating input.
-_INPUT_KINDS = frozenset({"falsy", "none", "type", "key", "clock", "exact"})
+_INPUT_KINDS = frozenset({"falsy", "none", "type", "key", "clock"})
 
 
 def _inputs(value: object) -> tuple[tuple[str, str, int], ...]:
@@ -2714,8 +2714,7 @@ def evidence_scenarios(
 def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
     """What a test passes to tell the change's code from a plausible slip, from what the code
     reads (see `Change.inputs`): the clock first, then the fields whose truth, being `None`, or
-    type decides a test, then a key's parts. Last, a value whose exact type a comparison tests, as
-    an instance of a subclass of the types it names."""
+    type decides a test, then a key's parts."""
     phrases: list[str] = []
     clock = next((item for item in inputs if item[0] == "clock"), None)
     if clock is not None:
@@ -2747,24 +2746,6 @@ def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
             if len(parts) == 2
             else f"two items that differ only in one of {_series(parts)}"
         )
-    exact = next(
-        (
-            found
-            for kind, text, _ in inputs
-            if kind == "exact" and (found := exact_type_parts(text)) is not None
-        ),
-        None,
-    )
-    if exact is not None:
-        subject, types, listing = exact
-        if listing:
-            named = f"a type in {quote(listing)}"
-        else:
-            shown = [quote(text) for text in types[:MAX_QUOTED_VALUES]]
-            if more := len(types) - len(shown):
-                shown.append(f"{more} more")
-            named = _either(shown)
-        phrases.append(f"a case where {quote(subject)} is an instance of a subclass of {named}")
     return phrases
 
 
