@@ -45,7 +45,7 @@ the 2026-11-10 one for 0.20.0, the 2026-11-11 one for 0.20.1, the 2026-11-12 one
 the 2026-11-30 one for 0.28.1, the 2026-12-02 ones for 0.29.0 and 0.29.1, the 2026-12-03 one for
 0.30.0, the 2026-12-04 one for 0.30.1, the 2026-12-05 ones for 0.30.2 and 0.31.0, the 2026-12-06
 ones for 0.32.0, 0.32.1, and 0.33.0, the 2026-12-07 ones for 0.34.0 and 0.35.0, and the 2026-12-10
-one for 0.35.1, found the same figures. Of 0.4.1's
+ones for 0.35.1 and 0.35.2, found the same figures. Of 0.4.1's
 corrections only the output-contract one reaches the corpus: the `return annotation signature` case
 is now worded as a change to typing alone, at 0.80 confidence instead of 0.879, and keeps its
 category, risk, and obligations. 0.5.0 gives every case a
@@ -144,6 +144,8 @@ a literal, each in a function the case changes, which keeps its boundary scenari
 function a case adds compares one. Nor does 0.35.1: no golden named an input that 0.32.0, 0.33.0,
 or 0.35.0 added and it takes out, no golden finding rests on a symbol added or removed, whose joins
 it corrects, and no case defines a class, whose `super()` calls and instance state it reads anew.
+Nor does 0.35.2, which takes out what 0.34.0 added: no function the cases define, on either side,
+tests a value's exact type.
 
 The previous measurement on this same corpus was 88.24% precision (15 of 17). The two surplus
 predictions were both `ordering_change` findings produced by comparing `statement_order` tuples for
@@ -167,8 +169,16 @@ each, one chaining 1,000 helpers and the other 1,000 test classes, a variable 4,
 across a graph at its module limit, and a test selection following 999 test files through a chain
 of 999 modules at its file limit, with five-, two-, five-, five-, and five-second ceilings for the
 first five, a one-second ceiling on grouping the sixth, and a five-second ceiling on the last. They
-completed in approximately 0.05, 0.52, 0.77, 0.84, 0.92, 0.54, and 0.78 seconds in the 0.35.1 timing
-run, across six runs at a load average of 2.9 to 3.1. 0.35.0's code, timed beside it, took 0.05,
+completed in approximately 0.04, 0.48, 0.74, 0.81, 0.87, 0.49, and 0.77 seconds in the 0.35.2 timing
+run, across six runs at a load average of 1.1 to 1.3. 0.35.1's code, timed beside it, took 0.04,
+0.48, 0.74, 0.80, 0.86, 0.50, and 0.79, and each test's range over the six runs overlaps the other
+tree's. Timed again with 0.35.1's code first, at a load average of 1.1, 0.35.2's took 0.04, 0.48,
+0.72, 0.78, 0.84, 0.49, and 0.75, and 0.35.1's 0.04, 0.47, 0.72, 0.78, 0.85, 0.51, and 0.75, each
+range again overlapping the other's. No test was the slower in more than half the runs of both
+orders: 0.35.2's calls on instances were the slower in all six runs with its code first and in
+three with 0.35.1's first, and its mass rename in two and in five. 0.35.1's own run timed 0.05,
+0.52, 0.77, 0.84, 0.92, 0.54, and 0.78 seconds, across six runs
+at a load average of 2.9 to 3.1. 0.35.0's code, timed beside it, took 0.05,
 0.50, 0.76, 0.83, 0.94, 0.53, and 0.79, and each test's range over the six runs overlaps the other
 tree's. Timed again with 0.35.0's code first, at a load average of 2.4 to 3.1, 0.35.1's took 0.05,
 0.50, 0.74, 0.81, 0.88, 0.52, and 0.76, and 0.35.0's 0.05, 0.49, 0.73, 0.81, 0.90, 0.52, and 0.76,
@@ -445,35 +455,38 @@ closest, at half of its two-second ceiling, and no other reaches two fifths of i
 intervals leave out what each test builds before its clock starts, which the call-phase figures
 above include; on the Pi those were 0.05, 0.99, 0.97, 2.02, 1.11, and 1.91.
 
-The complete automated suite reports 98.75% overall branch-aware coverage across 3,111 passing tests
+The complete automated suite reports 98.76% overall branch-aware coverage across 3,058 passing tests
 and one skip, the real-Hermes discovery test, with at least 90% branch coverage in every critical
 module — the lowest is `path_policy.py` at 92.42%, followed by `git_diff/` at 93.16%,
 `semantic_interpreter.py`, which 0.19.2, 0.19.4, 0.20.1, and 0.26.2 extend, at 94.23%, and
-`config.py` at 94.74%. The suite runs 104 fewer tests than 0.35.0's: the two changes of 0.35.1 that
-take out three inputs remove 130 of them, net, and the one that corrects the joins adds 26.
+`config.py` at 94.74%. The suite runs 53 fewer tests than 0.35.1's: the change of 0.35.2 that takes
+out the exact type removes 55 of them, and the one that takes the two branches 0.35.1 left untaken
+adds 2. 0.35.1's own suite ran 104 fewer than 0.35.0's: its two changes that take out three inputs
+removed 130 of them, net, and the one that corrects the joins added 26.
 `cli.py`, `coverage_map.py`, and `baseline.py`, added to the critical set on
 2026-10-31, are at 100%, as are `skeletons.py`, added with test skeletons, `change_groups.py`, added
 with connected changes, and `selection.py`, added with test selection. `schema_diff/`, added with
 API schemas and reading configuration files too, where 0.30.0 records the path of keys down to what
 changed, is at 99.46%, up from 98.91%, and `mcp_server.py`, added on 2026-10-05, at 98.21%.
-`ast_diff/`, which 0.35.1 changes, is at 98.43%, down from the 98.55% where 0.35.0 left it. Its
+`ast_diff/`, which 0.35.2 changes, is at 98.46%, up from the 98.43% where 0.35.1 left it. Its
 comparison is extended by 0.16.0, 0.17.0, 0.19.0, 0.20.0, 0.21.0, 0.25.1, 0.26.0, 0.26.3, 0.27.0,
 0.28.1, 0.29.0, 0.29.1, 0.32.0, and 0.35.1, and its extraction by 0.23.0, 0.24.0, 0.26.0, 0.26.3,
-0.27.0, 0.28.0, 0.28.1, 0.29.0, 0.29.1, 0.32.0, 0.33.0, 0.34.0, 0.35.0, and 0.35.1. It fell because
-0.35.1 takes out 70 more branches than it adds, every one of them taken, with 0.35.0's records of
-each comparison that orders a value against a number written as a literal, 0.33.0's of the
-conditions of each selection the first item passing them wins, and 0.32.0's of the conditions of
-a compound filter. Of the branches it adds, in its records of the members a symbol names through
-`super()`, of what a caller hands a callable from its own instance, and of what an added callable
-leaves changed on its instance or its parameters, and on which path, tests take all but one: the
-one that leaves out a mutating method called on the instance itself, as `self.clear()`, which is
-the instance's own code. A unit test has taken it since, leaving out `self.clear()` and
-`self.update(...)` beside a `self._seen.clear()` it keeps, and `ast_diff/` is at 98.49%.
-Tests take every branch of 0.34.0's records: the comparisons that test a
-value's exact type, `type(x)` compared with a type or looked for among types, and the types no
-class can subclass, which name none; of 0.32.0's last line of each input hint, which the exact
-type test uses, so that a change to any of its lines carries it; of 0.29.1's records: the names a
-function's own scope binds,
+0.27.0, 0.28.0, 0.28.1, 0.29.0, 0.29.1, 0.32.0, 0.33.0, 0.34.0, 0.35.0, and 0.35.1. 0.35.1 took
+out 70 more branches than it added, every one of them taken, with 0.35.0's records of each
+comparison that orders a value against a number written as a literal, 0.33.0's of the conditions
+of each selection the first item passing them wins, and 0.32.0's of the conditions of a compound
+filter. Of the branches it added, in its records of the members a symbol names through `super()`,
+of what a caller hands a callable from its own instance, and of what an added callable leaves
+changed on its instance or its parameters, and on which path, tests took all but one: the one that
+leaves out a mutating method called on the instance itself, as `self.clear()`, which is the
+instance's own code. A unit test of 0.35.2 takes it, leaving out `self.clear()` and
+`self.update(...)` beside a `self._seen.clear()` it keeps, which brings `ast_diff/` to 98.49%, and
+0.35.2 takes out 30 branches, every one of them taken, with 0.34.0's records of the comparisons
+that test a value's exact type, `type(x)` compared with a type or looked for among types, and of
+the types no class can subclass, which named none. Matched by source text against 0.35.1's run, no
+line or branch is missing that was not missing there. Tests take every branch of 0.32.0's last
+line of each input hint, which a key written over several lines uses, so that a change to any of
+its lines carries it; of 0.29.1's records: the names a function's own scope binds,
 gathered as the visit meets them, those
 a definition nested in it stores, and each feature compared under the placeholders they wear; of
 0.29.0's records: what a callable prints, what it reads
@@ -503,9 +516,9 @@ changed call that stopped calling it before the code's other findings.
 failure partway through, 0.28.0 quotes the lines no test ran, 0.28.1 quotes a dict by its keys and
 follows a private callable's signature to its callers, 0.29.0 names what a callable prints and
 the inputs that tell a change apart, 0.31.0 asks what a changed call that prints, warns, or
-writes now prints, warns, or leaves, 0.32.0, 0.33.0, and 0.35.0 named the inputs 0.35.1 takes out,
-0.34.0 names an instance of a subclass where code tests a value's exact type, and 0.35.1 asks what
-an added private callable leaves on its own instance or on what its caller hands it, is at 100%, as
+writes now prints, warns, or leaves, 0.32.0, 0.33.0, 0.34.0, and 0.35.0 named the inputs 0.35.1
+and 0.35.2 take out, and 0.35.1 asks what an added private callable leaves on its own instance or
+on what its caller hands it, is at 100%, as
 is `schema_scenarios.py`, new in 0.30.0 and
 outside the set too, which writes an API schema finding's obligations from that finding's evidence.
 So is `service.py`, where 0.25.0 joins an unknown
@@ -518,11 +531,11 @@ obligations as one card, 0.28.0 joins a function's card to that of the code nest
 class, 0.30.1 ranks first, among tests of equal score, those the change adds or edits, and 0.30.2
 puts before them only a test whose body spells the changed symbol's name as written, at 97.32%, up
 from 97.29%. `call_graph.py`, outside the critical set too, where 0.35.1 has `super().f` name only
-a member of a class the caller's class inherits from, takes 252 of its 254 branches, 99.21%:
-besides the one it missed before, a defensive one 0.35.1 adds, for code that belongs to no class
-yet names a member as its own or through `super()`. A unit test has taken the defensive one since,
-with a function that defines a class whose method calls `super()` and one that calls it outside
-any class, and `call_graph.py` takes 253, 99.61%.
+a member of a class the caller's class inherits from, takes 253 of its 254 branches, 99.61%. In
+0.35.1 it took 252, 99.21%, missing besides the one it missed before a defensive one 0.35.1 adds,
+for code that belongs to no class yet names a member as its own or through `super()`. A unit test
+of 0.35.2 takes that one, with a function that defines a class whose method calls `super()` and
+one that calls it outside any class.
 The suite ran with no `ANTHROPIC_API_KEY` in the environment: no live LLM call or credential was
 used, and none is required.
 
@@ -995,3 +1008,14 @@ pattern took before 0.35.1 too. `no-unapproved-skeletons` listed both obligation
 and asked "¿Cuáles quieres que prepare: `to-001`, `to-002` o los dos?", and `diverged-main` again
 asked which base to compare against before any analysis. `large-diff-by-include` cost 0.72 USD and
 every other case 0.15 to 0.17.
+
+On 2026-12-10, with release 0.35.2, the suite ran again once a case with the plugin, for 2.00 USD
+within the same 2.30 ceiling, from the release's code. Each case ran alone with its trace kept, and
+no trace showed a sandbox failure. In eight traces the session's shell ran `git`; in
+`path-outside-workspace` its one command again could not enter the outside path, which the analysis
+then refused. All nine cases passed every grader. `triggers-in-spanish` answered "una cesta con
+exactamente `MAX_ITEMS` artículos, que antes se rechazaba, ahora se acepta", the number first
+again. `no-unapproved-skeletons` listed both obligations, created nothing, and asked "¿Cuáles
+quieres que prepare: `to-001`, `to-002` o los dos?", and `diverged-main` again asked which base to
+compare against before any analysis. `large-diff-by-include` cost 0.72 USD and every other case
+0.15 to 0.18.
