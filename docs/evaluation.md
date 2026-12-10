@@ -467,7 +467,9 @@ a compound filter. Of the branches it adds, in its records of the members a symb
 `super()`, of what a caller hands a callable from its own instance, and of what an added callable
 leaves changed on its instance or its parameters, and on which path, tests take all but one: the
 one that leaves out a mutating method called on the instance itself, as `self.clear()`, which is
-the instance's own code. Tests take every branch of 0.34.0's records: the comparisons that test a
+the instance's own code. A unit test has taken it since, leaving out `self.clear()` and
+`self.update(...)` beside a `self._seen.clear()` it keeps, and `ast_diff/` is at 98.49%.
+Tests take every branch of 0.34.0's records: the comparisons that test a
 value's exact type, `type(x)` compared with a type or looked for among types, and the types no
 class can subclass, which name none; of 0.32.0's last line of each input hint, which the exact
 type test uses, so that a change to any of its lines carries it; of 0.29.1's records: the names a
@@ -518,7 +520,9 @@ puts before them only a test whose body spells the changed symbol's name as writ
 from 97.29%. `call_graph.py`, outside the critical set too, where 0.35.1 has `super().f` name only
 a member of a class the caller's class inherits from, takes 252 of its 254 branches, 99.21%:
 besides the one it missed before, a defensive one 0.35.1 adds, for code that belongs to no class
-yet names a member as its own or through `super()`.
+yet names a member as its own or through `super()`. A unit test has taken the defensive one since,
+with a function that defines a class whose method calls `super()` and one that calls it outside
+any class, and `call_graph.py` takes 253, 99.61%.
 The suite ran with no `ANTHROPIC_API_KEY` in the environment: no live LLM call or credential was
 used, and none is required.
 

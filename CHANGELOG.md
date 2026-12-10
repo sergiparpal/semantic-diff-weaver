@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Tests:** unit tests take the two branches that 0.35.1 added and no test took. What an added
+  callable leaves changed on its instance leaves out a container method called on the instance
+  itself, as `self.clear()`, and keeps `self._seen.clear()`; and a function that defines a class,
+  or calls `super()` outside one, neither calls nor names a member through `super()`, though
+  `users` counts it. `ast_diff/` is at 98.49% branch coverage, and `call_graph.py` at 99.61%, 253
+  of its 254 branches.
+
 ## 0.35.1 - 2026-12-10
 
 Corrections from judging the changes of 0.31.0 to 0.35.0 on the author's other repositories,
