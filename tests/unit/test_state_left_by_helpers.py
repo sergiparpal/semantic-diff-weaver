@@ -82,6 +82,21 @@ def test_what_a_method_leaves_on_its_instance_and_its_parameters_is_recorded() -
     )
 
 
+def test_a_container_method_called_on_the_instance_itself_is_its_own_code() -> None:
+    """A class inheriting from a container, as `class Registry(dict)` does, changes itself by
+    calling `self.clear()` or `self.update(...)`, which run methods of its own that it may
+    override: what they leave is their code's to say. `self._seen.clear()` changes a container
+    the instance holds, and is kept."""
+    source = (
+        "def reset(self, extra):\n"
+        "    self.clear()\n"
+        "    self.update(extra)\n"
+        "    self._seen.clear()\n"
+        "    return None\n"
+    )
+    assert _left_by(source) == ((("call", "self._seen", "self._seen.clear()", ()),), 1, ())
+
+
 def test_a_parameter_the_code_binds_anew_leaves_nothing_changed() -> None:
     source = (
         "def fill(cache, rows):\n"

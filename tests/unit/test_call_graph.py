@@ -672,6 +672,30 @@ def test_super_calls_and_names_only_a_method_of_a_class_the_caller_inherits_from
     assert graph.naming(("tools.py", "Error.close")) == frozenset()
 
 
+def test_code_in_no_class_calls_and_names_no_member_through_super() -> None:
+    """A function that defines a class, as a factory does, holds that class's code: `users`
+    counts `factory` for the `super().close()` its `Local.run` calls, as it counts `stray`, which
+    calls `super()` outside any class and fails when it runs. Neither belongs to a class, so
+    neither calls nor names a member of one; the methods whose class inherits from `Base` do."""
+    graph = graph_of(
+        {
+            "tools.py": (
+                "class Base:\n    def close(self):\n        return None\n\n\n"
+                "class Child(Base):\n    def stop(self):\n        return super().close()\n\n\n"
+                "def factory():\n"
+                "    class Local(Base):\n"
+                "        def run(self):\n            return super().close()\n\n"
+                "    return Local\n\n\n"
+                "def stray():\n    return super().close()\n"
+            ),
+        }
+    )
+    close = ("tools.py", "Base.close")
+    methods = {("tools.py", "Child.stop"), ("tools.py", "factory.Local.run")}
+    assert graph.users(close) == methods | {("tools.py", "factory"), ("tools.py", "stray")}
+    assert graph.calling(close) == graph.naming(close) == methods
+
+
 def test_the_code_naming_a_symbol_spells_its_name_whether_it_calls_it_or_hands_it_on() -> None:
     """`keep` hands `_label` on and names it, as `show` does calling it; `count`'s variable
     `label` and the dataclass field `extractor` only read alike, which `users` also counts."""
