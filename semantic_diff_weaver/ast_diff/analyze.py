@@ -298,9 +298,9 @@ def _record_own_lines(
 def changed_inputs(symbol: SymbolSnapshot, own: AbstractSet[int]) -> list[list[Any]]:
     """What a symbol's changed code reads that calls for a discriminating input (see
     `extract.input_hints`), each its kind and what it reads, once: a hint any line of which the
-    diff changed, as a type added on a line of its own changes an exact type test. Its reads of
-    the calendar clock count once there are two, whichever changed, as `['clock', what it calls
-    first, how many]`."""
+    diff changed, as a part added to a key on a line of its own changes the key. Its reads of the
+    calendar clock count once there are two, whichever changed, as `['clock', what it calls first,
+    how many]`."""
     found: list[list[Any]] = []
     seen: set[tuple[str, str]] = set()
     clocks = [text for kind, text, _, _ in symbol.inputs if kind == "clock"]

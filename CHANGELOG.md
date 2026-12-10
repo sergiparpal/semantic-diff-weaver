@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Obligations:** a finding whose changed code tests a value's exact type, as `type(x) is T`, no
+  longer asks in its first obligation for "a case where `x` is an instance of a subclass of `T`",
+  which 0.34.0 added. Judged on older commits of the author's other repositories, 9 of 12 such
+  clauses misled: each named `list`, `str`, or `dict` for a value that `json.loads` or `tomllib`
+  built, which is never an instance of a subclass. Its obligations read as before 0.34.0. On the
+  582 commits of that judgment, the 14 obligations it had changed lose the clause and nothing else
+  changes; on the 180 development cases and the 22 judged field analyses, the one it changed in
+  each reads as before. No schema change.
 - **Tests:** unit tests take the two branches that 0.35.1 added and no test took. What an added
   callable leaves changed on its instance leaves out a container method called on the instance
   itself, as `self.clear()`, and keeps `self._seen.clear()`; and a function that defines a class,

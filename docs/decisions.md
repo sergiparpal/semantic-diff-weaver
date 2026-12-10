@@ -579,6 +579,36 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A value's exact type, judged out of sample and removed (2026-12-10)
+
+The judgment of 2026-12-08 left one criterion open, the exact type's (2026-12-07): no change in its
+143 analyses compared a value's exact type, and the field had none since. So it was judged on the
+commits of the same repositories that no measure of it had read, against a criterion written
+before any of them was analyzed. It failed, and the exact type is removed, as its entry records.
+
+- **The corpus.** Every commit on the first-parent line of `main` up to 2026-12-10 that changes
+  Python, in burgess, adaptive-policy-compilation, mutation-study, distiller, and one private
+  repository, but a root commit and the two ranges the field test had reviewed: 582 commits, 407
+  of them before 2026-11-20. Each was analyzed from its first parent with 0.35.1,
+  deterministically. 519 analyses read a file, 57 none, and 6 commits exceeded the diff limits.
+- **The items.** 14 obligations named an instance of a subclass, all from commits before
+  2026-11-20: one in adaptive-policy-compilation, and 13 in two distiller commits. Twelve were
+  drawn with a fixed seed, and the author judged each clause useful, indifferent, or misleading,
+  with a note.
+- **It fails, with 9 of 12 misleading.** The verdict follows the type named. The nine name `list`,
+  `str`, or `dict`, in distiller functions that check a value `json.loads` or `tomllib.load`
+  built, and those build only exact `list`, `str`, and `dict`: no input reaches the comparison as
+  an instance of a subclass. The code compares exact types because `bool` is a subclass of `int`,
+  as a comment there says, and the three other clauses all name that case. The two that name
+  `int` are indifferent, since the tests at each commit already reject a boolean there. The useful
+  one is in adaptive-policy-compilation's `same`, whose `type(a) is type(b) and a == b` makes
+  `same(True, 1)` false, which no test checked.
+- **Not independent.** Eleven of the twelve come from the two distiller commits. The criterion
+  fails however they are counted, since it allows no misleading clause.
+- **The joins.** The same run read the joins' criterion (2026-12-09) on the 10 commits since the
+  earlier judgment. The code before the fix and 0.35.1 gave the same findings, test selection, and
+  obligations there, so no card moved, and that criterion stays open.
+
 ## What a symbol added or removed joins, fixed and judged on unseen commits (2026-12-09)
 
 The judgment of 2026-12-08 failed the criterion of one card for a symbol added or removed beside
@@ -718,7 +748,8 @@ decided apart, and recorded with it.
   Without the card, each of the four would again be a card that repeats another's obligation. The
   card stays, and what led to the four is fixed, as the entry above records.
 - **The exact type stays open.** No change in the 143 analyses compares a value's exact type, so
-  its criterion still waits for the field.
+  its criterion waited for another judgment. It failed on 2026-12-10, on older commits of the same
+  repositories, and the exact type is removed, as its entry below records.
 
 ## Two items under one key, measured and left out (2026-12-07)
 
@@ -933,6 +964,17 @@ one; the obligation did not name it.
   of a subclass of `a`'s type.
 - **Fitted to this note.** The shape came from the survey this note led to, so the next field
   judgments are the first unseen test.
+- **Removed (2026-12-10).** Judged out of sample on older commits of the author's other
+  repositories (see "A value's exact type, judged out of sample and removed"), 9 of 12 clauses
+  misled: each named `list`, `str`, or `dict` for a value a JSON or TOML decoder built, which is
+  never an instance of a subclass. The criterion failed, so an exact type test is no hint any more,
+  and the obligations read as before it. A hint keeps its first and last line, which a key written
+  over several lines uses. On the 582 commits of that judgment, the 14 obligations it had changed
+  lose the clause and nothing else changes. On the 180 development cases and the 22 judged field
+  analyses, the one it changed in each, attrs's pull request 1636 and meal-manager's pull request
+  62, reads as before it. A variant that names only a `bool` where code compares with `int` would
+  keep the useful clause, but it would be fitted to these twelve, and that corpus holds three such
+  clauses, all judged, so it would need items not yet judged.
 
 ## A selection's conditions, failed before two items pass them (2026-12-06)
 
