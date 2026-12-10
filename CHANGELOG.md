@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.35.2 - 2026-12-11
+
+A correction from judging 0.34.0's change on the author's other repositories, against a criterion
+written before any of them was analyzed.
+- **Input taken out:** a finding's first obligation no longer asks for an instance of a subclass
+  where code tests a value's exact type, which 0.34.0 added. Of the 12 judged clauses, 9 misled.
+- **Tests:** unit tests take the two branches 0.35.1 added and no test took.
+- **Skill evals:** the release's run passed all nine cases, for 2.00 USD.
+- **On the 180 development cases:** one obligation loses a clause, and no finding, link,
+  candidate test, card, or benchmark measure changes.
+- **On the 22 judged field analyses, replayed:** one obligation loses a clause, and nothing else
+  changes.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
 
 - **Obligations:** a finding whose changed code tests a value's exact type, as `type(x) is T`, no
   longer asks in its first obligation for "a case where `x` is an instance of a subclass of `T`",
@@ -14,8 +26,9 @@
   callable leaves changed on its instance leaves out a container method called on the instance
   itself, as `self.clear()`, and keeps `self._seen.clear()`; and a function that defines a class,
   or calls `super()` outside one, neither calls nor names a member through `super()`, though
-  `users` counts it. `ast_diff/` is at 98.49% branch coverage, and `call_graph.py` at 99.61%, 253
-  of its 254 branches.
+  `users` counts it. `call_graph.py` is at 99.61%, 253 of its 254 branches, and `ast_diff/` at
+  98.46% branch coverage, up from 98.43%, after the exact type above takes out 30 branches, every
+  one of them taken.
 
 ## 0.35.1 - 2026-12-10
 
