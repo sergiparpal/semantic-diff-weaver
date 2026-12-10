@@ -1,6 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.35.1 - 2026-12-10
+
+Corrections from judging the changes of 0.31.0 to 0.35.0 on the author's other repositories,
+against criteria written before any of them was analyzed.
+- **Inputs taken out:** a finding's first obligation no longer asks for an item that fails a
+  selection before two that pass it, which 0.33.0 added, for an item that fails only one condition
+  of a compound filter, which 0.32.0 added, or for a new function's value at and next to each
+  number it compares with, which 0.35.0 added. Of the 12 judged clauses of each, 8, 4, and 2
+  misled.
+- **Joins:** a symbol added or removed joins another finding's obligation, and so its card, only
+  through code that names it as it is or whose changed call stopped calling it. 4 of the 12 judged
+  cards that 0.31.0 joined this way had joined unrelated changes. The fixes were measured in three
+  rounds on commits no measure had read, and the third judged the nine joined cards left, all
+  right.
+- **Skill evals:** the release's run passed all nine cases, for 2.01 USD.
+- **On the 180 development cases:** three obligations lose a clause, and no finding, link,
+  candidate test, card, or benchmark measure changes.
+- **On the 22 judged field analyses, replayed:** eighteen obligations lose a clause, and nothing
+  else changes.
+- **Hermes:** CI's `hermes-current` job tests Hermes v1.0.0, the current release.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
 
 - **Obligations:** a finding whose changed code picks the first item that passes some conditions
   no longer asks, in its first obligation, for an item that fails them before two that pass them,
@@ -39,8 +59,18 @@
   permitting, accepting, admitting, or passing only after "exactamente 5", and missed "ahora se
   acepta una cesta de exactamente 5 artículos". It now also takes the verb first, in the same
   clause as the number, unless a negation, "si", or "¿" comes before it there, so "ya no se acepta
-  una cesta de exactamente 5" still fails. On the 17 answers recorded for the case, it passes all
-  17. `docs/evaluation.md` records the run, which cost 2.03 USD.
+  una cesta de exactamente 5" still fails. On the 17 answers recorded for the case, it passes
+  all 17. `docs/evaluation.md` records the run, which cost 2.03 USD.
+- **Tests:** CI tests Hermes v1.0.0, the current release, which came out on 2026-12-08. The
+  `hermes-current` job builds it from its tag, pinned to commit `2e0157dd`, with uv 0.13.5, which
+  its installer still pins. What the plugin and the install check read from Hermes is unchanged:
+  `agent/plugin_llm.py`, the plugin manager's discovery and listing, the signatures of
+  `register_tool` and `register_skill`, and the record of the committed dependency environment.
+  The install-time scanner, now `plugin-guard-v16`, leaves out of the verdict only findings the
+  Hermes catalog's maintainers reviewed, and only for a catalog install, so an install from a clone
+  keeps every finding. `hermes plugins install --enable` now waits for a pass that installs the
+  default plugins in another process before it writes, a race the check's retry still covers.
+  `docs/decisions.md` records the compatibility snapshot.
 - **Evaluation:** `docs/decisions.md` records the measure of a fifth input from the 2026-12-02
   survey, two items that tie on the key `max`, `min`, or a sort orders them by, which failed the
   criterion written before it ran. Of the six obligations it changed on the 22 judged field
