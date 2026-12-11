@@ -151,6 +151,40 @@ validate registration without requiring Hermes or a live model.
   loads in Hermes's dependency environment with both tools and analyzes a change with Pydantic
   2.14.1 and PyYAML 6.0.3, and entry-point and directory discovery pass.
 
+## Compatibility snapshot (2026-12-11)
+
+- Hermes v1.0.2 came out on 2026-12-11, 1,602 commits after v1.0.0 by GitHub's comparison and
+  seven hours after v1.0.1, and `scripts/check_hermes_release.py` found it the same morning.
+  `hermes-current` moves straight to it: tag `v1.0.2`, commit
+  `750c82d8c6ea29fe0d431cd71d4baef86692eb64`, and uv 0.13.5, which its installer still pins.
+  v1.0.1 is not tested.
+- Compared as text between v1.0.0 and v1.0.2:
+  - Identical: `agent/plugin_llm.py`, `hermes_cli/version_info.py`, the module
+    `tools.plugin_guard` that forwards to the scanner, the install-time scanner itself, still
+    `plugin-guard-v16`, with its step-down of a finding in a test tree, the pattern set, still
+    `skills-guard-v17`, and the admission module that turns a refused publication into the
+    refusal the enable prints. Hermes's lock still resolves Pydantic 2.14.1 and PyYAML 6.0.3, and
+    Hermes still requires Python 3.11 to 3.14.
+  - Changed beside what the plugin and the check use: the signatures of
+    `PluginContext.register_tool` and `register_skill`, `PluginManager.discover_and_load`, and
+    `list_plugins` are as before, and so are the rows `hermes plugins list --json` prints.
+    `PluginContext` gains `active_clients`, and `PluginManager` an `on_plugins_reloaded`
+    listener, neither of which the plugin uses. A list entry that is another plugin's exact key
+    no longer names a plugin by its manifest name, and a command given a manifest name that two
+    plugins declare refuses it instead of taking the first; this plugin's key is its name.
+  - `hermes plugins install --enable` installs a plugin that is not a model provider as before:
+    `--yes-deps` consents to its Python dependencies, the enable waits out the default-plugin
+    pass that a fresh home starts in another process before it reads the selection, and it
+    prints "Enable '…' refused: …" when the selection changed after that read, the refusal the
+    check retries once.
+  - A home without a `config.yaml` now gets one at its first plugin selection, stamped with the
+    current configuration version, and only if it is still absent: when another process creates
+    it first, Hermes refuses with "plugin configuration appeared while publishing; retry", which
+    the check's retry does not read. The enable reads the selection only after the default-plugin
+    pass, the other process that writes a fresh home's configuration.
+- Hermes was not run locally first. The pull request's `hermes-current` run installs it, scans
+  it, loads the plugin with both tools in the environment Hermes committed, and runs discovery.
+
 ## Compatibility snapshot (2026-12-10)
 
 - Hermes v1.0.0 came out on 2026-12-08, 4,716 commits after v0.23.6 by GitHub's comparison, and
