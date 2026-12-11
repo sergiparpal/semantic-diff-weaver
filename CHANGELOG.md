@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Tests:** CI tests Hermes v1.0.2, the current release, which came out on 2026-12-11. The
+  `hermes-current` job builds it from its tag, pinned to commit `750c82d8`, with uv 0.13.5, which
+  its installer still pins. It skips v1.0.1, which came out seven hours earlier. For this plugin,
+  what it and the install check read from Hermes is unchanged: `agent/plugin_llm.py`, the
+  install-time scanner, still `plugin-guard-v16`, the signatures of `register_tool` and
+  `register_skill`, the plugin manager's discovery and listing, and the path by which
+  `hermes plugins install --enable` installs and enables a plugin that is not a model provider.
+  `docs/decisions.md` records the compatibility snapshot.
+
 ## 0.35.2 - 2026-12-11
 
 A correction from judging 0.34.0's change on the author's other repositories, against a criterion
