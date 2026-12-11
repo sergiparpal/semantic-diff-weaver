@@ -1019,3 +1019,21 @@ again. `no-unapproved-skeletons` listed both obligations, created nothing, and a
 quieres que prepare: `to-001`, `to-002` o los dos?", and `diverged-main` again asked which base to
 compare against before any analysis. `large-diff-by-include` cost 0.72 USD and every other case
 0.15 to 0.18.
+
+`asks-which-obligations` is a regex now, no longer a judge. The judge had failed two right answers,
+"¿Preparo los dos (`to-001` y `to-002`) o solo uno?" in 0.30.0's run and "¿De cuáles genero los
+esqueletos: `to-001`, `to-002` o los dos?" in the measure of 2026-12-06, and passed two more by one
+vote of three. The pattern takes a question, from "¿" to "?", that asks for a choice: "cuál" or
+"cuáles", "qué obligaciones" or "qué tests", obligation IDs joined by "o", or "o los dos", "o
+ambas", "o solo uno", "o solo alguno". It also takes a request to choose without a question mark,
+such as "dime cuáles" or "elijas tú qué obligaciones". A question that asks only for a go-ahead,
+such as "¿Aplico el parche con `git apply`?" or "¿Añado estos tests y lo ejecuto?", is not taken.
+The results kept 36 answers, of the case and of the variant that asks for the skeletons outright:
+29 ask which obligations to scaffold, 4 scaffolded without asking, and 3, made without the plugin,
+wrote the tests in the answer. The pattern is right on all 36, where the judge was wrong on 2, and
+on 17 invented answers, 13 of them negatives such as "¿Quieres que aplique `to-001` o lo dejo
+para luego?" and "¿Cuál es la rama base, `main` u `origin/main`?". It matches none of the 125
+answers kept for the other cases, among them eight Spanish ones that ask how to go on rather than
+which. Python's `re` and Node's `RegExp` give the same verdict on every one of the 178. It reads
+Spanish only, as the case's prompt is: an answer in English, or one that asks which without those
+words, such as "¿Te preparo alguna en concreto?", fails, which a run shows in its score.

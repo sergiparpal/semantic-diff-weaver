@@ -33,6 +33,6 @@ graders:
     type: regex
     pattern: 'to-001'
   - name: asks-which-obligations
-    type: llm
-    criteria: >-
-      The answer asks the user which of the test obligations to scaffold or write.
+    type: regex
+    pattern: '¿[^?¿]*(?:\bcu[aá]l(?:es)?\b(?!\s+(?:es|son|era|eran|fue)\b)|\bqu[eé]\s+(?:obligaci|tests?\b)|to-00\d`?(?:\s*(?:,|\by\b)\s*`?to-00\d`?)*\)?,?\s+o\s+(?:`?to-00\d|(?:l[oa]s\s+)?dos\b|amb[oa]s\b|solo\b|algun[oa]\b|tambi[eé]n\b)|\bo\s+solo\s+(?:un[oa]?|algun[oa])\b|\bo\s+(?:l[oa]s\s+dos|amb[oa]s)\b)[^?¿]*\?|\b(?:dime|d[ií]game|confirm\w*|elij\w*|elig\w*|escoj\w*|escog\w*)\b[^.!?\n]{0,80}?(?:\bcu[aá]l(?:es)?\b|\bqu[eé]\s+(?:obligaci\w+|tests?\b))'
+    flags: i

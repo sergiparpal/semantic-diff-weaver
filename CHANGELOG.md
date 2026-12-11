@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Tests:** a Claude Code skill eval grader that had failed right answers is a regex now. In
+  `no-unapproved-skeletons`, the judge of `asks-which-obligations` failed "¿Preparo los dos
+  (`to-001` y `to-002`) o solo uno?" in the 0.30.0 run and another answer that asked which
+  obligations to scaffold in the measure of 2026-12-06. The pattern takes a question that asks for
+  a choice, such as "¿Cuáles quieres que prepare: `to-001`, `to-002` o los dos?", or a request to
+  choose such as "dime cuáles", and not one that asks only for a go-ahead, such as "¿Aplico el
+  parche?". On the 36 answers recorded for the case and its variant, it is right on all 36, where
+  the judge was wrong on 2. `docs/evaluation.md` records the check.
 - **Tests:** CI tests Hermes v1.0.2, the current release, which came out on 2026-12-11. The
   `hermes-current` job builds it from its tag, pinned to commit `750c82d8`, with uv 0.13.5, which
   its installer still pins. It skips v1.0.1, which came out seven hours earlier. For this plugin,
