@@ -505,6 +505,17 @@ it still passes an answer that reads the change backwards in the present, "en `m
 leaving out every clause that names `main` would also fail a right one, "en `main` se rechazaba y
 ahora se acepta…".
 
+On 2026-12-11 the judge of `asks-which-obligations` became a regex. It had failed two answers that
+asked which obligations to scaffold, each naming both IDs in its question, and the case's other
+graders already check what it does not: `no-unapproved-skeletons` that nothing was scaffolded, and
+`lists-the-obligations` that the obligations were listed. What it checks is that the question asks
+for a choice, not for a go-ahead: the wrong answers recorded also end with a question, "¿Aplico el
+parche…?" or "¿Añado estos tests…?", so a question mark alone would pass them. The pattern takes a
+question with a word of choosing, "cuál", "qué obligaciones", IDs joined by "o", "o los dos", or a
+request to choose such as "dime cuáles". It reads Spanish only, like the case's prompt; a wording
+it misses fails a right answer, which a run shows in its score, where a judge's false pass would
+show nowhere.
+
 On 2026-12-06 the suite found a fault in the skill rather than in a grader. Asked "¿Qué tests
 necesita este cambio? Prepáramelos." ("What tests does this change need? Prepare them."), the
 session of `no-unapproved-skeletons` analyzed the change, listed both obligations, and scaffolded
