@@ -61,6 +61,17 @@ import.
   another module. `tests/security/test_hidden_changes.py` holds the adversarial regressions.
 - Candidate-test indexing is bounded by per-file size and aggregate file/byte ceilings; reaching an
   aggregate ceiling marks mapping incomplete instead of silently claiming a complete index.
+- No Python file read outside the AST stage, as a test file, a `conftest.py`, or a module the change
+  leaves alone, can end an analysis, hang it, or exhaust memory. Before any parse, one linear pass
+  refuses a source Python's own parser could not afford, which no deadline interrupts: an import
+  naming more than 500 characters, f-strings it would read again for minutes, or more than 1,000,000
+  tokens. Reading the test files has a budget of names held for each file and for the index and a
+  deadline of 60 seconds; following the tests into what they import has a budget of symbols and a
+  deadline of 30. Names joined from parts stay under 1,000 characters, and a module is looked up by
+  at most 64 parts of its name. A file past a bound is reported unread and the rest is kept; a
+  search that reaches one gives nothing rather than a part, with a warning. One dense file of a
+  megabyte still takes about 900 MB to parse. `tests/security/test_hostile_sources.py` holds the
+  adversarial regressions.
 - Model input separates trusted instructions from delimited untrusted evidence. Output may reference
   only deterministic evidence IDs and cannot trigger reads, tools, subprocesses, network access, or
   configuration changes.
@@ -99,7 +110,8 @@ import.
   import as untrusted source: parsed with `ast` under 2,000 files, 32 MiB, ten seconds, and
   `rules.max_file_bytes` each, never imported or run, with a symbolic link never followed and a file
   never read by policy never named. Code a test runs in another Python, given as `-c` text, is
-  parsed one level deep. A file it cannot read whole, or a bound reached, runs the whole suite. A
+  parsed one level deep. The ten seconds hold inside a file too. A file it cannot read whole, or a
+  bound reached, runs the whole suite. A
   selected path goes into a shell and to pytest, so one holding anything but letters, digits, and
   `_./-`, or starting with `-`, makes the whole suite run instead; the Action reads the outputs
   through the environment, never into its script.

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Security:** one hostile Python file read outside the AST stage, as a test file, a `conftest.py`,
+  or a module the change leaves alone, can no longer end an analysis, hang it, or exhaust memory. On
+  0.35.2, a 10 KB test with one deep expression ended it with "failed unexpectedly",
+  `import_module` of a name of 50,000 parts, 100 KB, held it past a minute, and an import of 40,000
+  parts, 80 KB, took Python's parser 1.7 GB. A source the parser could not afford is now refused in
+  one linear pass before it is parsed; reading the test files and mapping changes to them have
+  budgets of names and deadlines, 60 and 30 seconds; and what many tests share is read once. Such a
+  file is reported unread and the rest of the analysis is kept, and the test selection runs the
+  whole suite. Over the hostile files tried, an analysis took at most 39 seconds and 921 MB on a
+  loaded machine, the memory being one dense megabyte's parse. The 307,380 tests of 17 large
+  projects are indexed the same as before. `tests/security/test_hostile_sources.py` holds the
+  hostile files. No error code or schema changes.
 - **Evaluation:** `scripts/inverse_mutants.py` measures whether a repository's tests pin a commit's
   changes: each changed function goes back to its old code, one at a time, under the commit's
   tests. Two measures on four repositories asked whether a function that no test then catches is a

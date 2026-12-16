@@ -118,8 +118,10 @@ counts as spending it, so a zero budget bounds the run immediately. Exceeding an
 explicit `ast_resource_limit` scope.
 
 Candidate-test indexing also has non-configurable safety ceilings of 500 test files and 8 MiB of
-aggregate UTF-8 test source. These ceilings cannot be expanded by repository configuration. Reaching
-either one emits a warning and uses `mapping_incomplete` when no candidate is found.
+aggregate UTF-8 test source, 2,000,000 names held for the tests of one file and 8,000,000 for all of
+them, and 60 seconds. Mapping changes to those tests has 30 seconds and 4,000,000 symbols for the
+tests to start from. These ceilings cannot be expanded by repository configuration. Reaching one
+emits a warning and uses `mapping_incomplete` when no candidate is found.
 
 Path-pattern strings are limited to 512 characters. Include, exclude, test-root, critical-path, and
 mapping collections have immutable item-count limits so repository configuration cannot create an
@@ -391,7 +393,8 @@ and `**/*.md` every one.
 The head revision is read from its test files and each `conftest.py` through what they import, at
 most 2,000 Python files, 32 MiB, and ten seconds, as untrusted source parsed and never imported or
 run. A file it cannot read whole — past `rules.max_file_bytes`, a symbolic link, or one that does
-not parse — and a bound reached run the whole suite, and the reason names the file. A module
+not parse or costs too much to — and a bound reached run the whole suite, and the reason names the
+file. A module
 imported by a shorter name than its path's, as a test that puts `scripts` on `sys.path` imports
 `scripts/pr_comment.py` as `pr_comment`, is found by its name's tail, unless the name is the
 standard library's. A test file that loads modules by a name it does not write out, from a file

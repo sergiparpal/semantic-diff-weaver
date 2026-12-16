@@ -270,8 +270,53 @@ def _writes_on_instance(*targets: ast.expr) -> bool:
     return False
 
 
+# What a source may ask of Python's own parser, which no deadline stops once it has started. Of
+# 59,637 files of 17 large projects, none comes to a third of the first bound or an eighth of the
+# second, and the third refuses nothing of a million characters, the default `max_file_bytes`.
+#
+# The longest dotted name an import may hold. The parser keeps each of its prefixes, in memory that
+# grows with the square of the name: one of 40,000 parts, 80 KB, took 1.7 gigabytes.
+MAX_IMPORT_CHARS = 500
+# How many characters it may read again for f-strings, at most the whole source at each `{` and
+# each `!`: a megabyte of `f'{a}{a}...'` took 16 seconds, and minutes on Python 3.11.
+MAX_FSTRING_READS = 5_000_000_000
+# How many tokens: a node of the tree takes hundreds of bytes, and the densest code has one node a
+# token, so the eight megabytes a repository's own `max_file_bytes` can allow would take seven
+# gigabytes.
+MAX_SOURCE_TOKENS = 1_000_000
+# What a name is made of, as Python's tokenizer reads it: every character past ASCII is part of
+# one, whether or not the name turns out valid.
+_NAME_CHARS = rf"\w{chr(0x80)}-{chr(0x10FFFF)}"
+_CONTINUATION = re.compile(r"\\(?:\r\n?|\n)")
+_LONG_IMPORT = re.compile(
+    rf"(?:import|from)(?![{_NAME_CHARS}])[{_NAME_CHARS} \t\f.,]{{{MAX_IMPORT_CHARS + 1},}}",
+    re.ASCII,
+)
+_DOTTED_NAME = re.compile(rf"[{_NAME_CHARS}]+(?:[ \t\f]*\.[ \t\f]*[{_NAME_CHARS}]+)*", re.ASCII)
+_FSTRING = re.compile(rf"(?<![{_NAME_CHARS}])(?:[fFtT][rR]?|[rR][fFtT])['\"]", re.ASCII)
+_TOKEN = re.compile(rf"[{_NAME_CHARS}]+|[^ \t\f]", re.ASCII)
+
+
+def _check_parsable(source: str) -> None:
+    """Refuse a source whose parse could exhaust memory or run for minutes, in one pass of it.
+
+    Each check errs towards refusing, and only past a bound no real file comes near: a comment or
+    a string reads as code here, since telling them apart is the parser's work.
+    """
+    for match in _LONG_IMPORT.finditer(_CONTINUATION.sub(" ", source)):
+        for name in _DOTTED_NAME.finditer(match[0]):
+            if len(name[0]) - sum(map(name[0].count, " \t\f")) > MAX_IMPORT_CHARS:
+                raise AstResourceLimit("imported name budget exceeded")
+    reads = (source.count("{") + source.count("!")) * len(source)
+    if reads > MAX_FSTRING_READS and _FSTRING.search(source):
+        raise AstResourceLimit("f-string budget exceeded")
+    if len(source) > MAX_SOURCE_TOKENS and _TOKEN.subn("", source)[1] > MAX_SOURCE_TOKENS:
+        raise AstResourceLimit("source token budget exceeded")
+
+
 def parse_python(source: str, *, type_comments: bool = False) -> ast.Module:
-    """Parse a repository's Python without the warnings its code raises.
+    """Parse a repository's Python without the warnings its code raises, or refuse it as an
+    `AstResourceLimit` when parsing it would cost too much (see `_check_parsable`).
 
     Python warns while it parses some literals: a string with an invalid escape sequence, such
     as a regular expression written without the ``r`` prefix, is a ``SyntaxWarning`` from 3.12
@@ -280,6 +325,7 @@ def parse_python(source: str, *, type_comments: bool = False) -> ast.Module:
     was raised as a ``SyntaxError`` about a file Python runs. Every parse of a repository's code
     comes here.
     """
+    _check_parsable(source)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SyntaxWarning)
         warnings.simplefilter("ignore", DeprecationWarning)
@@ -3361,6 +3407,18 @@ def snapshot_symbol(
     )
 
 
+# How long a symbol's name may be with those of the classes and functions around it, which is
+# spelled for each symbol in them. The longest of 61,000 files has 196 characters.
+MAX_SYMBOL_NAME_CHARS = 1_000
+
+
+def _qualified(prefix: str, name: str) -> str:
+    qualified = f"{prefix}.{name}" if prefix else name
+    if len(qualified) > MAX_SYMBOL_NAME_CHARS:
+        raise AstResourceLimit("symbol name budget exceeded")
+    return qualified
+
+
 def _symbol_nodes(
     body: list[ast.stmt], prefix: str = "", *, parent_is_class: bool = False
 ) -> Iterator[tuple[str, str, ast.AST]]:
@@ -3372,7 +3430,7 @@ def _symbol_nodes(
     module_body: list[ast.stmt] = []
     for statement in body:
         if isinstance(statement, ast.ClassDef):
-            name = f"{prefix}.{statement.name}" if prefix else statement.name
+            name = _qualified(prefix, statement.name)
             class_shell = ast.ClassDef(
                 name=statement.name,
                 bases=statement.bases,
@@ -3393,7 +3451,7 @@ def _symbol_nodes(
             yield name, "class", class_shell
             yield from _symbol_nodes(statement.body, name, parent_is_class=True)
         elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            name = f"{prefix}.{statement.name}" if prefix else statement.name
+            name = _qualified(prefix, statement.name)
             if parent_is_class:
                 kind = "async_method" if isinstance(statement, ast.AsyncFunctionDef) else "method"
             else:
@@ -3703,16 +3761,23 @@ def _state_arguments(call: ast.Call, callee: str, receiver: str) -> Iterator[tup
             yield callee, keyword.arg
 
 
+# How many characters the names a module imports may take, spelled with the module each comes from:
+# a megabyte of `from a.b import c, d, ...` could take gigabytes. The most of 61,000 files is 47,000.
+MAX_IMPORTED_CHARS = 1_000_000
+
+
 def import_bindings(tree: ast.AST, package: str) -> tuple[dict[str, str], frozenset[str]]:
     """What the module's imports bind, each to the absolute dotted name it stands for, and load.
 
     `import a.b` binds `a` to `a` and loads `a.b`, `import a.b as c` binds `c` to `a.b`, and
     `from a import b` binds `b` to `a.b`, which may be a module or a symbol of `a`. A relative
     import resolves against `package`, and each dot past the first goes up one package. A star
-    import binds no name that could be followed.
+    import binds no name that could be followed. Past `MAX_IMPORTED_CHARS`, it raises
+    `AstResourceLimit`.
     """
     bindings: dict[str, str] = {}
     loads: set[str] = set()
+    chars = 0
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -3728,6 +3793,9 @@ def import_bindings(tree: ast.AST, package: str) -> tuple[dict[str, str], frozen
                 anchor = package.split(".") if package else []
                 parts = [*anchor[: max(0, len(anchor) - (node.level - 1))], *parts]
             base = ".".join(parts)
+            chars += len(base) * len(node.names)
+            if chars > MAX_IMPORTED_CHARS:
+                raise AstResourceLimit("imported name budget exceeded")
             if base:
                 loads.add(base)
             for alias in node.names:

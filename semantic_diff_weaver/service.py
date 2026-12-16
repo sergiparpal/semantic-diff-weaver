@@ -1232,7 +1232,6 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
         if reportable and config.rules.max_candidate_tests_per_obligation
         else TestIndex(tests=[], incomplete=False, warnings=[])
     )
-    state.warnings.extend(test_index.warnings)
     # Tests are followed into the code they reach, and the findings of two Python symbols or more
     # are grouped by which reaches which, as are those of a symbol and of the top-level code
     # writing a variable it may read: either needs the graph. A synthetic symbol, `<module>` or
@@ -1282,6 +1281,8 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
             else frozenset()
         ),
     )
+    # Mapping may reach a bound of its own, past those of reading the test files.
+    state.warnings.extend(test_index.warnings)
     reportable = [
         replace(item, tests=mapped_by_index.get(index, [])) for index, item in enumerate(reportable)
     ]

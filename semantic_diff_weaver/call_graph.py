@@ -34,6 +34,10 @@ CALL_GRAPH_TIMEOUT_SECONDS = 5.0
 # How many re-exporting imports a name is followed through, as `pkg/__init__.py` does with
 # `from .analyze import analyze_ast`.
 MAX_REEXPORT_HOPS = 5
+# How deep in packages a module is looked up by its name. Each prefix of a name is a lookup of its
+# own, so that the time for all of them grew with the square of the name: a test that passes
+# `import_module` one of 50,000 parts, 100 KB, took longer than a minute.
+MAX_MODULE_PARTS = 64
 
 Node = tuple[str, str]
 """A symbol of an indexed module: its path and qualified name."""
@@ -133,7 +137,7 @@ def locate_module(located: Mapping[str, str], dotted: str) -> tuple[str, list[st
     else:
         starts = [parts]
     for candidate in starts:
-        for size in range(len(candidate), 0, -1):
+        for size in range(min(len(candidate), MAX_MODULE_PARTS), 0, -1):
             path = located.get(".".join(candidate[:size]))
             if path is not None:
                 return path, candidate[size:]
@@ -742,7 +746,8 @@ def build_call_graph(
     located = module_locator(product, roots)
     known = set(product)
     seeds = {path for path in changed if path in known}
-    seeds.update(found[0] for name in imports if (found := locate_module(located, name)))
+    # Once each: a file imports for all of its tests, and each of them names its imports.
+    seeds.update(found[0] for name in set(imports) if (found := locate_module(located, name)))
     pending = sorted(seeds)
     seen = set(pending)
     modules: dict[str, ModuleReferences] = {}
