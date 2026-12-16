@@ -152,11 +152,24 @@ A bounded, redacted committed README excerpt may provide repository purpose cont
 parses committed tests statically and always labels matches as unverified candidates. A test
 imports what its file imports outside test functions and what its own body imports, including
 modules loaded with `importlib.import_module` under a name the file writes out or its own
-package's name, and the names its file binds to what such a load returns. Tests that
-match only through evidence about their file — a mapping, a mirrored name, an import, a run, or a
-package import — cannot be told apart by it, so several of them stand as one candidate for the
-file, with the symbol `<module>`. A package's `__init__.py` is named by its package for each of
-them, and a test imports it by importing the package or a name the package binds, never by
+package's name, and the names its file binds to what such a load returns.
+
+`source_layout.py` names the modules those imports mean. A module's name is its path without a
+leading `src` or `lib`, unless that directory has an `__init__.py` and is a package itself. A
+package kept in any other directory is found from the tests: a name one imports that no file has
+from the root, `src`, or `lib` is looked for in the directories from the test's own up, and the
+first that has the module, or has a single directory below it with the module, holds the package,
+as `scripts` does when a test imports `kg_engine.server` and `scripts/kg_engine/server.py` is
+there. A directory that is a package and the tests' own hold none, a name of the standard library
+is not looked for, and one that several directories explain, none of them nearer, is left as it
+is. The module keeps the name its path gives it, `scripts.kg_engine.server`, and every test or
+module that imports it by the shorter name is read as importing that, so imports, calls, and
+mirrored names are matched as they are for `src`.
+
+Tests that match only through evidence about their file — a mapping, a mirrored name, an import, a
+run, or a package import — cannot be told apart by it, so several of them stand as one candidate
+for the file, with the symbol `<module>`. A package's `__init__.py` is named by its package for
+each of them, and a test imports it by importing the package or a name the package binds, never by
 importing one of its modules. Top-level code is no name a test can use, but a changed assignment
 names the variables it writes to, so a test whose body or name uses one, as `CODE_ROOTS`, is listed
 on its own. `call_graph.py` reads the head revision of the modules tests import and of the changed
@@ -258,15 +271,17 @@ of a brief name the same obligations in it.
 `selection.py` names the test files a change can affect, as `test_selection`, from every changed
 path rather than the analyzed ones, so a changed test or script selects the tests that import it.
 It reads the head revision from each test file and `conftest.py` through what they import, as
-untrusted source under bounds of its own, locating modules as `call_graph.py` does, and follows a
-module to its package's `__init__.py`, a test file to each `conftest.py` above it, and a
-`conftest.py` to the plugins it names. A test file reaching a changed file is selected, with the
-nearest such file and the first one on the way there as its reason; one reaching a file that loads
-modules it does not name, or one never read by policy, is selected whenever Python changed. A
-changed file it cannot follow — not Python and not in `selection.ignore`, never read by policy, or
-setting up how Python builds or starts — and a head revision it cannot read whole make the
-selection the whole suite, with the reasons. The CLI's `select` subcommand runs this stage alone,
-on the paths `git_diff/` lists, without analyzing what changed.
+untrusted source under bounds of its own, locating modules by the names `source_layout.py` gives
+their paths, and a name that is none of those by every one that ends with it, since a test file too
+many costs a run less than one too few. It follows a module to its package's `__init__.py`, a test
+file to each `conftest.py` above it, and a `conftest.py` to the plugins it names. A test file
+reaching a changed file is selected, with the nearest such file and the first one on the way there
+as its reason; one reaching a file that loads modules it does not name, or one never read by
+policy, is selected whenever Python changed. A changed file it cannot follow — not Python and not in
+`selection.ignore`, never read by policy, or setting up how Python builds or starts — and a head
+revision it cannot read whole make the selection the whole suite, with the reasons. The CLI's
+`select` subcommand runs this stage alone, on the paths `git_diff/` lists, without analyzing what
+changed.
 
 Semantic candidates are immutable and carry their own `(path, symbol)` identity. The three stages that
 merge them — rule grouping, model reconciliation, and service deduplication — each return new values,

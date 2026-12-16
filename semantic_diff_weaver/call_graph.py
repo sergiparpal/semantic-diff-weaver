@@ -20,7 +20,7 @@ from __future__ import annotations
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
-from pathlib import PurePosixPath
+from dataclasses import replace
 
 from .ast_diff import AstResourceLimit, ModuleReferences, SymbolReferences, module_references
 from .ast_diff.limits import check_deadline
@@ -28,6 +28,13 @@ from .errors import WeaverError
 from .git_diff import GitRepository
 from .models import WeaverConfig
 from .path_policy import exclusion_reason, glob_matches, is_test_support_path
+from .source_layout import (
+    SourceLayout,
+    locate_module,
+    module_locator,
+    package_of,
+    source_roots,
+)
 
 MAX_CALL_GRAPH_FILES = 500
 MAX_CALL_GRAPH_BYTES = 8 * 1024 * 1024
@@ -74,52 +81,6 @@ def bare_name(identifier: str) -> str:
     return folded.strip("_")
 
 
-# Directories that hold a repository's packages rather than being one.
-SOURCE_ROOTS = frozenset({"src", "lib"})
-
-
-def source_roots(paths: Iterable[str]) -> frozenset[str]:
-    """The source roots of a repository: a `src` or `lib` with an `__init__.py` is a package."""
-    files = set(paths)
-    return frozenset(root for root in SOURCE_ROOTS if f"{root}/__init__.py" not in files)
-
-
-def importable_name(path: str, roots: frozenset[str] = SOURCE_ROOTS) -> str:
-    """The dotted name code imports a file by.
-
-    `src/distiller/cli.py` is `distiller.cli`, and a package's `__init__.py` is the package.
-    A `src` that is a package itself, as `meal-manager`'s is, keeps its name: `src/dish.py` is
-    `src.dish`, the module that `from .. import dish` in `src/handlers` climbs to.
-    """
-    parts = list(PurePosixPath(path).with_suffix("").parts)
-    if parts and parts[0] in roots:
-        parts = parts[1:]
-    if parts and parts[-1] == "__init__":
-        parts = parts[:-1]
-    return ".".join(parts)
-
-
-def package_of(path: str, roots: frozenset[str] = SOURCE_ROOTS) -> str:
-    """The package a file's relative imports resolve against."""
-    name = importable_name(path, roots)
-    return name if PurePosixPath(path).name == "__init__.py" else name.rpartition(".")[0]
-
-
-def module_locator(paths: Iterable[str], roots: frozenset[str]) -> dict[str, str]:
-    """Importable name to path; the first path in order wins a shared name.
-
-    Case counts, as it does for Python's imports: `shop.Cart` is what `shop/__init__.py` binds,
-    perhaps a class it re-exports, and never the module `shop/cart.py`. A module under a `src`
-    package is also found by its name without `src`, after every other name.
-    """
-    ordered = sorted(paths)
-    located: dict[str, str] = {}
-    for names in (roots, SOURCE_ROOTS):
-        for path in ordered:
-            located.setdefault(importable_name(path, names), path)
-    return located
-
-
 def _closure(node: Node, edges: Mapping[Node, Iterable[Node]]) -> frozenset[Node]:
     """`node` and everything its edges lead to, transitively."""
     return _closure_of((node,), edges)
@@ -135,29 +96,6 @@ def _closure_of(nodes: Iterable[Node], edges: Mapping[Node, Iterable[Node]]) -> 
                 seen.add(following)
                 pending.append(following)
     return frozenset(seen)
-
-
-def locate_module(located: Mapping[str, str], dotted: str) -> tuple[str, list[str]] | None:
-    """The file a dotted name's longest importable prefix names, and the rest of the name.
-
-    A name written from the repository root, such as `src.distiller.cli`, is read without its
-    `src` or `lib` too. One that starts with a dot is relative to the repository's root package,
-    `""`, as a test loading its own package names it: `.register` is a module of that name, or
-    what the root `__init__.py` binds.
-    """
-    parts = dotted.split(".")
-    if parts[0] in {"src", "lib"}:
-        starts = [parts, parts[1:]]
-    elif not parts[0]:
-        starts = [parts[1:], parts]
-    else:
-        starts = [parts]
-    for candidate in starts:
-        for size in range(len(candidate), 0, -1):
-            path = located.get(".".join(candidate[:size]))
-            if path is not None:
-                return path, candidate[size:]
-    return None
 
 
 class CallGraph:
@@ -804,6 +742,28 @@ class CallGraph:
         return self._calling
 
 
+def is_product_module(path: str, config: WeaverConfig) -> bool:
+    """Whether a file is Python code of the repository's that is neither a test's nor left out."""
+    return (
+        path.endswith(".py")
+        and not exclusion_reason(path)
+        and not any(glob_matches(path, pattern) for pattern in config.paths.exclude)
+        and not is_test_support_path(path, config.paths.test_roots)
+    )
+
+
+def _with_full_names(path: str, module: ModuleReferences, layout: SourceLayout) -> ModuleReferences:
+    """A module's references with what it imports named in full, as `layout` finds it."""
+    full = layout.full_names(path, {*module.imports.values(), *module.loads})
+    if not full:
+        return module
+    return replace(
+        module,
+        imports={name: full.get(target, target) for name, target in module.imports.items()},
+        loads=frozenset(full.get(name, name) for name in module.loads),
+    )
+
+
 def build_call_graph(
     repo: GitRepository,
     head_commit: str,
@@ -811,11 +771,13 @@ def build_call_graph(
     *,
     imports: Iterable[str],
     changed: Iterable[str],
+    layout: SourceLayout | None = None,
 ) -> CallGraph:
     """Index the modules tests import and the changed ones, following imports, under bounds.
 
     Reaching a bound makes the graph incomplete, which stops it from ruling a helper untested
-    but keeps every reach it did find.
+    but keeps every reach it did find. ``layout`` names in full what modules import from the
+    directories the tests show hold packages, as it names what the tests import.
     """
     try:
         repository_files = repo.list_files(head_commit)
@@ -825,14 +787,7 @@ def build_call_graph(
             incomplete=True,
             warnings=["Following calls across modules exceeded a safe Git boundary."],
         )
-    product = [
-        path
-        for path in repository_files
-        if path.endswith(".py")
-        and not exclusion_reason(path)
-        and not any(glob_matches(path, pattern) for pattern in config.paths.exclude)
-        and not is_test_support_path(path, config.paths.test_roots)
-    ]
+    product = [path for path in repository_files if is_product_module(path, config)]
     roots = source_roots(repository_files)
     located = module_locator(product, roots)
     known = set(product)
@@ -884,6 +839,8 @@ def build_call_graph(
             ):
                 incomplete = True
                 continue
+            if layout is not None:
+                module = _with_full_names(path, module, layout)
             modules[path] = module
             for name in (*module.imports.values(), *module.loads):
                 found = locate_module(located, name)

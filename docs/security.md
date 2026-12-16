@@ -80,6 +80,10 @@ import.
   speaking through the model. Shorter echoes remain possible, and the prose is otherwise only
   redacted and bounded. `scripts/prompt_injection.py` measures this against a model, and
   `tests/security/test_prompt_injection.py` holds the regressions.
+- Where the repository keeps its packages is found by comparing the names its test files import with
+  its paths, both untrusted. Neither is opened, resolved against the file system, or imported, no
+  build configuration is read, and the search is bounded in depth, in the parts of a name, and in
+  the places it keeps; past its bound it finds nothing, and the report says so.
 - Delimiter characters inside untrusted model data are JSON-escaped, and terminal/bidirectional
   controls are rendered visibly in Markdown. Repository text in a code span, a symbol or a path, is
   shown as it is between more backticks than it holds, so it can close neither the span nor its

@@ -493,15 +493,24 @@ def _compare_file(
     return found
 
 
-def analyze_ast(files: list[SourceRevisionPair], budget: AstBudget | None = None) -> AstAnalysis:
+def analyze_ast(
+    files: list[SourceRevisionPair],
+    budget: AstBudget | None = None,
+    *,
+    repository_files: Iterable[str] = (),
+) -> AstAnalysis:
     """Compare every symbol of the changed files, within `budget`.
 
     The smallest files are read first, and compared first, so that what the budget does not reach
     is the largest module rather than every file after it. Reading leaves time to compare what it
     read (see `limits.AST_READING_SHARE`): with one deadline for both, four modules of 660 KB
     changed beside ten short files took it all, and none of the fourteen was compared.
+
+    `repository_files`, the head revision's paths, show which modules a file imports are of its own
+    package.
     """
     effective_budget = budget or AstBudget.default()
+    present = {*repository_files, *(item.old_path for item in files if item.old_path)}
     deltas: list[StructuralDelta] = []
     warnings: list[str] = []
     parsed_files = 0
@@ -577,7 +586,7 @@ def analyze_ast(files: list[SourceRevisionPair], budget: AstBudget | None = None
         changed, (old_symbols, new_symbols) = files[index], read[index]
         path = changed.path
         own_calls_by_path[path] = own_call_names(old_symbols, new_symbols)
-        first_party_by_path[path] = first_party_names(path, old_symbols, new_symbols)
+        first_party_by_path[path] = first_party_names(path, old_symbols, new_symbols, files=present)
         with suppress(AstResourceLimit):
             comparisons[index] = _compare_file(
                 changed,

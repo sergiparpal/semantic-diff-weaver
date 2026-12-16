@@ -22,9 +22,10 @@ from semantic_diff_weaver.ast_diff import analyze as analyze_module
 from semantic_diff_weaver.ast_diff.analyze import attach_reached_steps
 from semantic_diff_weaver.ast_diff.extract import extract_symbols
 from semantic_diff_weaver.ast_diff.limits import AstBudget
-from semantic_diff_weaver.call_graph import CUT_SHORT, CallGraph, package_of
+from semantic_diff_weaver.call_graph import CUT_SHORT, CallGraph
 from semantic_diff_weaver.service import analyze
 from semantic_diff_weaver.source import SourceHunk, SourceRevisionPair
+from semantic_diff_weaver.source_layout import package_of
 
 Factory = Callable[..., tuple[Path, str, str]]
 

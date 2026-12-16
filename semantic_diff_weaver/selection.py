@@ -38,11 +38,17 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from .ast_diff.extract import import_bindings, parse_python
-from .call_graph import importable_name, locate_module, module_locator, package_of, source_roots
 from .errors import WeaverError
 from .git_diff import ChangedFile, GitRepository
 from .models import SelectedTest, TestSelection, WeaverConfig
 from .path_policy import exclusion_reason, glob_matches, is_test_support_path
+from .source_layout import (
+    importable_name,
+    locate_module,
+    module_locator,
+    package_of,
+    source_roots,
+)
 from .test_mapper import has_tests, loads_at_run_time
 
 MAX_SELECTION_FILES = 2000

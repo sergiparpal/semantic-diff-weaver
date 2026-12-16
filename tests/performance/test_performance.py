@@ -5,7 +5,7 @@ import time
 import pytest
 
 from semantic_diff_weaver.ast_diff import StructuralDelta, analyze_ast, module_references
-from semantic_diff_weaver.call_graph import MAX_CALL_GRAPH_FILES, CallGraph, package_of
+from semantic_diff_weaver.call_graph import MAX_CALL_GRAPH_FILES, CallGraph
 from semantic_diff_weaver.change_groups import group_changes
 from semantic_diff_weaver.git_diff import ChangedFile, GitTreeEntry
 from semantic_diff_weaver.models import (
@@ -22,6 +22,7 @@ from semantic_diff_weaver.selection import MAX_SELECTION_FILES, select_tests
 from semantic_diff_weaver.semantic_candidates import build_candidates
 from semantic_diff_weaver.service import analyze
 from semantic_diff_weaver.source import SourceHunk, SourceRevisionPair
+from semantic_diff_weaver.source_layout import SourceLayout, package_of
 from semantic_diff_weaver.test_mapper import TestIndex, _index_source, map_candidate_tests
 
 
@@ -298,4 +299,31 @@ def test_test_selection_follows_imports_at_its_file_limit() -> None:
     elapsed = time.perf_counter() - started
     assert not result.run_all
     assert len(result.tests) == count
+    assert elapsed < 5.0
+
+
+@pytest.mark.performance
+@pytest.mark.no_cover
+def test_finding_where_packages_are_is_bounded_in_time() -> None:
+    """Every name of a path can be one some test imports, which fills the search's bound, and one
+    file can import a hundred thousand names of a module: looked up one by one, those of eight
+    such files took 55 seconds. Names that share a module now share its answer."""
+    names = "abcdefgh"
+    crowded_paths = [
+        "/".join([*(names[(n >> (3 * depth)) % 8] for depth in range(8)), f"m{n}.py"])
+        for n in range(60_000)
+    ]
+    module = ".".join(names)
+    imports = {
+        f"tests/a/b/c/d/e/f/g/test_{n}.py": {f"{module}.x{n}_{item}" for item in range(50_000)}
+        for n in range(8)
+    }
+    started = time.perf_counter()
+    crowded = SourceLayout.of(crowded_paths, {"tests/test_it.py": set(names)}, lambda path: True)
+    layout = SourceLayout.of([f"scripts/{'/'.join(names)}.py"], imports, lambda path: True)
+    full = {path: layout.full_names(path, imported) for path, imported in imports.items()}
+    elapsed = time.perf_counter() - started
+    assert crowded.incomplete and not crowded.found
+    assert layout.found == {("scripts", "a")}
+    assert all(len(full[path]) == 50_000 for path in imports)
     assert elapsed < 5.0

@@ -4,11 +4,12 @@ import pytest
 
 import semantic_diff_weaver.test_mapper as test_mapper
 from semantic_diff_weaver.ast_diff import StructuralDelta, module_references
-from semantic_diff_weaver.call_graph import CallGraph, package_of, source_roots
+from semantic_diff_weaver.call_graph import CallGraph
 from semantic_diff_weaver.errors import ErrorCode, WeaverError
 from semantic_diff_weaver.git_diff import ChangeHistory, GitTreeEntry
 from semantic_diff_weaver.models import LineRange, MappingRule, WeaverConfig
 from semantic_diff_weaver.semantic_candidates import build_candidates
+from semantic_diff_weaver.source_layout import importable_name, package_of, source_roots
 from semantic_diff_weaver.test_mapper import (
     MAX_TEST_CLASS_BASES,
     MAX_TEST_HELPERS,
@@ -18,7 +19,6 @@ from semantic_diff_weaver.test_mapper import (
     _distinctive_stem,
     _index_source,
     _mirrored,
-    _module_name,
     _subject_words,
     build_test_index,
     defines_tests,
@@ -644,6 +644,46 @@ def test_a_test_file_names_a_module_without_its_underscores(
     source_path: str, test_path: str, expected: bool
 ) -> None:
     assert _mirrored(source_path, test_path) is expected
+
+
+@pytest.mark.parametrize(
+    ("source_path", "test_path", "home", "expected"),
+    [
+        pytest.param(
+            "scripts/engine/gate.py", "tests/engine/test_gate.py", "scripts", True, id="its-place"
+        ),
+        pytest.param(
+            "scripts/engine/gate.py", "tests/web/test_gate.py", "scripts", False, id="another-place"
+        ),
+        pytest.param(
+            "packages/core/src/core/gate.py",
+            "packages/core/tests/test_gate.py",
+            "packages/core/src",
+            True,
+            id="beside-its-package",
+        ),
+        pytest.param(
+            "packages/core/src/core/gate.py",
+            "packages/web/tests/test_gate.py",
+            "packages/core/src",
+            False,
+            id="beside-another-package",
+        ),
+        pytest.param(
+            "scripts/engine/gate.py",
+            "tests/scripts/engine/test_gate.py",
+            "scripts",
+            True,
+            id="from-the-root",
+        ),
+    ],
+)
+def test_the_directory_that_holds_a_package_is_no_part_of_a_module_s_place(
+    source_path: str, test_path: str, home: str, expected: bool
+) -> None:
+    """A test file is in a module's place among the tests whichever directory holds the package,
+    as it is for one in `src`."""
+    assert _mirrored(source_path, test_path, home) is expected
 
 
 @pytest.mark.parametrize(
@@ -1469,9 +1509,9 @@ def test_a_test_holds_an_instance_it_makes_or_reads_not_one_a_module_makes_on_im
 
 def test_a_package_init_is_named_by_its_package() -> None:
     """Tests import, mirror, and name a package, never its `__init__`."""
-    assert _module_name("src/shop/__init__.py") == "shop"
-    assert _module_name("__init__.py") == ""
-    assert _module_name("src/shop/cart.py") == "shop.cart"
+    assert importable_name("src/shop/__init__.py") == "shop"
+    assert importable_name("__init__.py") == ""
+    assert importable_name("src/shop/cart.py") == "shop.cart"
     assert _mirrored("src/shop/__init__.py", "tests/test_shop.py")
     assert not _mirrored("src/shop/__init__.py", "tests/test_init.py")
     assert not _mirrored("__init__.py", "tests/test_init.py")

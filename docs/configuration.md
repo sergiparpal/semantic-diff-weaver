@@ -131,6 +131,16 @@ Candidate-test indexing also has non-configurable safety ceilings of 500 test fi
 aggregate UTF-8 test source. These ceilings cannot be expanded by repository configuration. Reaching
 either one emits a warning and uses `mapping_incomplete` when no candidate is found.
 
+No setting says where the repository keeps its packages. `src` and `lib` are known, unless they have
+an `__init__.py` and are packages themselves. Any other directory, such as `scripts` or
+`packages/core/src`, is found from what the tests import: one that imports `kg_engine.server`, in a
+repository with `scripts/kg_engine/server.py`, shows that `scripts` holds the package. Where several
+directories have such a module, the one nearest to the test is meant, and where none is nearer, none
+is found. Nor is a package that no test imports by its name, one in a directory with an
+`__init__.py`, or one more than eight directories deep: their tests are matched by the other signals
+alone. The search keeps at most 200,000 places, a bound no setting changes. Past it, nothing is
+found, and the analysis warns and uses `mapping_incomplete` as above.
+
 Path-pattern strings are limited to 512 characters. Include, exclude, test-root, critical-path, and
 mapping collections have immutable item-count limits so repository configuration cannot create an
 unbounded glob-matching workload.

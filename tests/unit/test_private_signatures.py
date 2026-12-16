@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from semantic_diff_weaver.ast_diff import analyze_ast, module_references
 from semantic_diff_weaver.ast_diff.compare import compare_symbol, own_call_names
 from semantic_diff_weaver.ast_diff.extract import extract_symbols
-from semantic_diff_weaver.call_graph import CallGraph, package_of, source_roots
+from semantic_diff_weaver.call_graph import CallGraph
 from semantic_diff_weaver.config import WeaverConfig
 from semantic_diff_weaver.evidence_scenarios import (
     changes_by_evidence,
@@ -33,6 +33,7 @@ from semantic_diff_weaver.models import (
 from semantic_diff_weaver.obligations import generate_obligations
 from semantic_diff_weaver.semantic_candidates import build_candidates
 from semantic_diff_weaver.source import SourceHunk, SourceRevisionPair
+from semantic_diff_weaver.source_layout import package_of, source_roots
 
 if TYPE_CHECKING:
     from semantic_diff_weaver.models import TestObligation

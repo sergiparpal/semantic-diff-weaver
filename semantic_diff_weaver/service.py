@@ -128,17 +128,21 @@ def _prioritize_deltas(
     return [delta for _, items in selected for delta in items], max(0, len(ordered) - maximum)
 
 
+def _head_files(repo: GitRepository, head_commit: str) -> list[str]:
+    """The head revision's paths, or none where listing them crosses a safe Git boundary."""
+    try:
+        return repo.list_files(head_commit)
+    except WeaverError:
+        return []
+
+
 def _read_readme_excerpt(repo: GitRepository, head_commit: str, config: WeaverConfig) -> str | None:
     if config.rules.max_readme_chars == 0:
-        return None
-    try:
-        repository_files = repo.list_files(head_commit)
-    except WeaverError:
         return None
     readme = next(
         (
             path
-            for path in repository_files
+            for path in _head_files(repo, head_commit)
             # Repository-root only, so the path is already its own basename.
             if "/" not in path
             and path.casefold() in README_NAMES
@@ -1186,7 +1190,10 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
     selection = select_tests(repo, base_commit, head_commit, collection.changed, config)
     _set_aside_test_modules(collection, config)
     state.warnings.extend(collection.warnings)
-    ast_result = analyze_ast([item.as_revision_pair() for item in collection.files])
+    ast_result = analyze_ast(
+        [item.as_revision_pair() for item in collection.files],
+        repository_files=_head_files(repo, head_commit),
+    )
     state.warnings.extend(ast_result.warnings)
     schema_result = analyze_schemas([item.as_revision_pair() for item in collection.documents])
     state.warnings.extend(schema_result.warnings)
@@ -1248,6 +1255,7 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
             config,
             imports=(name for test in test_index.tests for name in test.imports),
             changed=(item.path for item in collection.files),
+            layout=test_index.layout,
         )
         if test_index.tests or connectable
         else None
