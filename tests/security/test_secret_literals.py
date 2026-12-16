@@ -153,11 +153,15 @@ def test_a_line_no_test_ran_shows_no_literal(repo_factory, tmp_path: Path, secre
 
 def test_a_readme_sends_a_model_no_literal(repo_factory) -> None:
     code = "\n".join(STATEMENTS).replace("SECRET", NEW)
-    readme = f"# Greeter\n\n```python\n{code}\n```\n\n```yaml\npassword:\n  secret: orange\n```\n"
+    key = "-----BEGIN PRIVATE KEY-----\norange\nfalcon\n-----END PRIVATE KEY-----"
+    readme = (
+        f"# Greeter\n\n```python\n{code}\n```\n\n```yaml\npassword:\n  secret: orange\n```\n\n"
+        f'```sh\nPRIVATE_KEY="{key}"\n```\n'
+    )
     left = _leaves(
         repo_factory,
         {"README.md": readme, "app.py": "def run(tries):\n    return tries < 1\n"},
         {"app.py": "def run(tries):\n    return tries <= 1\n"},
     )
-    assert "# Greeter" in left
+    assert "# Greeter" in left and "PRIVATE_KEY=[REDACTED]" in left
     assert not [word for word in WORDS if word in left]

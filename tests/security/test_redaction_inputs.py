@@ -89,6 +89,14 @@ HOSTILE = {
         "password == '" + "(" * LENGTH,
         "password == '" + "(" * LENGTH,
     ),
+    "a label and its value, over and over": (
+        "pass=a " * (LENGTH // 7),
+        "pass=[REDACTED] " * (LENGTH // 7),
+    ),
+    "the first line of a private key, over and over": (
+        "-----BEGIN PRIVATE KEY-----" * (LENGTH // 27),
+        "[REDACTED]",
+    ),
     "a label within the value of another, over and over": (
         "password=(" * (LENGTH // 10),
         "password=[REDACTED]",
