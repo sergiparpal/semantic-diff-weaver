@@ -86,13 +86,14 @@ WINDOWS_RESERVED = {
     *(f"COM{i}" for i in range(1, 10)),
     *(f"LPT{i}" for i in range(1, 10)),
 }
-SENSITIVE_ASSIGNMENT = re.compile(
-    r"""(?ix)
-    (?P<label>
-        (?<![A-Za-z0-9])
-        [\"']?
-        (?:[A-Za-z0-9]+[_-])*
-        (?:
+# The analyzed repository writes the text these patterns search, so each has to take time linear in
+# its length: none may read the same characters again from every point where a match could start.
+# Four did, and one string of 6 KB, `pass_` repeated, held an analysis for minutes inside `re`,
+# where no deadline can stop it. A possessive quantifier would be shorter, but before Python 3.11.5
+# one over a group, as the label's below, matches what it should not.
+#
+# The words that make a label a secret's, each whole between the label's `_` and `-`.
+SENSITIVE_WORD = r"""(?:
             api[_-]?key
             | access[_-]?token
             | auth(?:entication|orization)?[_-]?token
@@ -103,20 +104,33 @@ SENSITIVE_ASSIGNMENT = re.compile(
             | private[_-]?key
             | secret
             | token
-        )
-        (?:[_-][A-Za-z0-9]+)*
+        )"""
+# A label is kept as it is, so the match starts at its last sensitive word, and nothing before that
+# is read. From an earlier one the label is followed only as far as the next.
+SENSITIVE_ASSIGNMENT = re.compile(
+    rf"""(?ix)
+    (?P<label>
+        (?<![A-Za-z0-9])
+        {SENSITIVE_WORD}
+        (?:[_-](?!{SENSITIVE_WORD}(?![A-Za-z0-9]))[A-Za-z0-9]+)*
         [\"']?
         \s*[:=]\s*
     )
     (?:
         [rubf]*[\"'][^\"'\r\n]+[\"']
-        | [^\s,}\]]+
+        | [^\s,}}\]]+
     )
     """
 )
-CREDENTIAL_URI = re.compile(r"(?i)(?P<label>\b[a-z][a-z0-9+.-]*://[^\s/@:]+:)[^\s/@]+(?=@)")
+# The scheme is kept as well: it is read once, from the start of its run of characters, where a
+# letter has to start a word.
+CREDENTIAL_URI = re.compile(
+    r"(?i)(?P<label>(?<![a-z0-9+.-])(?=[a-z0-9+.-]*?\b[a-z])[a-z0-9+.-]+://[^\s/@:]+:)"
+    r"[^\s/@]+(?=@)"
+)
+# The blanks after the separator are taken whole, so those after the scheme cannot share them out.
 AUTHORIZATION_VALUE = re.compile(
-    r"(?i)(?P<label>\b(?:authorization|proxy-authorization)\b\s*[:=]\s*"
+    r"(?i)(?P<label>\b(?:authorization|proxy-authorization)\b\s*[:=]\s*(?!\s)"
     r"[\"']?(?:basic|bearer)?\s*)[A-Za-z0-9+/_.=-]+"
 )
 BEARER_VALUE = re.compile(r"(?i)(?P<label>\bbearer\s+)[A-Za-z0-9._~+/=-]+")
@@ -128,7 +142,13 @@ REDACTIONS = (
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,})\b"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"\b(?:xox[baprs]-[A-Za-z0-9-]{20,}|AIza[0-9A-Za-z_-]{30,})\b"),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+)
+# A run that opens as a token and is none is matched too, as `other`, and kept: the search then
+# resumes past it. Where the run's first `eyJ` starts no token, a later one, with less of the run
+# after it, starts none either.
+JSON_WEB_TOKEN = re.compile(
+    r"\b(?:eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
+    r"|(?P<other>eyJ[A-Za-z0-9_-]*))"
 )
 
 
@@ -372,6 +392,9 @@ def first_exclusion(paths: Iterable[str | None]) -> str | None:
 def redact_text(text: str, *, max_chars: int = 2000) -> str:
     """Bound and redact obvious credentials before evidence leaves preprocessing.
 
+    The text is cut only once it is redacted: cut first, a secret could lose the end its pattern
+    looks for and leave its start.
+
     Memoized rather than simplified: every pattern here is load-bearing even for short
     identifier-shaped text (a name like ``ghp_…`` or a JWT-shaped attribute chain still
     redacts), so the nine passes cannot be skipped by inspecting the input. Extraction
@@ -390,4 +413,5 @@ def redact_text(text: str, *, max_chars: int = 2000) -> str:
     redacted = SENSITIVE_ASSIGNMENT.sub(lambda match: f"{match.group('label')}[REDACTED]", redacted)
     for pattern in REDACTIONS:
         redacted = pattern.sub("[REDACTED]", redacted)
+    redacted = JSON_WEB_TOKEN.sub(lambda match: match.group("other") or "[REDACTED]", redacted)
     return redacted[:max_chars]

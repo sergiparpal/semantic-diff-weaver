@@ -1,0 +1,232 @@
+"""Redaction searches text the analyzed repository wrote: no such text makes it slow, and what makes
+it fast leaves no secret that the patterns before it redacted."""
+
+from __future__ import annotations
+
+import itertools
+import re
+import sys
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+
+from semantic_diff_weaver.path_policy import BEARER_VALUE, REDACTIONS, redact_text
+from semantic_diff_weaver.service import analyze
+
+ROOT = Path(__file__).parents[2]
+# The patterns through 0.35.2 took more than 30 seconds on each text of this many characters that
+# holds no secret, and would take months on the first. These take about a tenth of a second.
+LENGTH = 300_000
+SECONDS = 5.0
+
+PASS = "pass_" * (LENGTH // 5)
+LABEL = "x_" * (LENGTH // 2)
+DOTTED = "a." * (LENGTH // 2)
+BLANKS = " " * LENGTH
+EYJ = "eyJ-" * (LENGTH // 4)
+# Each hostile text and what redaction makes of it: the text itself where it holds no secret, and
+# the secret gone where one follows what made the search slow.
+HOSTILE = {
+    "a sensitive word, over and over": (PASS, PASS),
+    "a sensitive word, then a long label": (f"pass_{LABEL}", f"pass_{LABEL}"),
+    "a label without a sensitive word": (LABEL, LABEL),
+    "a name of many dashes": ("a-" * (LENGTH // 2), "a-" * (LENGTH // 2)),
+    "a name of many dots": (DOTTED, DOTTED),
+    "a name of many plus signs": ("a+" * (LENGTH // 2), "a+" * (LENGTH // 2)),
+    # Long enough, it is a key to the pattern for keys, up to its last letter.
+    "the start of a key, over and over": ("sk-" * (LENGTH // 3), "[REDACTED]-"),
+    "a long scheme, then a long user": (f"{DOTTED}://{LABEL}", f"{DOTTED}://{LABEL}"),
+    "blanks where a credential goes": (f"authorization:{BLANKS},", f"authorization:{BLANKS},"),
+    "blank lines where a credential goes": (
+        "authorization=" + "\n" * LENGTH,
+        "authorization=" + "\n" * LENGTH,
+    ),
+    "the start of a token, over and over": (EYJ, EYJ),
+    "a token whose last part ends no word": (
+        f"{EYJ}.{'a' * LENGTH}.{'-' * LENGTH}",
+        f"{EYJ}.{'a' * LENGTH}.{'-' * LENGTH}",
+    ),
+    "a secret after a sensitive word, over and over": (
+        f"{PASS}id = 'hunter2'",
+        f"{PASS}id = [REDACTED]",
+    ),
+    "a secret after a long label": (f"{LABEL}token: hunter2", f"{LABEL}token: [REDACTED]"),
+    "a password after a long scheme": (
+        f"{DOTTED}a://user:hunter2@host",
+        f"{DOTTED}a://user:[REDACTED]@host",
+    ),
+    # Two patterns redact it, the second all but the first one's closing bracket.
+    "a credential after blanks": (
+        f"authorization:{BLANKS}hunter2",
+        f"authorization:{BLANKS}[REDACTED]]",
+    ),
+    "a token after the start of one, over and over": (
+        f"x-{EYJ}.{'a' * 10}.{'b' * 10}",
+        "x-[REDACTED]",
+    ),
+}
+
+
+@pytest.mark.parametrize(("text", "expected"), HOSTILE.values(), ids=HOSTILE)
+def test_hostile_text_is_redacted_in_time_linear_in_its_length(text: str, expected: str) -> None:
+    started = time.perf_counter()
+    redacted = redact_text(text, max_chars=sys.maxsize)
+    elapsed = time.perf_counter() - started
+    assert elapsed < SECONDS
+    # Compared first: pytest's account of how two such texts differ would never end.
+    as_expected = redacted == expected
+    assert as_expected
+
+
+def test_a_committed_string_cannot_hold_an_analysis(repo_factory) -> None:
+    """One constant of 6 KB took an analysis 250 seconds, in searches its AST deadline cannot stop.
+    The file was then past that deadline, 10 seconds, and its changes went unread."""
+    hostile = {
+        "LABEL": "pass_" * 1200,
+        "HEADER": "authorization:" + " " * 6000,
+        "SCHEME": "a." * 3000,
+    }
+    repo, base, head = repo_factory(
+        {"settings.py": "".join(f"{name} = 'a'\n" for name in hostile)},
+        {"settings.py": "".join(f"{name} = {text!r}\n" for name, text in hostile.items())},
+    )
+    started = time.perf_counter()
+    envelope = analyze({"repo_path": str(repo), "base_ref": base, "head_ref": head})
+    assert time.perf_counter() - started < 10
+    assert envelope["success"] is True
+    assert envelope["analysis"]["scope"]["omitted"] == []
+    (change,) = envelope["analysis"]["behavior_changes"]
+    assert all(f"{name} = " in change["evidence"][0]["new"] for name in hostile)
+
+
+# The four patterns that hostile text made slow, as they were through 0.35.2. They say more plainly
+# than those that replaced them what is a secret, so they say here what redaction has to give.
+PLAIN_LABELED = (
+    re.compile(r"(?i)(?P<label>\b[a-z][a-z0-9+.-]*://[^\s/@:]+:)[^\s/@]+(?=@)"),
+    re.compile(
+        r"(?i)(?P<label>\b(?:authorization|proxy-authorization)\b\s*[:=]\s*"
+        r"[\"']?(?:basic|bearer)?\s*)[A-Za-z0-9+/_.=-]+"
+    ),
+    BEARER_VALUE,
+    re.compile(
+        r"""(?ix)
+        (?P<label>
+            (?<![A-Za-z0-9])
+            [\"']?
+            (?:[A-Za-z0-9]+[_-])*
+            (?:
+                api[_-]?key
+                | access[_-]?token
+                | auth(?:entication|orization)?[_-]?token
+                | authorization
+                | client[_-]?secret
+                | credential(?:s)?
+                | pass(?:word|wd)?
+                | private[_-]?key
+                | secret
+                | token
+            )
+            (?:[_-][A-Za-z0-9]+)*
+            [\"']?
+            \s*[:=]\s*
+        )
+        (?:
+            [rubf]*[\"'][^\"'\r\n]+[\"']
+            | [^\s,}\]]+
+        )
+        """
+    ),
+)
+PLAIN_WHOLE = (
+    *REDACTIONS,
+    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+)
+
+
+def _redacted_plainly(text: str) -> str:
+    for pattern in PLAIN_LABELED:
+        text = pattern.sub(r"\g<label>[REDACTED]", text)
+    for pattern in PLAIN_WHOLE:
+        text = pattern.sub("[REDACTED]", text)
+    return text
+
+
+def _labels() -> Iterator[str]:
+    prefixes = ("", "x_", "AWS-", "pass_", "x__", "_", "9", "\u00e9")
+    # The last three hold no sensitive word, and the folded letters match `s` and `k`.
+    words = (
+        *("api_key", "APIKEY", "accessToken", "authtoken", "authentication_token"),
+        *("Authorization", "clientsecret", "credentials", "credential", "pass", "passwd"),
+        *("Password", "pa\u017f\u017fword", "private-\u212aey", "secret", "token"),
+        *("key", "passport", "api__key"),
+    )
+    suffixes = ("", "_id", "-v2-x", "_token", "_tokens", "_api-key_x", "__x", "_", "2")
+    closings = ("=", ": ", "' :\n\t", '"=', "== ", " ")
+    values = ("'a b', c", "abc, d", 'f"x"y', "'open\n", "]", "")
+    for parts in itertools.product(prefixes, words, suffixes, closings, values):
+        yield "(" + "".join(parts)
+
+
+def _uris() -> Iterator[str]:
+    pieces = ("a", "9", "_", "\u00e9", "+", ".", "-")
+    schemes = [
+        "".join(item) for size in range(5) for item in itertools.product(pieces, repeat=size)
+    ]
+    rests = ("u:p@h", "u:p:q@h b.c://u:p@", "u:p", "u:@h", ":p@h", "u:p/q@h", "u x:p@h")
+    for scheme, rest in itertools.product(schemes, rests):
+        yield f" {scheme}://{rest}"
+
+
+def _credentials() -> Iterator[str]:
+    pieces = (" ", "\n", ":", "=", '"', "bearer", "Basic", "x", "!", "_")
+    for header in ("authorization", "Proxy-Authorization", "xauthorization"):
+        for size in range(1, 5):
+            for item in itertools.product(pieces, repeat=size):
+                yield header + "".join(item)
+
+
+def _tokens() -> Iterator[str]:
+    pieces = ("eyJ", "a" * 5, "a" * 11, "-", "_")
+    firsts = ["".join(item) for size in range(5) for item in itertools.product(pieces, repeat=size)]
+    # The last of these, before the last of the thirds, starts a token where the first run does not.
+    seconds = ("a" * 10, "a" * 9, "-eyJ" + "a" * 10)
+    thirds = (
+        "a" * 10,
+        "a" * 10 + "--",
+        "-" * 12,
+        "_" * 10 + "\u00e9",
+        "eyJ" + "a" * 8 + "." + "a" * 10,
+    )
+    for before, first, second, third in itertools.product((" ", "x", "="), firsts, seconds, thirds):
+        yield f"{before}{first}.{second}.{third}"
+
+
+def _own_files() -> Iterator[str]:
+    for directory, pattern in (
+        ("semantic_diff_weaver", "*.py"),
+        ("tests/security", "*.py"),
+        ("tests/fixtures", "*.json"),
+        ("tests/fixtures", "*.py"),
+    ):
+        for path in sorted((ROOT / directory).rglob(pattern)):
+            yield path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("texts", "at_least"),
+    [(_labels, 10_000), (_uris, 1_000), (_credentials, 1_000), (_tokens, 1_000), (_own_files, 10)],
+    ids=["labels", "uris", "credentials", "tokens", "own-files"],
+)
+def test_redaction_gives_what_the_plainer_patterns_gave(
+    texts: Callable[[], Iterator[str]], at_least: int
+) -> None:
+    changed = 0
+    for text in texts():
+        expected = _redacted_plainly(text)
+        as_expected = redact_text(text, max_chars=sys.maxsize) == expected
+        assert as_expected, text[:200]
+        changed += text != expected
+    # Enough of them hold a secret for the comparison to say something.
+    assert changed >= at_least
