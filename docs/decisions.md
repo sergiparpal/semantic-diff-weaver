@@ -151,6 +151,48 @@ validate registration without requiring Hermes or a live model.
   loads in Hermes's dependency environment with both tools and analyzes a change with Pydantic
   2.14.1 and PyYAML 6.0.3, and entry-point and directory discovery pass.
 
+## Compatibility snapshot (2026-12-16)
+
+- The weekly `hermes-release` workflow opened issue 222 for Hermes v1.0.4, of 2026-12-14, and
+  v1.0.5 came out on 2026-12-16, while the move to v1.0.4 was being prepared. `hermes-current`
+  moves straight to v1.0.5: tag `v1.0.5`, commit `e84079c39520fd83a678a41cbeaab2c01dc4c114`, 3,666
+  commits after v1.0.2 by GitHub's comparison, and uv 0.13.5, which its installer still pins. CI
+  tests neither v1.0.3 nor v1.0.4.
+- Compared as text between v1.0.2 and v1.0.5:
+  - Identical: `agent/plugin_llm.py`, the module `tools.plugin_guard` that forwards to the scanner,
+    the scanner's step-down of a finding in a test tree, the admission module, the record of the
+    committed dependency environment, and the module that prints `hermes plugins list --json`. The
+    signatures of `PluginContext.register_tool` and `register_skill`,
+    `PluginManager.discover_and_load`, and `list_plugins` are as before. Hermes's lock still
+    resolves Pydantic 2.14.1 and PyYAML 6.0.3, and Hermes still requires Python 3.11 to 3.14.
+  - The install-time scanner is now `plugin-guard-v17`, with the pattern set `skills-guard-v18`. It
+    no longer takes advice against an account or setup step, such as registering, for an instruction
+    to hide information, nor the closing bracket of a path placeholder in a Markdown list for a
+    shell redirection.
+  - When another process creates or changes `config.yaml` while an enable publishes its selection,
+    v1.0.5 refuses with "plugin configuration changed while publishing; retry". The check's retry
+    reads that message. It did not read the "appeared while publishing" of v1.0.2 and v1.0.4, the
+    refusal the snapshot below records.
+  - `PluginContext` gains `request_client` and Hermes a hook `pre_background_review`, neither of
+    which the plugin uses. A plugin's version is now the text its manifest declares, so that `1.10`
+    is not read as the number 1.1; this plugin's has two dots and reads as before.
+  - `plugins.auto_apply`, off by default through v1.0.3, is on from v1.0.4: once a day the gateway
+    updates the installed plugins whose source has moved. It accepts no `caution` verdict on the
+    user's behalf, so it leaves this plugin as it is and tells the user, once for each new revision,
+    to run `hermes plugins update semantic-diff-weaver` in a terminal, which shows the findings and
+    asks.
+- The job's steps ran locally first, on v1.0.4 and then on v1.0.5, in a sandbox that hid the home
+  directory and passed on no variable of the shell's. Both times the install enabled the plugin at
+  the first try, and the scan gave `caution` with the counts v1.0.2 gave in CI for the code this
+  change started from: on v1.0.5, 1 high, in `tests/security/test_hidden_changes.py`, 148 medium,
+  and 11 low. The plugin loaded with both tools and analyzed a change on Hermes's Pydantic and
+  PyYAML, and entry-point and directory discovery passed.
+- The gateway's check ran there too, with Hermes's defaults, on an install whose source then gained
+  a commit. It found the commit, the scan stopped the update, the plugin stayed at its revision, and
+  Hermes kept the notice for the user: "Plugin update for semantic-diff-weaver needs your review;
+  nothing was changed." Without a terminal `hermes plugins update semantic-diff-weaver` is refused
+  the same way, and with `--force` it updates the plugin, which stays enabled.
+
 ## Compatibility snapshot (2026-12-11)
 
 - Hermes v1.0.2 came out on 2026-12-11, 1,602 commits after v1.0.0 by GitHub's comparison and
