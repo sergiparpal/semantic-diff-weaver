@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Evaluation:** `scripts/inverse_mutants.py` measures whether a repository's tests pin a commit's
+  changes: each changed function goes back to its old code, one at a time, under the commit's
+  tests. Two measures on four repositories asked whether a function that no test then catches is a
+  gap in the tests, judged by the author without seeing the analysis. The first failed its
+  criterion, written before it ran: half of its 12 functions changed a docstring alone. The second
+  failed as written, with distiller's tests run without the environment they need, and held once
+  the 3 functions those tests do catch were replaced: 9 of 12 were gaps, where 8 were asked.
+  `docs/decisions.md` records both, their limits, and what the outcomes say of the analysis: 24 of
+  the 25 changed functions no test caught have an obligation. The script runs the analyzed
+  repository's tests, so it stays out of the package. No code, schema, or behavior change.
 - **Tests:** a Claude Code skill eval grader that had failed right answers is a regex now. In
   `no-unapproved-skeletons`, the judge of `asks-which-obligations` failed "¿Preparo los dos
   (`to-001` y `to-002`) o solo uno?" in the 0.30.0 run and another answer that asked which
