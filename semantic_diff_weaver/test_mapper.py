@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from functools import cache, lru_cache
 from itertools import pairwise
 from pathlib import PurePosixPath
-from typing import ClassVar, TypeGuard
+from typing import ClassVar, NamedTuple, TypeGuard
 from urllib.parse import urlsplit
 
 from .ast_diff.extract import parse_python
@@ -187,11 +187,11 @@ def _static_bindings(nodes: Iterable[ast.AST]) -> dict[str, str]:
     return bound
 
 
-def _chains(node: ast.AST) -> frozenset[str]:
+def _chains(nodes: Iterable[ast.AST]) -> frozenset[str]:
     """Every attribute chain rooted at a name in code, `a.b` and `a.b.c` for `a.b.c`."""
     return frozenset(
         chain
-        for item in ast.walk(node)
+        for item in nodes
         if isinstance(item, ast.Attribute) and (chain := _chain(item)) is not None
     )
 
@@ -544,10 +544,10 @@ def _names(text: str) -> frozenset[str]:
     return frozenset(name for item in TOKEN_RE.findall(text) if (name := _as_written(item)))
 
 
-def _code_names(node: ast.AST) -> frozenset[str]:
+def _code_names(nodes: Iterable[ast.AST]) -> frozenset[str]:
     """The identifiers code uses — names, attributes, and parameters — read as bodies are."""
     names: set[str] = set()
-    for child in ast.walk(node):
+    for child in nodes:
         if isinstance(child, ast.Name):
             raw = child.id
         elif isinstance(child, ast.Attribute):
@@ -561,11 +561,11 @@ def _code_names(node: ast.AST) -> frozenset[str]:
     return frozenset(names)
 
 
-def _attributes(node: ast.AST) -> frozenset[str]:
+def _attributes(nodes: Iterable[ast.AST]) -> frozenset[str]:
     """The attributes code uses, read as bodies are."""
     return frozenset(
         name
-        for child in ast.walk(node)
+        for child in nodes
         if isinstance(child, ast.Attribute) and (name := bare_name(child.attr))
     )
 
@@ -758,8 +758,8 @@ def _test_functions(
                 yield f"{prefix}{node.name}", node
 
 
-def _routes(node: ast.AST) -> frozenset[str]:
-    """The URL paths a node's string literals write out: `/orders/1`, or the path of a URL.
+def _routes(nodes: Iterable[ast.AST]) -> frozenset[str]:
+    """The URL paths a walk's string literals write out: `/orders/1`, or the path of a URL.
 
     An f-string's value placeholders stand as one segment each, `f"/orders/{order.id}"` as
     `/orders/x`, which a route template's parameter matches.
@@ -768,7 +768,7 @@ def _routes(node: ast.AST) -> frozenset[str]:
     # An f-string's literal parts are read as the f-string, never as strings of their own:
     # `f"/orders/{order.id}"` requests no `/orders/`. A walk meets a node before its parts.
     parts: set[int] = set()
-    for item in ast.walk(node):
+    for item in nodes:
         if isinstance(item, ast.JoinedStr):
             parts.update(id(part) for part in item.values)
             text = "".join(
@@ -798,49 +798,52 @@ def _routes(node: ast.AST) -> frozenset[str]:
     return frozenset(routes)
 
 
+class _Uses(NamedTuple):
+    """What a function's code uses, read from one walk of it."""
+
+    names: frozenset[str]
+    attributes: frozenset[str]
+    chains: frozenset[str]
+    routes: frozenset[str]
+
+    @classmethod
+    def of(cls, nodes: Sequence[ast.AST]) -> _Uses:
+        return cls(_code_names(nodes), _attributes(nodes), _chains(nodes), _routes(nodes))
+
+
 def _index_source(path: str, source: str) -> list[IndexedTest]:
     # No type comment is read here, and ``type_comments=True`` only narrows the accepted
     # grammar, so requesting them would drop otherwise-indexable test files for a signal
     # this function never uses.
     tree = parse_python(source)
-    tests = list(_test_functions(tree.body))
+    tests = [(symbol, node, list(ast.walk(node))) for symbol, node in _test_functions(tree.body)]
     # An import in a test's own body is that test's; the rest of the file imports for all.
-    shared = list(_outside(tree, {id(node) for _, node in tests}))
+    shared = list(_outside(tree, {id(node) for _, node, _ in tests}))
     dynamic = _DynamicImports(tree, package_of(path))
     file_loaded, file_bound = dynamic.scan(shared, _static_bindings(shared))
     file_imports = _static_imports(shared) | file_loaded
-    modules_run = _modules_run(ast.walk(tree))
-    helper_nodes = {
-        bare_name(node.name): node
+    modules_run = _modules_run(shared).union(*(_modules_run(own) for _, _, own in tests))
+    helpers = {
+        bare_name(node.name): _Uses.of(list(ast.walk(node)))
         for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         and not node.name.startswith("test")
     }
-    helpers = {name: _code_names(node) for name, node in helper_nodes.items()}
-    helper_chains = {name: _chains(node) for name, node in helper_nodes.items()}
+    helper_names = {name: uses.names for name, uses in helpers.items()}
     # A test in a class runs the class's own code too, which only the class's methods show.
     classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
     owners = _owners(tree.body)
     class_code: dict[int, _ClassCode] = {}
     # What each method a test runs uses, read once however many of the class's tests run it.
-    method_facts: dict[
-        int, tuple[frozenset[str], frozenset[str], frozenset[str], frozenset[str]]
-    ] = {}
+    method_uses: dict[int, _Uses] = {}
 
-    def facts(
-        method: ast.FunctionDef | ast.AsyncFunctionDef,
-    ) -> tuple[frozenset[str], frozenset[str], frozenset[str], frozenset[str]]:
-        if id(method) not in method_facts:
-            method_facts[id(method)] = (
-                _code_names(method),
-                _attributes(method),
-                _chains(method),
-                _routes(method),
-            )
-        return method_facts[id(method)]
+    def uses_of(method: ast.FunctionDef | ast.AsyncFunctionDef) -> _Uses:
+        if id(method) not in method_uses:
+            method_uses[id(method)] = _Uses.of(list(ast.walk(method)))
+        return method_uses[id(method)]
 
     indexed: list[IndexedTest] = []
-    for symbol, node in tests:
+    for symbol, node, own in tests:
         body_text = redact_text(ast.unparse(node), max_chars=4000)
         written = _names(body_text)
         methods: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
@@ -848,11 +851,10 @@ def _index_source(path: str, source: str) -> list[IndexedTest]:
             if id(owner) not in class_code:
                 class_code[id(owner)] = _ClassCode(owner, classes)
             methods = class_code[id(owner)].reached(node)
-        used = [facts(method) for method in methods]
+        used = [_Uses.of(own), *(uses_of(method) for method in methods)]
         # The file's helpers the class's methods name are the test's as much as those it names.
-        names = _code_names(node).union(*(item[0] for item in used))
-        named_helpers = _helpers_named(names, helpers)
-        own = list(ast.walk(node))
+        named = frozenset[str]().union(*(uses.names for uses in used))
+        used.extend(helpers[name] for name in _helpers_named(named, helper_names))
         loaded, bound = dynamic.scan(own, {**file_bound, **_static_bindings(own)})
         indexed.append(
             IndexedTest(
@@ -864,20 +866,11 @@ def _index_source(path: str, source: str) -> list[IndexedTest]:
                 body_identifiers=frozenset(map(bare_name, written)),
                 body_names=written,
                 modules_run=modules_run,
-                reach_names=names.union(*(helpers[helper] for helper in named_helpers)),
-                reach_attributes=_attributes(node).union(
-                    *(item[1] for item in used),
-                    *(_attributes(helper_nodes[helper]) for helper in named_helpers),
-                ),
+                reach_names=frozenset().union(*(uses.names for uses in used)),
+                reach_attributes=frozenset().union(*(uses.attributes for uses in used)),
                 bound=frozenset(bound.items()),
-                reach_chains=_chains(node).union(
-                    *(item[2] for item in used),
-                    *(helper_chains[helper] for helper in named_helpers),
-                ),
-                routes=_routes(node).union(
-                    *(item[3] for item in used),
-                    *(_routes(helper_nodes[helper]) for helper in named_helpers),
-                ),
+                reach_chains=frozenset().union(*(uses.chains for uses in used)),
+                routes=frozenset().union(*(uses.routes for uses in used)),
             )
         )
     return indexed
