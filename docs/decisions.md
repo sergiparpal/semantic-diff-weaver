@@ -865,6 +865,9 @@ was followed from a commit to the brief, the JSON, and what a model is sent.
   - the literal that `def password()` returns: the text that quotes a `return` does not name its
     function. The 7 in production code tell no secret.
   - `token_type == 'bearer'`: the kind of a token, not a token.
+  - a private key right after `authorization:` or `bearer`, in text such as a README's. The
+    patterns for those two read first and take its first word, as they did, so its other lines
+    are shown. In Python code it is one string, redacted whole.
   - a literal further from the name: `os.getenv('PASSWORD', '…')`, `password in ('…', '…')`,
     `password.strip() == '…'`, `password = salt + '…'`, `user, password = 'admin', '…'`. So is the
     piece that `password += '…'` adds, in one production statement, and the second of the two
