@@ -2,19 +2,6 @@
 
 ## Unreleased
 
-- **Security:** no text in an analyzed repository can make redaction slow. Four of its nine patterns
-  read the same characters again from every point where a match could start, and the AST deadline
-  cannot stop a regular expression that has started. One committed constant of 6 KB, `pass_`
-  repeated, held an analysis for 250 seconds. Its file was by then past the 10-second deadline, so
-  its changes went unread. That analysis now takes under a second and reads them. The four patterns
-  are those for sensitive assignments, whose time grew with the cube of the text's length, and for
-  credentials in URIs, `authorization` values after many blanks, and JSON Web Tokens, whose time
-  grew with its square. Each is linear now, and on ordinary code redaction takes 15% less time. What
-  is redacted is the same: the old and the new patterns agreed on every one of 46 million generated
-  texts, 12 million of which held something to redact, on each of five Python versions from 3.11.1
-  to 3.14.6, and 60 commits of this repository analyze alike.
-  `tests/security/test_redaction_inputs.py` holds the hostile texts and a smaller comparison. No
-  schema change.
 - **Tests:** a Claude Code skill eval grader that had failed right answers is a regex now. In
   `no-unapproved-skeletons`, the judge of `asks-which-obligations` failed "¿Preparo los dos
   (`to-001` y `to-002`) o solo uno?" in the 0.30.0 run and another answer that asked which
@@ -31,6 +18,19 @@
   `register_skill`, the plugin manager's discovery and listing, and the path by which
   `hermes plugins install --enable` installs and enables a plugin that is not a model provider.
   `docs/decisions.md` records the compatibility snapshot.
+- **Security:** no text in an analyzed repository can make redaction slow. Four of its nine patterns
+  read the same characters again from every point where a match could start, and the AST deadline
+  cannot stop a regular expression that has started. One committed constant of 6 KB, `pass_`
+  repeated, held an analysis for 250 seconds. Its file was by then past the 10-second deadline, so
+  its changes went unread. That analysis now takes under a second and reads them. The four patterns
+  are those for sensitive assignments, whose time grew with the cube of the text's length, and for
+  credentials in URIs, `authorization` values after many blanks, and JSON Web Tokens, whose time
+  grew with its square. Each is linear now, and on ordinary code redaction takes 15% less time. What
+  is redacted is the same: the old and the new patterns agreed on every one of 46 million generated
+  texts, 12 million of which held something to redact, on each of five Python versions from 3.11.1
+  to 3.14.6, and 60 commits of this repository analyze alike.
+  `tests/security/test_redaction_inputs.py` holds the hostile texts and a smaller comparison. No
+  schema change.
 
 ## 0.35.2 - 2026-12-11
 
