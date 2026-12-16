@@ -1,12 +1,15 @@
-"""Redaction searches text the analyzed repository wrote: no such text makes it slow, and what makes
-it fast leaves no secret that the patterns before it redacted."""
+"""Redaction searches text the analyzed repository wrote: no such text makes it slow or takes much
+memory, and none shows what the patterns through 0.35.2 redacted."""
 
 from __future__ import annotations
 
 import itertools
+import random
 import re
 import sys
 import time
+import tracemalloc
+from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -20,12 +23,17 @@ ROOT = Path(__file__).parents[2]
 # holds no secret, and would take months on the first. These take about a tenth of a second.
 LENGTH = 300_000
 SECONDS = 5.0
+# Each time a pattern repeats a group takes memory until the search ends. The patterns through 0.35.2
+# took at most 84 bytes a character, for a long label. A group that every bracket repeats takes 180.
+BYTES = 100 * LENGTH
 
 PASS = "pass_" * (LENGTH // 5)
 LABEL = "x_" * (LENGTH // 2)
 DOTTED = "a." * (LENGTH // 2)
 BLANKS = " " * LENGTH
 EYJ = "eyJ-" * (LENGTH // 4)
+COMPARED = "password == " * (LENGTH // 12)
+UNION = " | a" * (LENGTH // 4)
 # Each hostile text and what redaction makes of it: the text itself where it holds no secret, and
 # the secret gone where one follows what made the search slow.
 HOSTILE = {
@@ -66,15 +74,60 @@ HOSTILE = {
         f"x-{EYJ}.{'a' * 10}.{'b' * 10}",
         "x-[REDACTED]",
     ),
+    "a label, then an endless operator": ("password" + "=" * LENGTH, "password" + "=" * LENGTH),
+    "a label that is a key, then blanks": (f"password']{BLANKS}", f"password']{BLANKS}"),
+    "a label compared with no string, over and over": (
+        f"{COMPARED}'hunter2'",
+        f"{COMPARED}[REDACTED]",
+    ),
+    "a compared string without a word": (
+        "password == '" + "(" * LENGTH,
+        "password == '" + "(" * LENGTH,
+    ),
+    "a label within the value of another, over and over": (
+        "password=(" * (LENGTH // 10),
+        "password=[REDACTED]",
+    ),
+    "strings that open within a value, over and over": (
+        "password=" + "('" * (LENGTH // 2),
+        "password=[REDACTED]",
+    ),
+    "a string of escaped quotes that never closes": (
+        "password='" + r"\'" * (LENGTH // 2),
+        "password=[REDACTED]",
+    ),
+    "a triple-quoted string of quotes that never closes": (
+        "password='''" + "a'" * (LENGTH // 2),
+        "password=[REDACTED]",
+    ),
+    "triple quotes that the next label's close, over and over": (
+        "password='''a " * (LENGTH // 14 // 2 * 2),
+        "password=[REDACTED] " * (LENGTH // 14 // 2),
+    ),
+    "brackets that open in an annotation, over and over": (
+        "password: a" + "[" * LENGTH,
+        "password: [REDACTED]",
+    ),
+    "brackets within those of an annotation, over and over": (
+        "password: a[" + "[]" * (LENGTH // 2),
+        "password: [REDACTED]]" + "[]" * (LENGTH // 2 - 1),
+    ),
+    "an annotation of many types": (f"password: a{UNION}", f"password: [REDACTED]{UNION}"),
 }
 
 
 @pytest.mark.parametrize(("text", "expected"), HOSTILE.values(), ids=HOSTILE)
 def test_hostile_text_is_redacted_in_time_linear_in_its_length(text: str, expected: str) -> None:
-    started = time.perf_counter()
-    redacted = redact_text(text, max_chars=sys.maxsize)
-    elapsed = time.perf_counter() - started
+    tracemalloc.start()
+    try:
+        started = time.perf_counter()
+        redacted = redact_text(text, max_chars=sys.maxsize)
+        elapsed = time.perf_counter() - started
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
     assert elapsed < SECONDS
+    assert peak < BYTES
     # Compared first: pytest's account of how two such texts differ would never end.
     as_expected = redacted == expected
     assert as_expected
@@ -102,7 +155,7 @@ def test_a_committed_string_cannot_hold_an_analysis(repo_factory) -> None:
 
 
 # The four patterns that hostile text made slow, as they were through 0.35.2. They say more plainly
-# than those that replaced them what is a secret, so they say here what redaction has to give.
+# than those that replaced them what is a secret, so they say here what redaction has to hide.
 PLAIN_LABELED = (
     re.compile(r"(?i)(?P<label>\b[a-z][a-z0-9+.-]*://[^\s/@:]+:)[^\s/@]+(?=@)"),
     re.compile(
@@ -179,6 +232,35 @@ def _uris() -> Iterator[str]:
         yield f" {scheme}://{rest}"
 
 
+def _statements() -> Iterator[str]:
+    """Code that gives a sensitive name a value or compares it with one, every string in it closed.
+    No word but a name is there twice, so one that is shown again is told from one that always was.
+    """
+    names = ("password", "self.api_key", "token_type", "user_token_id", "Authorization")
+    places = (
+        *("NAME = VALUE", "NAME=VALUE", "NAME == VALUE", "NAME==VALUE", "NAME != VALUE"),
+        *("(NAME := VALUE)", "NAME: str = VALUE", "NAME: k1=VALUE", "NAME: k1[k2] | None=VALUE"),
+        *(
+            "NAME = k1 = VALUE",
+            "(k1 in 'NAME=', \"k2\", VALUE)",
+            "k1['NAME'] = VALUE",
+            "k1['NAME'] == VALUE",
+            "k1.get('NAME') != VALUE",
+        ),
+        *("{'NAME': VALUE, 'k1': k2}", "credentials = {'NAME': VALUE, 'k1': k2}"),
+        *("valid_token = NAME == VALUE", "if NAME:\n    NAME = VALUE", "NAME:\n  k1: VALUE"),
+    )
+    values = (
+        *("v1", "0", "-v1.v2", "''", "'('", "'v1 v2'", "rb'v1 v2'", "'v1\"v2 v3'"),
+        *('"v1\'v2 v3"', "\"'v1' v2\"", r"'v1\'v2 v3'", r"'v1 v2\\'", "'''v1 'v2'\n\"v3\" v4'''"),
+        *("Secret('v1 v2')", "v1('v2', 'v3 v4')", "v1['v2 v3']", "['v1', 'v2 v3']"),
+        *("{'v1': 'v2 v3'}", "('v1 v2' + v3)", "v1 or 'v2 v3'"),
+    )
+    rests = ("", ", k3", ")", ":\n    k3 = 'k4 k5'", " or k3 == 'k4 k5'", '; k3 = "k4 \'k5"')
+    for name, place, value, rest in itertools.product(names, places, values, rests):
+        yield place.replace("NAME", name).replace("VALUE", value) + rest
+
+
 def _credentials() -> Iterator[str]:
     pieces = (" ", "\n", ":", "=", '"', "bearer", "Basic", "x", "!", "_")
     for header in ("authorization", "Proxy-Authorization", "xauthorization"):
@@ -214,14 +296,8 @@ def _own_files() -> Iterator[str]:
             yield path.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize(
-    ("texts", "at_least"),
-    [(_labels, 10_000), (_uris, 1_000), (_credentials, 1_000), (_tokens, 1_000), (_own_files, 10)],
-    ids=["labels", "uris", "credentials", "tokens", "own-files"],
-)
-def test_redaction_gives_what_the_plainer_patterns_gave(
-    texts: Callable[[], Iterator[str]], at_least: int
-) -> None:
+@pytest.mark.parametrize("texts", [_uris, _tokens], ids=["uris", "tokens"])
+def test_redaction_gives_what_the_plainer_patterns_gave(texts: Callable[[], Iterator[str]]) -> None:
     changed = 0
     for text in texts():
         expected = _redacted_plainly(text)
@@ -229,4 +305,59 @@ def test_redaction_gives_what_the_plainer_patterns_gave(
         assert as_expected, text[:200]
         changed += text != expected
     # Enough of them hold a secret for the comparison to say something.
+    assert changed >= 1_000
+
+
+def _shown(redacted: str) -> Counter[str]:
+    """The words and marks a redacted text shows, all but `=`: of `token == expected`, the plainer
+    patterns took the second one for the token's value."""
+    return Counter(re.findall(r"\w+|[^\w\s=]", redacted.replace("[REDACTED]", " ")))
+
+
+@pytest.mark.parametrize(
+    ("texts", "at_least"),
+    [(_labels, 10_000), (_statements, 5_000), (_credentials, 1_000), (_own_files, 10)],
+    ids=["labels", "statements", "credentials", "own-files"],
+)
+def test_redaction_shows_nothing_the_plainer_patterns_hid(
+    texts: Callable[[], Iterator[str]], at_least: int
+) -> None:
+    """It hides more than they did, such as all of a string that holds a quote of the other kind,
+    so what it gives is compared with what they gave word by word, and not as a whole."""
+    changed = 0
+    for text in texts():
+        plainly = _redacted_plainly(text)
+        shown_again = _shown(redact_text(text, max_chars=sys.maxsize)) - _shown(plainly)
+        assert not shown_again, text[:200]
+        changed += text != plainly
     assert changed >= at_least
+
+
+def _pieces() -> Iterator[str]:
+    """Texts of any pieces at all, with quotes that have no pair and private keys cut short."""
+    rng = random.Random(20261216)  # noqa: S311
+    key = "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----"
+    pieces = (
+        *("password", "token", "api_key", "authorization", "private_key", "token_type"),
+        *(" = ", ": ", " == ", " != ", " := ", "'] = ", "') == ", '": ', "=", "+", " + "),
+        *("'", '"', "'''", '"""', "\\'", "\\", "b'", " ", "\n", ",", "}", "]", "(", "{", "|"),
+        *(key, "bearer ", "str"),
+    )
+    for _ in range(30_000):
+        chosen = [
+            f"w{index}" if rng.random() < 0.25 else rng.choice(pieces)
+            for index in range(rng.randint(2, 14))
+        ]
+        yield "".join(chosen) + (key[:33] if rng.random() < 0.05 else "")
+
+
+def test_no_text_shows_again_what_the_plainer_patterns_hid() -> None:
+    """Whatever it holds: a value is read as they read it too, and what either reads is hidden."""
+    hidden_more = 0
+    for text in _pieces():
+        plainly = _shown(_redacted_plainly(text))
+        shown = _shown(redact_text(text, max_chars=sys.maxsize))
+        # A mark that an earlier pattern left within a value leaves its own `]`, as it did.
+        assert not set(shown - plainly) - {"]"}, text
+        hidden_more += bool(plainly - shown)
+    assert hidden_more > 1_000

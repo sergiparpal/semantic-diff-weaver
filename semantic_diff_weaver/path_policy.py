@@ -105,23 +105,63 @@ SENSITIVE_WORD = r"""(?:
             | secret
             | token
         )"""
+# A string as far as its own closing quote, past escaped quotes and those of the other kind: within
+# its line, unless it is triple-quoted.
+STRING = r"""[rubf]*(?:
+            '{3}[\s\S]*?(?<!\\)(?:\\\\)*'{3}
+            | \"{3}[\s\S]*?(?<!\\)(?:\\\\)*\"{3}
+            | '(?!'')[^'\\\r\n]*(?:\\.[^'\\\r\n]*)*'
+            | \"(?!\"\")[^\"\\\r\n]*(?:\\.[^\"\\\r\n]*)*\"
+        )"""
+# The same, or where nothing closes it and a word starts it, as far as its line: a line can be quoted
+# on its own, without the one that closes its string.
+OPENED = rf"""(?:{STRING} | [rubf]*[\"']+[\w\\][^\r\n]*)"""
+# One as far as its first letter or digit.
+WORD_IN_STRING = r"""[rubf]*(?:
+            '(?:'')?[^'\\\w]*(?:\\.[^'\\\w]*)*\w
+            | \"(?:\"\")?[^\"\\\w]*(?:\\.[^\"\\\w]*)*\w
+        )"""
+# A type, with the brackets of the types within it. Here and in a value, a group is repeated a bounded
+# number of times: each time takes memory, and a text can hold a million brackets.
+ANNOTATION = r"[\w.]*(?:\[[^\[\]\r\n]*(?:\[[^\[\]\r\n]*\][^\[\]\r\n]*){0,9}\])?"
 # A label is kept as it is, so the match starts at its last sensitive word, and nothing before that
-# is read. From an earlier one the label is followed only as far as the next.
-SENSITIVE_ASSIGNMENT = re.compile(
+# is read. From an earlier one the label is followed only as far as the next. It ends where its value
+# starts: after a `:` or a `=` that is no part of an operator, whatever the value is, and after `==`,
+# `!=` or `:=`, or the bracket of a label that is a key, `config['password'] =`, where the value is a
+# string with a letter or a digit in it. So `token == 0`, `token == expected` and `token == ')'` stay
+# as they are, as `token_type == 'bearer'` does, which names a kind of token and tells none.
+SENSITIVE_LABEL = re.compile(
     rf"""(?ix)
-    (?P<label>
-        (?<![A-Za-z0-9])
-        {SENSITIVE_WORD}
-        (?:[_-](?!{SENSITIVE_WORD}(?![A-Za-z0-9]))[A-Za-z0-9]+)*
-        [\"']?
-        \s*[:=]\s*
-    )
+    (?<![A-Za-z0-9])
+    {SENSITIVE_WORD}
+    (?:[_-](?!{SENSITIVE_WORD}(?![A-Za-z0-9]))[A-Za-z0-9]+)*
     (?:
-        [rubf]*[\"'][^\"'\r\n]+[\"']
-        | [^\s,}}\]]+
+        (?P<assigned>[\"']?\s*[:=](?!=+(?:\s|\Z))\s*)(?=[^\s,}}\]])
+        | (?<![_-]type)(?<!type_hint)
+        (?:[\"'][\])]\s*=(?!=) | (?:[\"'][\])])?\s*[!:=]=+)
+        \s*(?={WORD_IN_STRING})
     )
     """
 )
+# What a label's value is, each alternative read where those before it are not found:
+# - the string that follows an annotation, or another target, with it: `str | None = 'a b'`;
+# - a string;
+# - anything else as far as a blank, a comma or a closing bracket, the strings that open in it whole,
+#   such as that of `Secret('a b')`. An apostrophe, as in `don't`, opens none.
+OPENERS = r"=(\[{:"
+SENSITIVE_VALUE = re.compile(
+    rf"""(?ix)
+    (?:(?<=\w:)|(?<=\w:[ ])|(?<=\w[ ]=[ ])) (?![\w.|]*=\S)
+        {ANNOTATION}(?:[ ]*\|[ ]*{ANNOTATION}){{0,9}}[ ]*=[ ]*{OPENED}
+    | (?![rubf]*[\"']{{2}}){OPENED}
+    | {OPENED}?[^\s,}}\]{OPENERS}]*
+        (?:[{OPENERS}]+(?:{STRING})?[^\s,}}\]{OPENERS}]*){{0,99}}[^\s,}}\]]*
+    """
+)
+# The same as it was read through 0.35.2, as far as the next quote of any kind. An assigned label's
+# is read so as well, and what either reading takes is redacted: a quote may have no pair, or close
+# a string, as in `'token=' + salt + '…'`, and what a brief hid there stays hidden.
+PLAIN_VALUE = re.compile(r"""(?i)[rubf]*["'][^"'\r\n]+["']|[^\s,}\]]+""")
 # The scheme is kept as well: it is read once, from the start of its run of characters, where a
 # letter has to start a word.
 CREDENTIAL_URI = re.compile(
@@ -130,15 +170,14 @@ CREDENTIAL_URI = re.compile(
 )
 # The blanks after the separator are taken whole, so those after the scheme cannot share them out.
 AUTHORIZATION_VALUE = re.compile(
-    r"(?i)(?P<label>\b(?:authorization|proxy-authorization)\b\s*[:=]\s*(?!\s)"
+    r"(?i)(?P<label>\b(?:authorization|proxy-authorization)\b\s*[:=](?!=+(?:\s|\Z))\s*(?!\s)"
     r"[\"']?(?:basic|bearer)?\s*)[A-Za-z0-9+/_.=-]+"
 )
 BEARER_VALUE = re.compile(r"(?i)(?P<label>\bbearer\s+)[A-Za-z0-9._~+/=-]+")
+PRIVATE_KEY = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|.*\Z)", re.S
+)
 REDACTIONS = (
-    re.compile(
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|.*\Z)",
-        re.S,
-    ),
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,})\b"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"\b(?:xox[baprs]-[A-Za-z0-9-]{20,}|AIza[0-9A-Za-z_-]{30,})\b"),
@@ -388,6 +427,38 @@ def first_exclusion(paths: Iterable[str | None]) -> str | None:
     return None
 
 
+def _redact_labeled(text: str) -> str:
+    """Redact every private key, and the value of every sensitive label, one within a value included.
+
+    A value can end in a label, as `{'password':` does, which is all that comes before a blank in
+    the value of `CREDENTIALS = {'password': 'x'}`. The label's own value follows it, so the search
+    goes on from where a value starts, not from where it ends. Neither reading of a value starts
+    within what it has read, so each takes time linear in the text.
+
+    All are found before any is redacted: the value of `private_key` would take a key's first line,
+    and leave the others without what tells them to be a key's.
+    """
+    found = [key.span() for key in PRIVATE_KEY.finditer(text)]
+    value_to = plain_to = 0
+    for label in SENSITIVE_LABEL.finditer(text):
+        start = label.end()
+        if start >= value_to and (value := SENSITIVE_VALUE.match(text, start)):
+            value_to = value.end()
+            found.append(value.span())
+        if not label["assigned"] or label.start() < plain_to:
+            continue
+        if value := PLAIN_VALUE.match(text, start):
+            plain_to = value.end()
+            found.append(value.span())
+    parts: list[str] = []
+    redacted_to = 0
+    for start, end in sorted(found):
+        if start >= redacted_to:
+            parts += (text[redacted_to:start], "[REDACTED]")
+        redacted_to = max(redacted_to, end)
+    return "".join((*parts, text[redacted_to:]))
+
+
 @lru_cache(maxsize=1024)
 def redact_text(text: str, *, max_chars: int = 2000) -> str:
     """Bound and redact obvious credentials before evidence leaves preprocessing.
@@ -397,7 +468,7 @@ def redact_text(text: str, *, max_chars: int = 2000) -> str:
 
     Memoized rather than simplified: every pattern here is load-bearing even for short
     identifier-shaped text (a name like ``ghp_…`` or a JWT-shaped attribute chain still
-    redacts), so the nine passes cannot be skipped by inspecting the input. Extraction
+    redacts), so the eight passes cannot be skipped by inspecting the input. Extraction
     redacts each AST feature of both the old and new version of a file, which are nearly
     identical, so the repeat rate is high and the cache is where the saving comes from.
     Repeats are temporally local, so a small cache reaches the same ~90% hit rate as a
@@ -410,7 +481,7 @@ def redact_text(text: str, *, max_chars: int = 2000) -> str:
     redacted = CREDENTIAL_URI.sub(lambda match: f"{match.group('label')}[REDACTED]", text)
     redacted = AUTHORIZATION_VALUE.sub(lambda match: f"{match.group('label')}[REDACTED]", redacted)
     redacted = BEARER_VALUE.sub(lambda match: f"{match.group('label')}[REDACTED]", redacted)
-    redacted = SENSITIVE_ASSIGNMENT.sub(lambda match: f"{match.group('label')}[REDACTED]", redacted)
+    redacted = _redact_labeled(redacted)
     for pattern in REDACTIONS:
         redacted = pattern.sub("[REDACTED]", redacted)
     redacted = JSON_WEB_TOKEN.sub(lambda match: match.group("other") or "[REDACTED]", redacted)
