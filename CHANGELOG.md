@@ -2,19 +2,6 @@
 
 ## Unreleased
 
-- **Security:** no text in an analyzed repository can make redaction slow. Four of its nine patterns
-  read the same characters again from every point where a match could start, and the AST deadline
-  cannot stop a regular expression that has started. One committed constant of 6 KB, `pass_`
-  repeated, held an analysis for 250 seconds. Its file was by then past the 10-second deadline, so
-  its changes went unread. That analysis now takes under a second and reads them. The four patterns
-  are those for sensitive assignments, whose time grew with the cube of the text's length, and for
-  credentials in URIs, `authorization` values after many blanks, and JSON Web Tokens, whose time
-  grew with its square. Each is linear now, and on ordinary code redaction takes 15% less time. What
-  is redacted is the same: the old and the new patterns agreed on every one of 46 million generated
-  texts, 12 million of which held something to redact, on each of five Python versions from 3.11.1
-  to 3.14.6, and 60 commits of this repository analyze alike.
-  `tests/security/test_redaction_inputs.py` holds the hostile texts and a smaller comparison. No
-  schema change.
 - **Evaluation:** `scripts/inverse_mutants.py` measures whether a repository's tests pin a commit's
   changes: each changed function goes back to its old code, one at a time, under the commit's
   tests. Two measures on four repositories asked whether a function that no test then catches is a
@@ -33,14 +20,31 @@
   choose such as "dime cuáles", and not one that asks only for a go-ahead, such as "¿Aplico el
   parche?". On the 36 answers recorded for the case and its variant, it is right on all 36, where
   the judge was wrong on 2. `docs/evaluation.md` records the check.
-- **Tests:** CI tests Hermes v1.0.2, the current release, which came out on 2026-12-11. The
-  `hermes-current` job builds it from its tag, pinned to commit `750c82d8`, with uv 0.13.5, which
-  its installer still pins. It skips v1.0.1, which came out seven hours earlier. For this plugin,
-  what it and the install check read from Hermes is unchanged: `agent/plugin_llm.py`, the
-  install-time scanner, still `plugin-guard-v16`, the signatures of `register_tool` and
-  `register_skill`, the plugin manager's discovery and listing, and the path by which
-  `hermes plugins install --enable` installs and enables a plugin that is not a model provider.
-  `docs/decisions.md` records the compatibility snapshot.
+- **Tests:** CI tests Hermes v1.0.5, the current release, which came out on 2026-12-16. The
+  `hermes-current` job builds it from its tag, pinned to commit `e84079c3`, with uv 0.13.5, which
+  its installer still pins. From 2026-12-11 it tested v1.0.2, and it skips v1.0.1, v1.0.3, and
+  v1.0.4. What the plugin and the install check read from Hermes is as in v1.0.0:
+  `agent/plugin_llm.py`, the signatures of `register_tool` and `register_skill`, the plugin
+  manager's discovery and listing, and the path by which `hermes plugins install --enable` installs
+  and enables a plugin that is not a model provider. The install-time scanner, now
+  `plugin-guard-v17`, gives this plugin the same verdict. From v1.0.4 on, Hermes's gateway also
+  updates installed plugins by itself once a day, but not one whose scan is `caution`, as this
+  plugin's is: it says the update needs a review, and `hermes plugins update semantic-diff-weaver`
+  in a terminal shows the findings and asks. `docs/decisions.md` records the two compatibility
+  snapshots.
+- **Security:** no text in an analyzed repository can make redaction slow. Four of its nine patterns
+  read the same characters again from every point where a match could start, and the AST deadline
+  cannot stop a regular expression that has started. One committed constant of 6 KB, `pass_`
+  repeated, held an analysis for 250 seconds. Its file was by then past the 10-second deadline, so
+  its changes went unread. That analysis now takes under a second and reads them. The four patterns
+  are those for sensitive assignments, whose time grew with the cube of the text's length, and for
+  credentials in URIs, `authorization` values after many blanks, and JSON Web Tokens, whose time
+  grew with its square. Each is linear now, and on ordinary code redaction takes 15% less time. What
+  is redacted is the same: the old and the new patterns agreed on every one of 46 million generated
+  texts, 12 million of which held something to redact, on each of five Python versions from 3.11.1
+  to 3.14.6, and 60 commits of this repository analyze alike.
+  `tests/security/test_redaction_inputs.py` holds the hostile texts and a smaller comparison. No
+  schema change.
 
 ## 0.35.2 - 2026-12-11
 
