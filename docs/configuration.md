@@ -113,9 +113,19 @@ truncated.
 AST processing applies tighter independent ceilings before structural matching: 1,000,000 UTF-8
 bytes per file version, 16 MiB of aggregate source, 50,000 nodes and 2,000 symbols per file, 4,000
 retained symbols across the request, bounded similarity candidate windows, and a cooperative
-10-second analysis deadline that spans parsing, matching, and comparison. Reaching the deadline
-counts as spending it, so a zero budget bounds the run immediately. Exceeding any ceiling produces
-explicit `ast_resource_limit` scope.
+10-second analysis deadline that spans parsing, matching, and comparison. The deadline holds inside
+a file too: it is checked between two symbols and at each node read of one, so what can outlast it
+is a single step that nothing interrupts, such as Python's own parser. The smallest files are read
+first, and reading stops at 8.5 seconds, which leaves at least 1.5 from where it ended to compare
+what was read, so a change too large to read whole leaves its largest modules unread. Reaching the
+deadline counts as spending it, so a zero budget bounds the run immediately. Exceeding any ceiling
+produces explicit `ast_resource_limit` scope.
+
+Following calls across modules, which finds the tests that reach a change and the findings that
+calls connect, has ceilings of its own: 500 modules and 8 MiB of source, each module within the AST
+ceilings above and importing no name longer than 500 characters, 5 seconds to read them, 5 more to
+link their symbols, and 2,000,000 links. Past one, the links found by then are kept and a warning
+says that some tests and connected changes may be missing.
 
 Candidate-test indexing also has non-configurable safety ceilings of 500 test files and 8 MiB of
 aggregate UTF-8 test source, 2,000,000 names held for the tests of one file and 8,000,000 for all of

@@ -38,6 +38,14 @@ import.
   deadline covering parsing, matching, and comparison have immutable budgets; files exceeding a
   budget fail closed with explicit incomplete scope. A deadline that has been reached is spent, so
   platform clock granularity cannot extend the budget.
+- That deadline, and the one on building the call graph across modules, hold inside a file: each is
+  checked between two symbols and at each node read of one, or at each set of links found. Between
+  two checks the work grows with the file, not with the square of it, and the graph's links, where
+  the memory of building it goes, have a ceiling. A check cannot interrupt one step that has
+  started, such as Python's parser, which the byte ceiling bounds, and mapping tests to the changed
+  symbols has size budgets but no deadline. `tests/security/test_analysis_budgets.py` holds the
+  adversarial regressions: modules of 600 bytes to 800 KB that took minutes or all the memory there
+  was.
 - Code is read as changing no behavior only where nothing in its file can run it differently. An
   `if TYPE_CHECKING:` block is set aside only in a file that imports `TYPE_CHECKING` from `typing`
   or `typing_extensions`, or assigns it `False`, and never rebinds it, sets an attribute of that

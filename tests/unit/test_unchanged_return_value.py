@@ -189,6 +189,12 @@ def test_a_return_whose_value_did_not_change_gives_way(
             "    return c.fetch(u)\n",
             id="more-returns-than-before",
         ),
+        pytest.param(
+            "def f(c, u, b):\n    s = c.fetch(u)\n    t = c.fetch(b)\n    if b:\n"
+            "        return s\n    return t\n",
+            "def f(c, u, b):\n    if b:\n        return c.fetch(u)\n    return u\n",
+            id="two-locals-of-one-callee-returned-once",
+        ),
     ],
 )
 def test_a_return_whose_value_may_have_changed_stays(old: str, new: str) -> None:

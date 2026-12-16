@@ -558,6 +558,30 @@ def test_a_callable_records_at_most_so_many_reached_steps_and_counts_them_all() 
     assert len(reached["run"].reached_steps) == limits.MAX_REACHED_STEPS
 
 
+def test_steps_reached_through_many_calls_of_many_calls_are_counted_as_listing_them_would() -> None:
+    """Each call counts again the steps of the function it names, and its caller names the first
+    of them in the order its code takes them."""
+    reached = _reached(
+        "import os\n"
+        "def last(a, b):\n    os.replace(a, b)\n    os.remove(a)\n"
+        "def middle(a, b):\n    last(a, b)\n    os.unlink(b)\n    last(a, b)\n"
+        "def first(a, b):\n" + "    middle(a, b)\n" * limits.MAX_REACHED_STEPS
+    )
+    middle = [
+        ("move", "os.replace", "last"),
+        ("delete", "os.remove", "last"),
+        ("delete", "os.unlink", ""),
+        ("move", "os.replace", "last"),
+        ("delete", "os.remove", "last"),
+    ]
+    assert reached["middle"].reached_steps == tuple(middle)
+    assert reached["middle"].step_calls == ("last", "os.unlink", "last")
+    listed = [(kind, called, "middle") for kind, called, _ in middle] * limits.MAX_REACHED_STEPS
+    assert reached["first"].reached_steps == tuple(listed[: limits.MAX_REACHED_STEPS])
+    assert reached["first"].reached_steps_total == len(listed)
+    assert reached["first"].step_calls == ("middle",) * limits.MAX_REACHED_STEPS
+
+
 def test_a_failure_midway_matters_once_a_file_is_put_in_place_or_copied() -> None:
     assert at_risk_midway((("temp", "t", ""), ("move", "m", "")))
     assert at_risk_midway((("copy", "c", ""), ("delete", "d", "")))

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from ..path_policy import redact_text
 from . import limits
-from .limits import AstBudget
+from .limits import AstBudget, AstResourceLimit, check_deadline
 from .types import (
     BARE_RAISE,
     CAUGHT_AGAIN,
@@ -35,10 +35,6 @@ from .types import (
     SymbolReferences,
     SymbolSnapshot,
 )
-
-
-class AstResourceLimit(ValueError):
-    """Raised when untrusted source exceeds an immutable structural safety budget."""
 
 
 def unparse_redacted(node: ast.AST | None, limit: int = 500) -> str:
@@ -1386,6 +1382,9 @@ def _plain_classes(
     binding, as `Point = dataclass(Point)`, could each turn annotations into fields."""
     plain: set[str] = set()
     hooked: set[str] = set()
+    # The plain classes no hook reads, kept as one set: subtracted anew for each base, it made a
+    # module of a thousand classes and a class of a thousand bases cost a million steps.
+    unhooked: set[str] = set()
     for statement in tree.body:
         if not isinstance(statement, ast.ClassDef):
             continue
@@ -1395,13 +1394,16 @@ def _plain_classes(
             for item in statement.body
         ):
             hooked.add(statement.name)
+            unhooked.discard(statement.name)
         if (
             not statement.decorator_list
             and not statement.keywords
             and counts[statement.name] == 1
-            and all(_plain_base(base, plain - hooked, context) for base in statement.bases)
+            and all(_plain_base(base, unhooked, context) for base in statement.bases)
         ):
             plain.add(statement.name)
+            if statement.name not in hooked:
+                unhooked.add(statement.name)
     return frozenset(plain)
 
 
@@ -2266,6 +2268,48 @@ def _names_read(expression: ast.expr) -> list[str]:
     return [item.id for item in names if item.id not in own]
 
 
+def _feeding_chains(
+    given: set[str], bindings: Sequence[tuple[set[str], list[ast.AST]]]
+) -> tuple[set[str], set[str]]:
+    """The chains that feed the chains `given`, themselves included, through what `bindings`
+    write, and every object one of them is an attribute of (see `_related`).
+
+    Each binding waits under the chains whose reading it changes: what it writes, the objects that
+    is an attribute of, and whatever is an attribute of it. A chain found read wakes those that
+    wait for it, once each. Read in passes over every binding until none gave more, a function
+    that assigns each variable from the one assigned next took a pass a variable: ten thousand of
+    them, all under the node budget, ran for minutes.
+    """
+    reads: set[str] = set()
+    around: set[str] = set()
+    by_read: dict[str, list[int]] = defaultdict(list)
+    by_object: dict[str, list[int]] = defaultdict(list)
+    for index, (written, _) in enumerate(bindings):
+        for chain in written:
+            by_object[chain].append(index)
+            by_read[chain].append(index)
+            for prefix in _prefixes(chain):
+                by_read[prefix].append(index)
+    woken: set[int] = set()
+    pending = list(given)
+    while pending:
+        chain = pending.pop()
+        if chain in reads:
+            continue
+        reads.add(chain)
+        waiting = by_read.pop(chain, [])
+        for prefix in _prefixes(chain):
+            if prefix not in around:
+                around.add(prefix)
+                waiting.extend(by_object.pop(prefix, ()))
+        for index in waiting:
+            if index not in woken:
+                woken.add(index)
+                for value in bindings[index][1]:
+                    pending.extend(_read_chains(value) - reads)
+    return reads, around
+
+
 def output_lines(
     node: ast.FunctionDef | ast.AsyncFunctionDef, *, inline: bool = True
 ) -> frozenset[int]:
@@ -2286,20 +2330,11 @@ def output_lines(
             given.append(item.value)
     if not given:
         return frozenset()
-    reads: set[str] = set().union(*(_read_chains(value) for value in given))
-    around = {prefix for chain in reads for prefix in _prefixes(chain)}
     found = [_binding(item) for item, _ in code]
-    bindings = [binding for binding in found if binding is not None]
-    grew = True
-    while grew:
-        grew = False
-        for written, values in bindings:
-            if any(_related(chain, reads, around) for chain in written):
-                more = set().union(*(_read_chains(value) for value in values)) - reads
-                if more:
-                    reads |= more
-                    around.update(prefix for chain in more for prefix in _prefixes(chain))
-                    grew = True
+    reads, around = _feeding_chains(
+        set().union(*(_read_chains(value) for value in given)),
+        [binding for binding in found if binding is not None],
+    )
 
     def feeds(item: ast.AST, binding: tuple[set[str], list[ast.AST]] | None) -> bool:
         if isinstance(item, _GIVES):
@@ -2847,8 +2882,9 @@ def dispatch_table(value: ast.expr | None) -> DispatchTable | None:
 class FeatureVisitor(ast.NodeVisitor):
     """Collect bounded behavior-bearing syntax while avoiding nested symbol bodies."""
 
-    def __init__(self, root: ast.AST) -> None:
+    def __init__(self, root: ast.AST, deadline: float | None = None) -> None:
         self.root = root
+        self.deadline = deadline
         self.comparisons: list[tuple[str, int]] = []
         self.conditions: list[tuple[str, int]] = []
         self.raises: list[tuple[str, int]] = []
@@ -2896,6 +2932,12 @@ class FeatureVisitor(ast.NodeVisitor):
         self.kept: set[str] = set()
         self.nested: list[ast.AST] = []
         self._comprehensions = 0
+
+    def visit(self, node: ast.AST) -> None:
+        """Visit a node while there is time: each call, condition, and comparison writes out all
+        it holds, so one nested in another is written again for each around it."""
+        check_deadline(self.deadline)
+        super().visit(node)
 
     def _bind(self, *targets: ast.expr | None) -> None:
         """Gather the names the targets bind: the function's own, or kept where a lambda or a
@@ -3236,6 +3278,7 @@ def snapshot_symbol(
     type_checking: frozenset[str] = frozenset(),
     typing: TypingContext | None = None,
     makers: AbstractSet[str] | Callable[[], AbstractSet[str]] = frozenset(),
+    deadline: float | None = None,
 ) -> SymbolSnapshot:
     """A symbol as the comparison reads it. A module's or a class's own statements are taken as
     they run: the code of an `if TYPE_CHECKING:` block, spelled as one of `type_checking`, is no
@@ -3249,7 +3292,7 @@ def snapshot_symbol(
     dump = body_dump(body)
     fingerprint = digest_of(dump)
     inventory = node_inventory(body)
-    visitor = FeatureVisitor(node)
+    visitor = FeatureVisitor(node, deadline)
     visitor.visit(node)
     parameters: str | None = None
     imports: dict[str, tuple[str, ...]] = {}
@@ -3513,7 +3556,11 @@ def _method_owners(tree: ast.AST) -> dict[int, ast.ClassDef]:
     }
 
 
-def extract_symbols(source: str, budget: AstBudget | None = None) -> list[SymbolSnapshot]:
+def extract_symbols(
+    source: str, budget: AstBudget | None = None, *, deadline: float | None = None
+) -> list[SymbolSnapshot]:
+    """Every symbol of a module, its own top-level code last, or an `AstResourceLimit` past one
+    of the budgets or, between two symbols or two nodes of one, past `deadline`."""
     effective_budget = budget or AstBudget.default()
     tree = parse_module(source)
     _validate_ast_budget(tree, effective_budget)
@@ -3536,8 +3583,15 @@ def extract_symbols(source: str, budget: AstBudget | None = None) -> list[Symbol
     for name, kind, node in _symbol_nodes(tree.body):
         if len(symbols) >= effective_budget.max_symbols_per_file:
             raise AstResourceLimit("symbol budget exceeded")
+        check_deadline(deadline)
         snapshot = snapshot_symbol(
-            node, name, kind, type_checking=type_checking, typing=typing, makers=makers
+            node,
+            name,
+            kind,
+            type_checking=type_checking,
+            typing=typing,
+            makers=makers,
+            deadline=deadline,
         )
         owner = owners.get(id(node))
         if owner is not None and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -3576,20 +3630,22 @@ def _runs_nothing(statement: ast.stmt) -> bool:
     )
 
 
-def _names_exception(
-    bases: tuple[str, ...], bases_of: Mapping[str, tuple[str, ...]], depth: int = 0
-) -> bool:
+def _names_exception(bases: tuple[str, ...], bases_of: Mapping[str, tuple[str, ...]]) -> bool:
     """Whether a class's bases name an exception: a base whose name ends as every builtin
-    exception's and warning's does, or a class of its own file whose bases name one."""
-    return any(
-        base.endswith(EXCEPTION_NAME_ENDINGS)
-        or (
-            depth < limits.MAX_EXCEPTION_BASE_DEPTH
-            and base in bases_of
-            and _names_exception(bases_of[base], bases_of, depth + 1)
-        )
-        for base in bases
-    )
+    exception's and warning's does, or a class of its own file whose bases name one, at most
+    `MAX_EXCEPTION_BASE_DEPTH` classes away.
+
+    Each class is followed once, at the least depth it is reached at. Followed anew for each base
+    that names it, nine classes of twelve bases each, 600 bytes, never ended.
+    """
+    seen: set[str] = set()
+    following = set(bases)
+    for _ in range(limits.MAX_EXCEPTION_BASE_DEPTH + 1):
+        if any(base.endswith(EXCEPTION_NAME_ENDINGS) for base in following):
+            return True
+        seen |= following
+        following = {further for base in following for further in bases_of.get(base, ())} - seen
+    return False
 
 
 def _dotted(node: ast.Attribute) -> str | None:
@@ -3902,7 +3958,7 @@ def module_variables(tree: ast.Module, *, called: bool = True) -> dict[str, froz
 
 
 def module_references(
-    source: str, package: str, budget: AstBudget | None = None
+    source: str, package: str, budget: AstBudget | None = None, *, deadline: float | None = None
 ) -> ModuleReferences:
     """What each symbol of a module uses and what its imports bind, for test reachability.
 
@@ -3916,8 +3972,11 @@ def module_references(
     for name, kind, node in _symbol_nodes(tree.body):
         if len(symbols) >= effective_budget.max_symbols_per_file:
             raise AstResourceLimit("symbol budget exceeded")
+        check_deadline(deadline)
         symbols[name] = symbol_references(node, kind)
     bindings, loads = import_bindings(tree, package)
+    if any(len(name) > limits.MAX_IMPORTED_NAME_CHARS for name in loads):
+        raise AstResourceLimit("imported name budget exceeded")
     return ModuleReferences(
         symbols=symbols,
         imports=bindings,

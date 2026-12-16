@@ -19,10 +19,11 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import PurePosixPath
 
 from .ast_diff import AstResourceLimit, ModuleReferences, SymbolReferences, module_references
+from .ast_diff.limits import check_deadline
 from .errors import WeaverError
 from .git_diff import GitRepository
 from .models import WeaverConfig
@@ -30,7 +31,14 @@ from .path_policy import exclusion_reason, glob_matches, is_test_support_path
 
 MAX_CALL_GRAPH_FILES = 500
 MAX_CALL_GRAPH_BYTES = 8 * 1024 * 1024
+# How long the modules may take to read, and then, as long again, their symbols to link.
 CALL_GRAPH_TIMEOUT_SECONDS = 5.0
+# How many links the graph may hold: the symbols each symbol uses, and what each class, variable,
+# and symbol was found to lead to on the way there. Its memory goes to them, a hundred bytes each
+# or more, and they grow with the square of the symbols: eleven modules whose every function reads
+# one table of functions, 300 KB, took more than three gigabytes. SQLAlchemy, the most of thirteen
+# large projects, takes 670,000.
+MAX_CALL_GRAPH_LINKS = 2_000_000
 # How many re-exporting imports a name is followed through, as `pkg/__init__.py` does with
 # `from .analyze import analyze_ast`.
 MAX_REEXPORT_HOPS = 5
@@ -41,6 +49,18 @@ MAX_MODULE_PARTS = 64
 
 Node = tuple[str, str]
 """A symbol of an indexed module: its path and qualified name."""
+
+Variable = tuple[str, str]
+"""A module-level variable of an indexed module: its path and name."""
+
+Value = tuple[set[Node], list[tuple[Variable, list[str]]]]
+"""What a variable's value gives: the nodes it names itself, and each variable it reads, with the
+attributes it reads of it."""
+
+CUT_SHORT = (
+    "Following calls across modules stopped at its time or size budget; tests and connected "
+    "changes that reach a change through some calls may be missing."
+)
 
 # What extraction calls a function defined in a class body, which an instance reaches by name.
 METHOD_KINDS = frozenset({"method", "async_method"})
@@ -154,10 +174,15 @@ class CallGraph:
         incomplete: bool = False,
         warnings: Iterable[str] = (),
         roots: frozenset[str] | None = None,
+        deadline: float | None = None,
     ) -> None:
+        """Link the modules' symbols. Past `deadline` or `MAX_CALL_GRAPH_LINKS` the graph keeps
+        the links it has by then and is incomplete."""
         self.modules = dict(modules)
         self.incomplete = incomplete
         self.warnings = list(warnings)
+        self._links = 0
+        self._deadline = deadline
         self._located = module_locator(
             self.modules, source_roots(self.modules) if roots is None else roots
         )
@@ -184,6 +209,12 @@ class CallGraph:
                 self._methods[(path, owner)] = {
                     name: frozenset(items) for name, items in by_name.items()
                 }
+        # Per method name, the classes that define one: code calls few names, and knows classes of
+        # hundreds of methods.
+        self._owners: dict[str, set[Node]] = defaultdict(set)
+        for owning, defined in self._methods.items():
+            for name in defined:
+                self._owners[name].add(owning)
         # Every method of the indexed classes.
         self.methods = frozenset(
             (path, method)
@@ -220,17 +251,24 @@ class CallGraph:
                     self._returns[(path, qualified)] = returned
         self._heirs: dict[Node, frozenset[Node]] = {}
         # What each module-level variable holds, and each dotted name that names one.
-        self._holdings: dict[tuple[str, str], frozenset[Node]] = {}
+        self._holdings: dict[Variable, frozenset[Node]] = {}
         self._instances: dict[str, frozenset[Node]] = {}
         # What each module-level variable's value names, and each dotted name naming one.
-        self._contents: dict[tuple[str, str], frozenset[Node]] = {}
+        self._contents: dict[Variable, frozenset[Node]] = {}
         self._imported_contents: dict[str, frozenset[Node]] = {}
-        uses = {
-            (path, qualified): self._uses(path, module, qualified, item)
-            for path, module in self.modules.items()
-            for qualified, item in module.symbols.items()
-        }
-        self._call_methods(uses)
+        uses: dict[Node, set[Node]] = {}
+        try:
+            self._settle(self._contents, self._named_by)
+            self._settle(self._holdings, self._held_by)
+            for path, module in self.modules.items():
+                for qualified, item in module.symbols.items():
+                    found = uses[(path, qualified)] = self._uses(path, module, qualified, item)
+                    self._spend(len(found))
+            self._call_methods(uses)
+        except AstResourceLimit:
+            self._cut_short()
+        # The time was for linking: a question asked of the graph later has only its size to keep.
+        self._deadline = None
         self._users: dict[Node, set[Node]] = defaultdict(set)
         for node, targets in uses.items():
             targets.discard(node)
@@ -241,6 +279,49 @@ class CallGraph:
         self._calling: dict[Node, set[Node]] | None = None
         self._variables: dict[str, tuple[str, str] | None] = {}
         self._readers: dict[tuple[str, str], set[Node]] | None = None
+
+    def _spend(self, links: int) -> None:
+        """Count links found, and stop past `MAX_CALL_GRAPH_LINKS` or the time to link."""
+        self._links += links
+        if self._links > MAX_CALL_GRAPH_LINKS:
+            raise AstResourceLimit("call graph link budget exceeded")
+        check_deadline(self._deadline)
+
+    def _cut_short(self) -> None:
+        """Mark the graph as missing links that a budget kept it from finding."""
+        self.incomplete = True
+        if CUT_SHORT not in self.warnings:
+            self.warnings.append(CUT_SHORT)
+
+    def _settle(
+        self, settled: dict[Variable, frozenset[Node]], value_of: Callable[[str, str], Value]
+    ) -> None:
+        """Gather in `settled` the nodes every module-level variable gives, by what `value_of`
+        reads in its value: those it names itself, and those that what it reads gives.
+
+        A variable waits for those its value reads on a list, not in a call of its own for each:
+        four hundred variables, each copied from the one before, ended the analysis at Python's
+        recursion limit. `a = b` and `b = a` give nothing more than what else they are assigned.
+        """
+        pending: list[tuple[Variable, Value | None]] = [
+            ((path, variable), None)
+            for path, module in self.modules.items()
+            for variable in module.variables
+            if variable not in module.symbols
+        ]
+        while pending:
+            key, value = pending.pop()
+            if value is not None:
+                named, read = value
+                for other, attributes in read:
+                    named |= self._through(settled[other], attributes)
+                settled[key] = frozenset(named)
+                self._spend(len(named))
+            elif key not in settled:
+                settled[key] = frozenset()
+                value = value_of(*key)
+                pending.append((key, value))
+                pending.extend((other, None) for other, _ in value[1])
 
     def defines(self, node: Node) -> bool:
         """Whether a symbol is one of the indexed modules' own."""
@@ -303,63 +384,69 @@ class CallGraph:
         Followed through re-exporting imports like `resolve`.
         """
         if dotted not in self._instances:
-            # A cycle of re-exports holds nothing.
             self._instances[dotted] = frozenset()
-            self._instances[dotted] = self._find_instances(dotted, 0)
+            if found := self._find_instances(dotted, 0):
+                variable, attributes = found
+                try:
+                    self._instances[dotted] = self._through(
+                        self._holdings.get(variable, frozenset()), attributes
+                    )
+                except AstResourceLimit:
+                    self._cut_short()
         return self._instances[dotted]
 
-    def _find_instances(self, dotted: str, hops: int) -> frozenset[Node]:
+    def _find_instances(self, dotted: str, hops: int) -> tuple[Variable, list[str]] | None:
+        """The module-level variable a dotted name starts with, and the attributes read of it."""
         located = self.locate(dotted)
         if located is None or not located[1]:
-            return frozenset()
+            return None
         path, (variable, *attributes) = located
         module = self.modules[path]
         if variable in module.variables and variable not in module.symbols:
-            return self._through(self._holding(path, variable), attributes)
+            return (path, variable), attributes
         target = module.imports.get(variable)
         if target is None or hops >= MAX_REEXPORT_HOPS:
-            return frozenset()
+            return None
         return self._find_instances(".".join([target, *attributes]), hops + 1)
 
-    def _contents_of(self, path: str, variable: str) -> frozenset[Node]:
-        """The symbols a module-level variable's value names: the functions of a dispatch
-        table, through the variables and imports it copies."""
-        key = (path, variable)
-        if key not in self._contents:
-            # `a = b` and `b = a` name nothing more than what else they are assigned.
-            self._contents[key] = frozenset()
-            module = self.modules[path]
-            found: set[Node] = set()
-            for written in module.tables.get(variable, frozenset()):
-                if (node := self._symbol(path, module, written)) is not None:
-                    found.add(node)
-                elif written in module.variables and written not in module.symbols:
-                    found |= self._contents_of(path, written)
-                elif bound := module.imports.get(written):
-                    found |= self.contents(bound)
-            self._contents[key] = frozenset(found)
-        return self._contents[key]
+    def _named_by(self, path: str, variable: str) -> Value:
+        """The symbols a module-level variable's value names, the functions of a dispatch table,
+        and the variables and imports it copies."""
+        module = self.modules[path]
+        named: set[Node] = set()
+        read: list[tuple[Variable, list[str]]] = []
+        for written in sorted(module.tables.get(variable, ())):
+            if (node := self._symbol(path, module, written)) is not None:
+                named.add(node)
+            elif written in module.variables:
+                read.append(((path, written), []))
+            elif (bound := module.imports.get(written)) and (
+                copied := self._find_contents(bound, 0)
+            ):
+                read.append((copied, []))
+        return named, read
 
     def contents(self, dotted: str) -> frozenset[Node]:
         """The symbols named by the value of the module-level variable an absolute dotted name
         names, through re-exporting imports like `resolve`; none for anything else."""
         if dotted not in self._imported_contents:
-            # A cycle of re-exports names nothing.
-            self._imported_contents[dotted] = frozenset()
-            self._imported_contents[dotted] = self._find_contents(dotted, 0)
+            variable = self._find_contents(dotted, 0)
+            self._imported_contents[dotted] = (
+                self._contents.get(variable, frozenset()) if variable else frozenset()
+            )
         return self._imported_contents[dotted]
 
-    def _find_contents(self, dotted: str, hops: int) -> frozenset[Node]:
+    def _find_contents(self, dotted: str, hops: int) -> Variable | None:
         located = self.locate(dotted)
         if located is None or len(located[1]) != 1:
-            return frozenset()
+            return None
         path, [variable] = located
         module = self.modules[path]
         if variable in module.variables and variable not in module.symbols:
-            return self._contents_of(path, variable)
+            return path, variable
         target = module.imports.get(variable)
         if target is None or hops >= MAX_REEXPORT_HOPS:
-            return frozenset()
+            return None
         return self._find_contents(target, hops + 1)
 
     def variable(self, dotted: str) -> tuple[str, str] | None:
@@ -417,34 +504,28 @@ class CallGraph:
             if found := self.variable(f"{target}.{rest}"):
                 yield found
 
-    def _holding(self, path: str, variable: str) -> frozenset[Node]:
-        """The classes whose instances a module-level variable holds."""
-        key = (path, variable)
-        if key not in self._holdings:
-            # `a = b` and `b = a` hold nothing more than what else they are assigned.
-            self._holdings[key] = frozenset()
-            module = self.modules[path]
-            self._holdings[key] = frozenset(
-                cls
-                for written in module.variables[variable]
-                for cls in self._value(path, module, written)
-            )
-        return self._holdings[key]
-
-    def _value(self, path: str, module: ModuleReferences, written: str) -> frozenset[Node]:
-        """The classes whose instances a name written in a module stands for as a value: a
-        class itself, what a function returns, or what a module-level variable holds."""
-        node = self._symbol(path, module, written)
-        if node is not None:
-            if self.modules[node[0]].symbols[node[1]].kind == "class":
-                return frozenset((node,))
-            return self._returns.get(node, frozenset())
-        root, _, rest = written.partition(".")
-        if root in module.variables and root not in module.symbols:
-            return self._through(self._holding(path, root), rest.split(".") if rest else [])
-        if bound := module.imports.get(root):
-            return self.instances(f"{bound}.{rest}" if rest else bound)
-        return frozenset()
+    def _held_by(self, path: str, variable: str) -> Value:
+        """The classes whose instances a module-level variable's value is, a class itself or what
+        a function returns, and the variables it reads."""
+        module = self.modules[path]
+        held: set[Node] = set()
+        read: list[tuple[Variable, list[str]]] = []
+        for written in sorted(module.variables[variable]):
+            node = self._symbol(path, module, written)
+            if node is not None:
+                if self.modules[node[0]].symbols[node[1]].kind == "class":
+                    held.add(node)
+                else:
+                    held |= self._returns.get(node, frozenset())
+                continue
+            root, _, rest = written.partition(".")
+            if root in module.variables and root not in module.symbols:
+                read.append(((path, root), rest.split(".") if rest else []))
+            elif (bound := module.imports.get(root)) and (
+                found := self._find_instances(f"{bound}.{rest}" if rest else bound, 0)
+            ):
+                read.append(found)
+        return held, read
 
     def _through(self, classes: frozenset[Node], attributes: list[str]) -> frozenset[Node]:
         """What instances of `classes` give through `attributes`: themselves, or what a method of
@@ -454,13 +535,15 @@ class CallGraph:
         if len(attributes) > 1:
             return frozenset()
         name = bare_name(attributes[0])
-        return frozenset(
-            returned
-            for cls in classes
-            for ancestor in _closure(cls, self._bases)
-            for method in self._methods.get(ancestor, {}).get(name, ())
-            for returned in self._returns.get((ancestor[0], method), ())
-        )
+        found: set[Node] = set()
+        for cls in classes:
+            ancestors = _closure(cls, self._bases)
+            self._spend(len(ancestors))
+            for ancestor in ancestors:
+                for method in self._methods.get(ancestor, {}).get(name, ()):
+                    found |= self._returns.get((ancestor[0], method), frozenset())
+        self._spend(len(found))
+        return frozenset(found)
 
     def _family(self, node: Node) -> Node | None:
         """The class whose instance `self` is in a symbol: its own, or the nearest enclosing."""
@@ -476,10 +559,11 @@ class CallGraph:
     ) -> set[Node]:
         named = self._named[path]
         uses: set[Node] = set()
-        for name in item.names | item.attributes | item.own_attributes | item.super_attributes:
+        written = item.names | item.attributes | item.own_attributes | item.super_attributes
+        for name in {bare_name(name) for name in written}:
             # A name in the module's own code, by name alone: `self._helper()` reaches the
             # method, at the cost of every other symbol called `_helper`.
-            uses.update((path, symbol) for symbol in named.get(bare_name(name), ()))
+            uses.update((path, symbol) for symbol in named.get(name, ()))
         for name in item.names:
             # An attribute is never what an import binds: `self.messages` is not `messages`.
             if (bound := module.imports.get(name)) and (node := self.resolve(bound)):
@@ -487,7 +571,7 @@ class CallGraph:
             # A table of functions is how code calls them later: `classify_delta` runs each of
             # the classifiers `CLASSIFIERS` names, which no call names.
             if name in module.variables and name not in module.symbols:
-                uses |= self._contents_of(path, name)
+                uses |= self._contents[(path, name)]
             elif bound:
                 uses |= self.contents(bound)
         for chain in item.dotted:
@@ -515,9 +599,9 @@ class CallGraph:
         the class and whatever any of them knows, since `self.cart = Cart()` in `__init__` holds
         what `self.cart.total()` calls in another method, while `self.path` reads a member of
         the class itself. Any other attribute the symbol uses reaches the method of that name on
-        each class it so knows, and what that method returns is known in turn. A subclass's override is reached only where the subclass is known: following
-        every override from a base class would credit a test of one subclass with all of its
-        siblings.
+        each class it so knows, and what that method returns is known in turn. A subclass's
+        override is reached only where the subclass is known: following every override from a
+        base class would credit a test of one subclass with all of its siblings.
         """
         named: dict[Node, set[Node]] = {}
         for node, targets in uses.items():
@@ -531,7 +615,7 @@ class CallGraph:
             }
             for name in item.names:
                 if name in module.variables and name not in module.symbols:
-                    classes |= self._holding(path, name)
+                    classes |= self._holdings[(path, name)]
                 elif bound := module.imports.get(name):
                     classes |= self.instances(bound)
             for chain in item.dotted:
@@ -539,13 +623,12 @@ class CallGraph:
                 if bound := module.imports.get(root):
                     classes |= self.instances(f"{bound}.{rest}")
             named[node] = classes
+            self._spend(len(classes))
         holds = {cls: self._bases[cls] | named[cls] for cls in self._bases}
         held: dict[Node, frozenset[Node]] = {}
-        # The attributes each symbol uses: the names of the methods it may call.
+        # The attributes each symbol uses that name a method: the methods it may call.
         calls = {
-            (path, qualified): frozenset(
-                bare_name(name) for name in item.attributes | item.super_attributes
-            )
+            (path, qualified): self._method_names(item.attributes | item.super_attributes)
             for path, module in self.modules.items()
             for qualified, item in module.symbols.items()
         }
@@ -554,49 +637,61 @@ class CallGraph:
             """The classes code knows from `start`: what their instances hold, and what the
             methods it calls on them return, transitively."""
             seen: set[Node] = set()
-            pending = list(start)
-            while pending:
-                cls = pending.pop()
-                if cls in seen:
-                    continue
-                if cls not in held:
-                    held[cls] = _closure(cls, holds)
-                for item in held[cls] - seen:
-                    seen.add(item)
-                    for name, methods in self._methods.get(item, {}).items():
-                        if name in called:
-                            for method in methods:
-                                pending.extend(self._returns.get((item[0], method), ()))
+            following = set(start)
+            while following:
+                found: set[Node] = set()
+                for cls in following - seen:
+                    if cls in found:
+                        continue
+                    if cls not in held:
+                        held[cls] = _closure(cls, holds)
+                        self._spend(len(held[cls]))
+                    found |= held[cls]
+                found -= seen
+                seen |= found
+                following = {
+                    returned
+                    for name in called
+                    for cls in found & self._owners[name]
+                    for method in self._methods[cls][name]
+                    for returned in self._returns.get((cls[0], method), ())
+                }
             return seen
 
-        own = {node: known(named[node], calls[node]) for node in uses}
         shared: dict[Node, set[Node]] = defaultdict(set)
-        for node, classes in own.items():
+        for node in uses:
             if (family := self._family(node)) is not None:
-                shared[family].update(classes, (family,))
+                before = len(shared[family])
+                shared[family].update(known(named[node], calls[node]), (family,))
+                self._spend(len(shared[family]) - before)
         for node, targets in uses.items():
             path, qualified = node
+            before = len(targets)
             family = self._family(node)
-            start = set(own[node])
+            start = set(named[node])
             if family is not None:
                 start |= shared[family]
                 # `self.path` is a member of the method's own class or of one it inherits from,
                 # never of another class its class knows.
-                own_calls = {
-                    bare_name(name) for name in self.modules[path].symbols[qualified].own_attributes
-                }
-                for cls in _closure(family, self._bases):
-                    for name, methods in self._methods.get(cls, {}).items():
-                        if name in own_calls:
-                            for method in methods:
-                                targets.add((cls[0], method))
-                                start.update(self._returns.get((cls[0], method), ()))
-            if not calls[node]:
-                continue
-            for cls in known(start, calls[node]):
-                for name, methods in self._methods.get(cls, {}).items():
-                    if name in calls[node]:
-                        targets.update((cls[0], method) for method in methods)
+                ancestors = _closure(family, self._bases)
+                members = self.modules[path].symbols[qualified].own_attributes
+                for name in self._method_names(members):
+                    for cls in ancestors & self._owners[name]:
+                        for method in self._methods[cls][name]:
+                            targets.add((cls[0], method))
+                            start.update(self._returns.get((cls[0], method), ()))
+            if calls[node]:
+                classes = known(start, calls[node])
+                for name in calls[node]:
+                    for cls in classes & self._owners[name]:
+                        targets.update((cls[0], method) for method in self._methods[cls][name])
+            self._spend(len(targets) - before)
+
+    def _method_names(self, attributes: Iterable[str]) -> frozenset[str]:
+        """The names among `attributes`, bare, that some indexed class defines a method by."""
+        return frozenset(
+            name for attribute in attributes if (name := bare_name(attribute)) in self._owners
+        )
 
     def receivers(self, node: Node) -> frozenset[Node]:
         """The classes whose instances reach a method by its name: its own and every class that
@@ -783,7 +878,7 @@ def build_call_graph(
                 continue
             read_bytes += len(source.encode("utf-8"))
             try:
-                module = module_references(source, package_of(path, roots))
+                module = module_references(source, package_of(path, roots), deadline=deadline)
             except (
                 AstResourceLimit,
                 MemoryError,
@@ -806,4 +901,12 @@ def build_call_graph(
             "At least one module could not be read within bounds for following calls; tests "
             "and connected changes that reach a change through it may be missing."
         )
-    return CallGraph(modules, incomplete=incomplete, warnings=warnings, roots=roots)
+    # As long again to link what was read: a repository whose modules take all the time there is to
+    # read would otherwise have none of them linked.
+    return CallGraph(
+        modules,
+        incomplete=incomplete,
+        warnings=warnings,
+        roots=roots,
+        deadline=time.monotonic() + CALL_GRAPH_TIMEOUT_SECONDS,
+    )

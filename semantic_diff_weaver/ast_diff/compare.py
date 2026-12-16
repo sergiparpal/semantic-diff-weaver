@@ -6,7 +6,6 @@ import builtins
 import re
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Sequence
-from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import Any, TypeVar
 
@@ -20,6 +19,7 @@ from .limits import (
     MAX_CHANGED_VALUE_CHARS,
     MAX_CHANGED_VALUES,
     MAX_DELTA_TEXT_CHARS,
+    MAX_EXPLAINED_PAIRS,
     MAX_PROBE_CHARS_PER_SIDE,
 )
 from .match import symbol_similarity
@@ -210,9 +210,10 @@ def feature_texts(snapshot: SymbolSnapshot, feature: str) -> list[str]:
     return [text for text, _ in snapshot.features[feature]]
 
 
-@lru_cache(maxsize=512)
-def _renaming_pattern(names: tuple[str, ...]) -> re.Pattern[str]:
-    return re.compile(r"\b(?:" + "|".join(re.escape(name) for name in names) + r")\b")
+# A word of a feature's text, whole: a variable's name where the code spells it, with the marks
+# `\w` leaves out, the vowel signs of a name in Hindi, and without the ellipsis a cut ends with.
+# Each is looked up among the names renamed: a pattern of every name tries each at every word.
+_WORD = re.compile(r"(?:\w|[^\x00-\x7f…])+")
 
 
 # A string literal a feature's text holds, which the renaming leaves as it is: prose that spells a
@@ -224,11 +225,10 @@ _QUOTED_TEXT = re.compile(r"'(?:[^'\\]|\\.)*'" + r'|"(?:[^"\\]|\\.)*"')
 def _under_placeholders(snapshot: SymbolSnapshot, feature: str) -> list[str]:
     """A feature's values with the variables the body binds replaced by their placeholders,
     outside the string literals the values hold (see `extract.local_renaming`)."""
-    pattern = _renaming_pattern(tuple(snapshot.local_renaming))
     renaming = snapshot.local_renaming
 
     def renamed(text: str) -> str:
-        return pattern.sub(lambda match: renaming[match.group(0)], text)
+        return _WORD.sub(lambda match: renaming.get(match.group(0), match.group(0)), text)
 
     def under(text: str) -> str:
         parts: list[str] = []
@@ -363,6 +363,9 @@ def _maybe_drop_return_when_comparison_explained(
     # A comparison's value is its expression followed by its operators, `x < 5 [Lt]`.
     comparisons = [text.rsplit(" [", 1)[0] for text in _changed_values(old, new, "comparisons")]
     returns = _changed_values(old, new, "returns")
+    if len(returns) * len(comparisons) > MAX_EXPLAINED_PAIRS:
+        # More than a function someone wrote holds: the return change stays.
+        return result
     if returns and all(any(item in value for item in comparisons) for value in returns):
         return [item for item in result if item.kind != "return_change"]
     return result
@@ -566,16 +569,13 @@ def _returns_call_directly(old: SymbolSnapshot, removed: list[str], added: list[
     now returns a call of the same callee directly: `token = await client.fetch_token(url,
     **params)` and `return token` became `return await client.fetch_token(url, **kwargs)`. What
     the call is passed is the call's own change."""
-    remaining = list(added)
+    remaining = Counter(_callee(item) for item in added)
     for name in removed:
         value = _whole_value(name, old) if name.isidentifier() else None
         callee = _callee(value) if value is not None else None
-        if callee is None:
+        if callee is None or not remaining[callee]:
             return False
-        match = next((item for item in remaining if _callee(item) == callee), None)
-        if match is None:
-            return False
-        remaining.remove(match)
+        remaining[callee] -= 1
     return True
 
 
@@ -740,6 +740,17 @@ def _changed_assignments(
     return changed
 
 
+def _described_by_name(
+    assignments: Iterable[tuple[frozenset[str], tuple[str, tuple[str, ...]]]],
+) -> dict[str, list[tuple[str, tuple[str, ...]]]]:
+    """What the schemas in each assignment describe, by each variable the assignment writes."""
+    found: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
+    for written, described in assignments:
+        for name in written:
+            found.setdefault(name, []).append(described)
+    return found
+
+
 def _redescribed_names(
     old: SymbolSnapshot, new: SymbolSnapshot
 ) -> tuple[list[str], list[list[str]]]:
@@ -750,12 +761,12 @@ def _redescribed_names(
     A module that adds a constant beside a tool's redescribed schema is no redescribed body (see
     `is_redescribed`), while the schema's assignment still differs only in what it describes.
     """
-    removed, added = _changed_assignments(old, new), _changed_assignments(new, old)
+    removed = _described_by_name(_changed_assignments(old, new))
+    added = _described_by_name(_changed_assignments(new, old))
     names: list[str] = []
     texts: list[list[str]] = []
-    for name in sorted({name for written, _ in removed for name in written}):
-        before = [described for written, described in removed if name in written]
-        after = [described for written, described in added if name in written]
+    for name in sorted(removed):
+        before, after = removed[name], added.get(name, [])
         if len(before) != 1 or len(after) != 1 or not before[0][0]:
             continue
         if before[0][0] != after[0][0]:

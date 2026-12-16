@@ -10,6 +10,7 @@ from typing import TypeVar
 
 from ..source import SourceRevisionPair
 from . import limits
+from .limits import check_deadline
 from .types import SymbolPair, SymbolSnapshot
 
 T = TypeVar("T")
@@ -102,9 +103,13 @@ def _available(
 
 
 def match_symbols(
-    old_symbols: list[SymbolSnapshot], new_symbols: list[SymbolSnapshot]
+    old_symbols: list[SymbolSnapshot],
+    new_symbols: list[SymbolSnapshot],
+    *,
+    deadline: float | None = None,
 ) -> tuple[list[SymbolPair], list[str]]:
-    """Match symbols within one file while preserving overload-style duplicate names."""
+    """Match symbols within one file while preserving overload-style duplicate names, or raise an
+    `AstResourceLimit` past `deadline`."""
     pairs: list[SymbolPair] = []
     warnings: list[str] = []
     old_by_name: dict[str, list[SymbolSnapshot]] = defaultdict(list)
@@ -199,6 +204,7 @@ def match_symbols(
         return [item for item in items[left:right] if id(item) not in matched_new]
 
     for old in unresolved:
+        check_deadline(deadline)
         scored = sorted(
             ((symbol_similarity(old, new), new) for new in nearby_candidates(old)),
             key=lambda item: (-item[0], item[1].qualified_name, item[1].start),
@@ -232,13 +238,16 @@ def match_symbols(
 def match_cross_file_symbols(
     removed: list[tuple[SymbolSnapshot, SourceRevisionPair]],
     added: list[tuple[SymbolSnapshot, SourceRevisionPair]],
+    *,
+    deadline: float | None = None,
 ) -> tuple[
     list[tuple[SymbolSnapshot, SourceRevisionPair, SymbolSnapshot, SourceRevisionPair]],
     list[tuple[SymbolSnapshot, SourceRevisionPair]],
     list[tuple[SymbolSnapshot, SourceRevisionPair]],
     list[str],
 ]:
-    """Correlate conservative symbol moves between distinct changed files."""
+    """Correlate conservative symbol moves between distinct changed files, or raise an
+    `AstResourceLimit` past `deadline`."""
     pairs: list[tuple[SymbolSnapshot, SourceRevisionPair, SymbolSnapshot, SourceRevisionPair]] = []
     warnings: list[str] = []
     matched_old: set[int] = set()
@@ -308,6 +317,7 @@ def match_cross_file_symbols(
     for old, old_file in removed:
         if id(old) in matched_old or old.kind == "module":
             continue
+        check_deadline(deadline)
         candidates = available(by_shape[(old.kind, old.signature_shape)])
         if len(candidates) > limits.MAX_SIMILARITY_CANDIDATES:
             mark_ambiguous(

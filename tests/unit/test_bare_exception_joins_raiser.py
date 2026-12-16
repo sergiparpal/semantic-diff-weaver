@@ -9,9 +9,12 @@ the functions that raise them said what to test.
 
 from __future__ import annotations
 
+from itertools import product
+
 import pytest
 
-from semantic_diff_weaver.ast_diff import extract_symbols
+from semantic_diff_weaver.ast_diff import extract_symbols, limits
+from semantic_diff_weaver.ast_diff.extract import EXCEPTION_NAME_ENDINGS, _names_exception
 from semantic_diff_weaver.evidence_scenarios import Change
 from semantic_diff_weaver.models import (
     BehaviorCategory,
@@ -63,6 +66,52 @@ def test_extraction_marks_an_exception_class_with_nothing_of_its_own() -> None:
     )
     bare = {item.qualified_name for item in extract_symbols(source) if item.bare_exception}
     assert bare == {"Base", "Specific", "Named", "Remote"}
+
+
+def _named_by_recursion(
+    bases: tuple[str, ...], bases_of: dict[str, tuple[str, ...]], depth: int = 0
+) -> bool:
+    """The recursion the walk replaces: each base followed anew for each class that names it."""
+    return any(
+        base.endswith(EXCEPTION_NAME_ENDINGS)
+        or (
+            depth < limits.MAX_EXCEPTION_BASE_DEPTH
+            and base in bases_of
+            and _named_by_recursion(bases_of[base], bases_of, depth + 1)
+        )
+        for base in bases
+    )
+
+
+@pytest.mark.parametrize("depth", [0, 1, 2])
+def test_one_walk_finds_the_exceptions_following_each_base_anew_finds(
+    depth: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every way three classes can name one another and an exception as their bases."""
+    monkeypatch.setattr(limits, "MAX_EXCEPTION_BASE_DEPTH", depth)
+    names = ("A", "B", "C", "KeyError")
+    choices = [
+        tuple(name for name, taken in zip(names, chosen, strict=True) if taken)
+        for chosen in product((False, True), repeat=len(names))
+    ]
+    found = set()
+    for bases in product(choices, repeat=3):
+        bases_of = dict(zip("ABC", bases, strict=True))
+        expected = _named_by_recursion(bases_of["A"], bases_of)
+        assert _names_exception(bases_of["A"], bases_of) is expected, bases_of
+        found.add(expected)
+    assert found == {False, True}
+
+
+def test_an_exception_is_followed_through_so_many_classes_of_the_file() -> None:
+    def chain(length: int) -> str:
+        return "class C0(KeyError): pass\n" + "".join(
+            f"class C{index + 1}(C{index}): pass\n" for index in range(length)
+        )
+
+    last = limits.MAX_EXCEPTION_BASE_DEPTH + 1
+    bare = {item.qualified_name for item in extract_symbols(chain(last)) if item.bare_exception}
+    assert bare == {f"C{index}" for index in range(last)}
 
 
 def test_an_exception_with_nothing_of_its_own_joins_the_function_that_raises_it(

@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 
 import semantic_diff_weaver.call_graph as call_graph
-from semantic_diff_weaver.ast_diff import module_references
+from semantic_diff_weaver.ast_diff import AstResourceLimit, ModuleReferences, module_references
+from semantic_diff_weaver.ast_diff import limits as ast_limits
 from semantic_diff_weaver.call_graph import (
     CallGraph,
     build_call_graph,
@@ -603,6 +604,56 @@ def test_a_module_that_does_not_parse_leaves_the_graph_incomplete() -> None:
     assert "src/shop/cart.py" in graph.modules
     assert graph.incomplete is True
     assert "could not be read within bounds" in graph.warnings[0]
+
+
+class Clock:
+    """The time, which passes only as a test says."""
+
+    now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.mark.parametrize(
+    ("seconds", "read"),
+    [
+        # As long to read the four modules as there is.
+        (call_graph.CALL_GRAPH_TIMEOUT_SECONDS / 4, 4),
+        # As long to read one.
+        (call_graph.CALL_GRAPH_TIMEOUT_SECONDS, 1),
+    ],
+)
+def test_the_graph_has_time_to_read_the_modules_and_as_much_to_link_them(
+    seconds: float, read: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock()
+
+    def slowly(source: str, package: str, *, deadline: float | None) -> ModuleReferences:
+        found = module_references(source, package, deadline=deadline)
+        clock.now += seconds
+        return found
+
+    monkeypatch.setattr(call_graph, "time", clock)
+    monkeypatch.setattr(ast_limits, "time", clock)
+    monkeypatch.setattr(call_graph, "module_references", slowly)
+    graph = build_call_graph(
+        FakeRepository(SHOP), "a" * 40, WeaverConfig(), imports=[], changed=sorted(SHOP)
+    )
+    assert len(graph.modules) == read
+    assert graph.incomplete is (read < len(SHOP))
+    # What was read is linked, although reading left no time.
+    (path, *_) = graph.modules
+    assert graph._links > 0
+    assert not any("stopped at its time" in item for item in graph.warnings)
+    assert all("could not be read within bounds" in item for item in graph.warnings), path
+
+
+def test_the_time_to_read_ends_inside_a_module() -> None:
+    source = SHOP["src/shop/cart.py"]
+    assert "Cart.total" in module_references(source, "shop", deadline=None).symbols
+    with pytest.raises(AstResourceLimit):
+        module_references(source, "shop", deadline=0.0)
 
 
 def test_a_repository_listing_past_its_bound_yields_an_empty_incomplete_graph() -> None:

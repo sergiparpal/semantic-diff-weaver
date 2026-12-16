@@ -666,6 +666,68 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## The time budgets hold inside a file, and the call graph's links have a ceiling (2026-12-16)
+
+The AST stage checked its 10-second deadline between two files, and the call graph its 5 seconds
+between two modules it read, so inside one module only the size budgets held. Within those, the
+work could grow with the square of a module or worse. Thirteen hostile modules of at most 49,900
+nodes were each analyzed as the only file of a change by 0.35.2's command line. Three took 30, 56,
+and 58 seconds, three were stopped at 60, one of them 593 bytes long, and one used up the 4 GB it
+was allowed and "failed unexpectedly". Linking the symbols of the call graph had no bound of its
+own: eleven modules whose functions all read one table, 300 KB, took more than 3 GB, and four
+hundred variables each copied from the one before ended the analysis at Python's recursion limit.
+
+- **The deadlines are checked inside.** Between two symbols, at each node the features of one are
+  gathered from, between two comparisons, and at each set of links the graph finds. They stay
+  cooperative. The analysis runs in its host's process, on whichever thread the host calls it from,
+  where a signal reaches only the main thread and never on Windows, and a process of its own would
+  cost every analysis an interpreter's start and a copy of its result. So one step that has started
+  still ends when it ends, such as Python's parser on one file.
+- **What grew with the square grows with the module.** A deadline alone would let 593 bytes cost
+  ten seconds and leave the files after them unread. What feeds a returned value is now found in
+  one walk of the assignments, not a pass over them for each variable on the way; each of a class's
+  bases is followed once, not once for each path to it; the file steps reached through calls are
+  counted, and only the first 32 listed; and the changed lines, the plain classes, the renamed
+  variables, and what an assignment describes are looked up, not searched for. A call, a condition,
+  or a function inside another is still written out again for each around it, since that text is the
+  evidence, and there the deadline is the bound.
+- **The smallest files first, and time left to compare.** With one deadline for both, files that
+  take all of it to read leave none of them compared: four modules of 660 KB beside ten short ones,
+  at a node limit that admits them, gave no finding on any of the fourteen. Reading now stops at
+  8.5 seconds, and starts from the smallest file, so a change too large to read whole loses its
+  largest modules. On 111 commits of seven repositories, those of the last 60 of each that take over
+  0.15 seconds, reading is 91 to 99% of the stage. Comparing has 1.5 seconds from where reading
+  ended, not from its deadline, since the step then under way can run on: on Python 3.11 and 3.12,
+  one walk of a syntax tree takes sixty times longer at some depths of the interpreter's own stack,
+  and a hostile module's last step took 1.9 seconds more, which would leave nothing to compare the
+  file beside it. Where no budget is reached, nothing changes.
+- **The graph's links have a ceiling, 2,000,000, and linking a time of its own.** The graph's
+  memory goes to its links, a hundred bytes each or more, and they grow with the square of the
+  symbols. SQLAlchemy needs the most of 13 large projects, 670,000. A million was tried first, with
+  what each symbol knows counted and kept: that took SQLAlchemy 1,720,000 links and 5.4 seconds on a
+  loaded machine, so the graph now finds methods by name and keeps that knowledge for a class alone.
+  Linking has 5 seconds after the 5 to read, or a repository that takes all the time to read would
+  have none of it linked. Past either, the graph keeps the links it has and is incomplete, which
+  already stops the analysis from calling a helper untested, and a warning says so.
+- **An imported name over 500 characters leaves its module out of the graph,** which writes the
+  name whole for every attribute read through it: one of 100,000 characters, in 180 KB, took
+  1.8 GB. The longest in 5,900 files of real projects has 100.
+- **Real code reads the same.** 293 commits of seven repositories and the benchmark's 180
+  development cases were analyzed by the code before this change and by the code after it, both with
+  90 seconds for each deadline, since the machine was loaded. Eight commits exceed the diff limits
+  for both. The other 465 analyses are the same, three of them only when run again with more time
+  for the test selection, whose own 10 seconds had run out in one of the two. The links of 13 large
+  projects are the same too, found in a third of the time for SQLAlchemy's and in as much or less
+  for the others'. The processor time of the 285 commits is the same.
+- **The hostile modules end.** The same 13 take at most 16 seconds and 116 MB from the command
+  line, on a machine others were loading. Eight repositories of 10 to 400 modules, built to grow
+  the graph, take at most 25 seconds and 600 MB, most of them in what the next point leaves.
+- **What is left.** Which tests reach a change, and which changes reach each other, is asked of the
+  graph once for each changed symbol, and reading the test files has only size budgets. Neither has
+  a clock: their cost is that of 100 changed symbols unless the configuration admits more.
+- **The numbers stay.** 50,000 nodes, 2,000 symbols, 1,000,000 bytes, 10 seconds, and the graph's 5
+  are as they were, and so are the schema, the error codes, and what an analysis within them finds.
+
 ## Whether a test pins a change, measured by putting the old code back (2026-12-16)
 
 "False findings left for later" (2026-12-01) proposed mutation to evaluate obligations, with the

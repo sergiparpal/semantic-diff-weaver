@@ -14,6 +14,25 @@
   loaded machine, the memory being one dense megabyte's parse. The 307,380 tests of 17 large
   projects are indexed the same as before. `tests/security/test_hostile_sources.py` holds the
   hostile files. No error code or schema changes.
+- **Security:** a hostile module can no longer hold an analysis for minutes, or take all the memory
+  there is, while its code is read, compared, or linked into the call graph. The 10-second AST
+  deadline was checked between two files alone, and the call graph's 5 seconds between two modules
+  it read, so inside one only the size budgets held. Of 13 hostile modules within those, 0.35.2's
+  command line took 30 to 58 seconds on three, was stopped at 60 on three, one of them 593 bytes
+  long, and used up 4 GB on one; eleven modules of 300 KB could take over 3 GB, and a chain of four
+  hundred module variables ended the analysis with "failed unexpectedly". Now both deadlines hold
+  inside a file; the steps whose time or memory grew with the square of a module, or worse, grow
+  with the module; and the call graph links its symbols within 5 seconds and 2,000,000 links of its
+  own, three times what the largest of 13 projects needs, and leaves out a module that imports a
+  name over 500 characters. Files are read from the smallest, with 1.5 of the 10 seconds kept to
+  compare them, so a change too large to read whole loses its largest modules rather than every
+  file after them. The 13 modules take at most 16 seconds and 116 MB. On 285 commits of seven
+  repositories and the 180 development cases, every analysis is the same.
+  `tests/security/test_analysis_budgets.py` holds the hostile modules, and `docs/decisions.md` the
+  measurements and what is left. No existing limit, error code, or schema changes.
+- **Findings:** a change beside the rename of a variable stands alone where one of its names holds a
+  vowel sign, as names in Hindi and Thai do. The loop and the assignments around it still read as
+  changed, since the rename was not recognized there.
 - **Evaluation:** `scripts/inverse_mutants.py` measures whether a repository's tests pin a commit's
   changes: each changed function goes back to its old code, one at a time, under the commit's
   tests. Two measures on four repositories asked whether a function that no test then catches is a

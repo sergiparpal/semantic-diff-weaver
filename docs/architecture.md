@@ -51,9 +51,12 @@ is a callable whose parameters' annotations alone changed, where nothing it is d
 deferred or evaluates only the standard typing vocabulary; a module or a class without
 decorators, keywords, or bases from elsewhere whose annotations or type variables alone changed;
 and a module whose `__version__` string alone did. The
-`AstBudget` wall-clock deadline is checked between the parse, matching, and comparison phases and
-counts as spent once reached, so a coarse platform clock cannot let an exhausted budget read as
-live.
+`AstBudget` wall-clock deadline is checked before each file is read and before it is compared,
+between two symbols, and at each node a symbol's features are gathered from, and counts as spent
+once reached, so a coarse platform clock cannot let an exhausted budget read as live. The smallest
+files are read and compared first, and reading leaves part of the time (`limits.AST_READING_SHARE`)
+to compare what it read. A file whose comparison the deadline stops is reported unread and keeps
+none of its findings, since those of its first symbols would read as all that changed.
 
 The `schema_diff/` package compares the changed YAML and JSON files that are API schemas, and
 consumes `SourceRevisionPair` too. Collection reads those files apart from Python source, under a
@@ -156,17 +159,18 @@ file, with the symbol `<module>`. A package's `__init__.py` is named by its pack
 them, and a test imports it by importing the package or a name the package binds, never by
 importing one of its modules. Top-level code is no name a test can use, but a changed assignment
 names the variables it writes to, so a test whose body or name uses one, as `CODE_ROOTS`, is listed
-on its own. `call_graph.py` reads the head revision of the modules tests
-import and of the changed ones, then follows their imports, under file, byte, and time bounds and
-the AST stage's parse budgets. For each symbol it keeps the names and attribute chains its code
-uses, and for each module what its imports bind, so `messages.unexpected_failure` resolves to a
-symbol of another module, through re-exporting packages too. It also keeps which symbols are
-classes, their bases, and each function's return annotation, so a call on an instance,
-`cart.total()`, reaches the method of each class the calling code knows: one it uses, one a
-function it calls returns, one held in such a class's fields, one its own class knows, one a
-module-level variable it uses holds, its own module's or imported, and the bases they inherit
-from, but no subclass's override. An attribute a method reads on `self` names a member of its own
-class or its bases only. A name reaches every symbol of its module whose name reads alike, as
+on its own. `call_graph.py` reads the head revision of the modules tests import and of the changed
+ones, then follows their imports, under file, byte, and time bounds and the AST stage's parse
+budgets, and links their symbols under a time of its own and a bound on the links
+(`MAX_CALL_GRAPH_LINKS`), keeping those found when either ends. For each symbol it keeps the names
+and attribute chains its code uses, and for each module what its imports bind, so
+`messages.unexpected_failure` resolves to a symbol of another module, through re-exporting packages
+too. It also keeps which symbols are classes, their bases, and each function's return annotation,
+so a call on an instance, `cart.total()`, reaches the method of each class the calling code knows:
+one it uses, one a function it calls returns, one held in such a class's fields, one its own class
+knows, one a module-level variable it uses holds, its own module's or imported, and the bases they
+inherit from, but no subclass's override. An attribute a method reads on `self` names a member of
+its own class or its bases only. A name reaches every symbol of its module whose name reads alike, as
 `self._helper()` reaching the method needs; where the analysis says which code calls or names a
 symbol, only code spelling its name as it is counts (`CallGraph.calling` and `naming`), and
 `super().f` only a member of a class the caller's class inherits from. Code reading a module-level

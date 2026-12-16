@@ -1251,8 +1251,6 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
         if test_index.tests or connectable
         else None
     )
-    if call_graph is not None:
-        state.warnings.extend(call_graph.warnings)
     # The commits up to the base say which test files changed with which modules; only a
     # Python finding is mapped to tests through them.
     history = (
@@ -1281,8 +1279,11 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
             else frozenset()
         ),
     )
-    # Mapping may reach a bound of its own, past those of reading the test files.
+    # Mapping may reach a bound of its own, and asks the graph what the variables tests read hold,
+    # which the graph's budget may cut short.
     state.warnings.extend(test_index.warnings)
+    if call_graph is not None:
+        state.warnings.extend(call_graph.warnings)
     reportable = [
         replace(item, tests=mapped_by_index.get(index, [])) for index, item in enumerate(reportable)
     ]
