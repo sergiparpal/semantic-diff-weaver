@@ -29,7 +29,10 @@ import.
 - Binary, oversized, non-UTF-8, credential-named, cache, environment, and control files are omitted
   visibly.
 - Sensitive assignments, authorization values, credential-bearing URIs, common tokens, and private
-  keys are redacted before evidence, model input, generated prose, output, or errors.
+  keys are redacted before evidence, model input, generated prose, output, or errors. The search for
+  them takes time linear in the text, whatever the repository wrote there: no deadline can stop a
+  regular expression that has started. `tests/security/test_redaction_inputs.py` holds the
+  adversarial regressions.
 - Decorator arguments are never retained as evidence; only bounded decorator names are recorded.
 - AST node count, depth, extracted symbols, similarity candidates, and a cooperative wall-clock
   deadline covering parsing, matching, and comparison have immutable budgets; files exceeding a
