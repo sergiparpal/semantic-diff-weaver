@@ -151,16 +151,15 @@ SENSITIVE_LABEL = re.compile(
 OPENERS = r"=(\[{:"
 SENSITIVE_VALUE = re.compile(
     rf"""(?ix)
-    (?:(?<=\w:)|(?<=\w:[ ])|(?<=\w[ ]=[ ])) (?![\w.|]*=\S)
+    (?:(?<=\w:)|(?<=\w:[ ])|(?<=\w[ ]=[ ]))
         {ANNOTATION}(?:[ ]*\|[ ]*{ANNOTATION}){{0,9}}[ ]*=[ ]*{OPENED}
-    | (?![rubf]*[\"']{{2}}){OPENED}
-    | {OPENED}?[^\s,}}\]{OPENERS}]*
-        (?:[{OPENERS}]+(?:{STRING})?[^\s,}}\]{OPENERS}]*){{0,99}}[^\s,}}\]]*
+    | {OPENED}
+    | [^\s,}}\]{OPENERS}]*(?:[{OPENERS}]+(?:{STRING})?[^\s,}}\]{OPENERS}]*){{0,99}}
     """
 )
-# The same as it was read through 0.35.2, as far as the next quote of any kind. An assigned label's
-# is read so as well, and what either reading takes is redacted: a quote may have no pair, or close
-# a string, as in `'token=' + salt + '…'`, and what a brief hid there stays hidden.
+# The same as it was read through 0.35.2, when a string ended at the next quote of any kind. The value
+# of an assigned label is read so as well, and what either reading takes is redacted: a quote may have
+# no pair, or close a string, as in `'token=' + salt + '…'`, and what was hidden there stays hidden.
 PLAIN_VALUE = re.compile(r"""(?i)[rubf]*["'][^"'\r\n]+["']|[^\s,}\]]+""")
 # The scheme is kept as well: it is read once, from the start of its run of characters, where a
 # letter has to start a word.
@@ -445,9 +444,11 @@ def _redact_labeled(text: str) -> str:
         if start >= value_to and (value := SENSITIVE_VALUE.match(text, start)):
             value_to = value.end()
             found.append(value.span())
-        if not label["assigned"] or label.start() < plain_to:
-            continue
-        if value := PLAIN_VALUE.match(text, start):
+        if (
+            label["assigned"]
+            and label.start() >= plain_to
+            and (value := PLAIN_VALUE.match(text, start))
+        ):
             plain_to = value.end()
             found.append(value.span())
     parts: list[str] = []

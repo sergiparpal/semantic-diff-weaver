@@ -136,6 +136,7 @@ SECRETS = {
     "escaped-quote": r"'purple\'tiger 22'",
     "escaped-double-quote": r'"purple\"tiger 22"',
     "escaped-backslash-last": r"'purple tiger 22\\'",
+    "label-within": '"it\'s token=purple tiger 22"',
     "bytes": "rb'purple tiger 22'",
     "f-string": "f'purple {tiger} 22'",
     "triple-quoted": '"""purple \\"""tiger\n"22" """',
@@ -159,6 +160,7 @@ SECRETS = {
         ("(password: str | None=SECRET, tries=3)", "(password: [REDACTED], tries=3)"),
         ("{'password': SECRET, 'tries': 3}", "{'password': [REDACTED], 'tries': 3}"),
         ("password = SecretStr(SECRET) or ask()", "password = [REDACTED] or ask()"),
+        ("password = SecretStr(value=SECRET) or ask()", "password = [REDACTED] or ask()"),
         ("password = [SECRET] or ask()", "password = [REDACTED]] or ask()"),
         ("password = {SECRET} or ask()", "password = [REDACTED]} or ask()"),
         ("{'password':{'old':SECRET}}", "{'password':[REDACTED]}}"),
@@ -219,6 +221,7 @@ def test_a_comparison_that_tells_no_secret_stays(text: str) -> None:
         # its own.
         ("password = 'purple tiger", "password = [REDACTED]"),
         ("password = 'purple tiger\ntries = '3'", "password = [REDACTED]\ntries = '3'"),
+        ("password = '\\tpurple tiger", "password = [REDACTED]"),
         ("password == 'purple tiger", "password == [REDACTED]"),
         ("password: str = 'purple tiger", "password: [REDACTED]"),
         ('password = """purple tiger', "password = [REDACTED]"),
@@ -242,6 +245,25 @@ def test_incomplete_private_key_is_redacted_before_truncation() -> None:
     assert "secret-material" not in redacted
     assert "PRIVATE KEY" not in redacted
     assert "[REDACTED]" in redacted
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "private_key=KEY",
+        'private_key = "KEY"',
+        "config['private_key'] = \"KEY\"",
+        "config['password'] = \"x KEY\"",
+        'if private_key == "KEY":',
+        "{'secret': \"KEY\"}",
+    ],
+)
+def test_a_private_key_beside_a_sensitive_label_is_redacted_whole(form: str) -> None:
+    """The value of a label took the key's first word, and the rest no longer told what it was."""
+    key = "-----BEGIN PRIVATE KEY-----\nfirst-line\nsecond-line\n-----END PRIVATE KEY-----"
+    for text in (form.replace("KEY", key), form.replace("KEY", key[:50])):
+        shown = redact_text(text)
+        assert not {"BEGIN", "first", "second", "END"} & set(re.findall(r"\w+", shown)), shown
 
 
 def test_resolved_containment_accepts_inside_and_rejects_outside(tmp_path: Path) -> None:
@@ -351,25 +373,6 @@ def test_following_the_remediation_authorizes_both_directories(
     monkeypatch.setenv(ALLOWED_ROOTS_ENV, path_policy.os.pathsep.join((str(project), str(outside))))
     assert ensure_authorized_path(project) == project.resolve()
     assert ensure_authorized_path(outside) == outside.resolve()
-
-
-@pytest.mark.parametrize(
-    "form",
-    [
-        "private_key=KEY",
-        'private_key = "KEY"',
-        "config['private_key'] = \"KEY\"",
-        "config['password'] = \"x KEY\"",
-        'if private_key == "KEY":',
-        "{'secret': \"KEY\"}",
-    ],
-)
-def test_a_private_key_beside_a_sensitive_label_is_redacted_whole(form: str) -> None:
-    """The label's value took the key's first line, and left the others without what tells them."""
-    key = "-----BEGIN PRIVATE KEY-----\nfirst-line\nsecond-line\n-----END PRIVATE KEY-----"
-    for text in (form.replace("KEY", key), form.replace("KEY", key[:50])):
-        shown = redact_text(text)
-        assert not {"BEGIN", "first", "second", "END"} & set(re.findall(r"\w+", shown)), shown
 
 
 def test_a_missing_path_says_to_check_that_it_exists(tmp_path: Path) -> None:

@@ -15,7 +15,12 @@ from pathlib import Path
 
 import pytest
 
-from semantic_diff_weaver.path_policy import BEARER_VALUE, REDACTIONS, redact_text
+from semantic_diff_weaver.path_policy import (
+    BEARER_VALUE,
+    PRIVATE_KEY,
+    REDACTIONS,
+    redact_text,
+)
 from semantic_diff_weaver.service import analyze
 
 ROOT = Path(__file__).parents[2]
@@ -193,6 +198,7 @@ PLAIN_LABELED = (
     ),
 )
 PLAIN_WHOLE = (
+    PRIVATE_KEY,
     *REDACTIONS,
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
 )
@@ -261,6 +267,28 @@ def _statements() -> Iterator[str]:
         yield place.replace("NAME", name).replace("VALUE", value) + rest
 
 
+def _pieces() -> Iterator[str]:
+    """Texts of any pieces at all, with quotes that have no pair and private keys cut short."""
+    # What the plainer patterns hid in each of these, only reading a value as they did finds.
+    yield "k1['password'] = 'token=b' + k2 + 'v1'"
+    yield "k1['password'] = 'k2 token = ' v1 v2'"
+    yield "token=k1_token = 'k2 pass=' v1 v2'"
+    rng = random.Random(20261216)  # noqa: S311
+    key = "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----"
+    pieces = (
+        *("password", "token", "api_key", "authorization", "private_key", "token_type"),
+        *(" = ", ": ", " == ", " != ", " := ", "'] = ", "') == ", '": ', "=", "+", " + "),
+        *("'", '"', "'''", '"""', "\\'", "\\", "b'", " ", "\n", ",", "}", "]", "(", "{", "|"),
+        *(key, "bearer ", "str"),
+    )
+    for _ in range(30_000):
+        chosen = [
+            f"w{index}" if rng.random() < 0.25 else rng.choice(pieces)
+            for index in range(rng.randint(2, 14))
+        ]
+        yield "".join(chosen) + (key[:33] if rng.random() < 0.05 else "")
+
+
 def _credentials() -> Iterator[str]:
     pieces = (" ", "\n", ":", "=", '"', "bearer", "Basic", "x", "!", "_")
     for header in ("authorization", "Proxy-Authorization", "xauthorization"):
@@ -309,15 +337,22 @@ def test_redaction_gives_what_the_plainer_patterns_gave(texts: Callable[[], Iter
 
 
 def _shown(redacted: str) -> Counter[str]:
-    """The words and marks a redacted text shows, all but `=`: of `token == expected`, the plainer
-    patterns took the second one for the token's value."""
-    return Counter(re.findall(r"\w+|[^\w\s=]", redacted.replace("[REDACTED]", " ")))
+    """The words and marks a redacted text shows, all but `=`, since of `token == expected` the
+    plainer patterns took the second one for the token's value, and `]`, which a `[REDACTED]` can
+    leave of itself within another."""
+    return Counter(re.findall(r"\w+|[^\w\s=\]]", redacted.replace("[REDACTED]", " ")))
 
 
 @pytest.mark.parametrize(
     ("texts", "at_least"),
-    [(_labels, 10_000), (_statements, 5_000), (_credentials, 1_000), (_own_files, 10)],
-    ids=["labels", "statements", "credentials", "own-files"],
+    [
+        (_labels, 10_000),
+        (_statements, 5_000),
+        (_pieces, 5_000),
+        (_credentials, 1_000),
+        (_own_files, 10),
+    ],
+    ids=["labels", "statements", "pieces", "credentials", "own-files"],
 )
 def test_redaction_shows_nothing_the_plainer_patterns_hid(
     texts: Callable[[], Iterator[str]], at_least: int
@@ -331,33 +366,3 @@ def test_redaction_shows_nothing_the_plainer_patterns_hid(
         assert not shown_again, text[:200]
         changed += text != plainly
     assert changed >= at_least
-
-
-def _pieces() -> Iterator[str]:
-    """Texts of any pieces at all, with quotes that have no pair and private keys cut short."""
-    rng = random.Random(20261216)  # noqa: S311
-    key = "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----"
-    pieces = (
-        *("password", "token", "api_key", "authorization", "private_key", "token_type"),
-        *(" = ", ": ", " == ", " != ", " := ", "'] = ", "') == ", '": ', "=", "+", " + "),
-        *("'", '"', "'''", '"""', "\\'", "\\", "b'", " ", "\n", ",", "}", "]", "(", "{", "|"),
-        *(key, "bearer ", "str"),
-    )
-    for _ in range(30_000):
-        chosen = [
-            f"w{index}" if rng.random() < 0.25 else rng.choice(pieces)
-            for index in range(rng.randint(2, 14))
-        ]
-        yield "".join(chosen) + (key[:33] if rng.random() < 0.05 else "")
-
-
-def test_no_text_shows_again_what_the_plainer_patterns_hid() -> None:
-    """Whatever it holds: a value is read as they read it too, and what either reads is hidden."""
-    hidden_more = 0
-    for text in _pieces():
-        plainly = _shown(_redacted_plainly(text))
-        shown = _shown(redact_text(text, max_chars=sys.maxsize))
-        # A mark that an earlier pattern left within a value leaves its own `]`, as it did.
-        assert not set(shown - plainly) - {"]"}, text
-        hidden_more += bool(plainly - shown)
-    assert hidden_more > 1_000

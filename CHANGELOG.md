@@ -70,15 +70,15 @@
   assignment's and the second for its value, and what follows the apostrophe in
   `"purple'tiger-22"`. Now redacted: a string beside `==`, `!=`, or `:=`; what a key is given or
   compared with, as in `config['password'] = '…'`; a string after an annotation or a second target,
-  as in `PASSWORD: str = '…'`; and what a sensitive name within another's value is given, as in
-  `CREDENTIALS = {'password': '…'}`. `token == expected` and `token == 0` read as they are written,
-  where the operator's second `=` was redacted; nothing else that was redacted is shown. A private
-  key beside a name, `private_key=-----BEGIN…`, showed all but its first word and is redacted whole. A parser's
-  `token == 'with'` loses its literal too, and a change of the compared literal alone is reported as
-  an unknown change of the body. On the last 60 commits here and the 210 benchmark cases, every
-  finding and obligation is the same, and the evidence of 3 analyses reads differently.
-  `docs/decisions.md` records what each rule redacts and the forms still shown, such as
-  `os.getenv('PASSWORD', '…')`. No schema change.
+  as in `PASSWORD: str = '…'`; what a sensitive name within another's value is given, as in
+  `CREDENTIALS = {'password': '…'}`; and the whole of a private key beside a name, since
+  `private_key=-----BEGIN…` showed all but its first word. `token == expected` and `token == 0` read
+  as they are written, where the operator's second `=` was redacted. Nothing else that was redacted
+  is shown, one accident aside that `docs/decisions.md` records with what each rule redacts and the
+  forms still shown, such as `os.getenv('PASSWORD', '…')`. A parser's `token == 'with'` loses its
+  literal too, and a change of the compared literal alone is reported as an unknown change of the
+  body. On the last 60 commits here and the 210 benchmark cases, every finding and obligation is the
+  same, and the evidence of 3 analyses reads differently. No schema change.
 
 ## 0.35.2 - 2026-12-11
 
