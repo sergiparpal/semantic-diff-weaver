@@ -624,6 +624,78 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Whether a test pins a change, measured by putting the old code back (2026-12-16)
+
+"False findings left for later" (2026-12-01) proposed mutation to evaluate obligations, with the
+mutant that undoes a change, and named its cost, the equivalent mutant, which no input tells from
+the real code. So the first question is whether such a mutant can be read. When one function goes
+back to its text at the commit's parent and no test of the commit fails, is that a gap in the tests
+or an equivalent? The author judged 12 such functions, twice, without seeing what the analysis says
+of them, against criteria written before any commit of the sample ran, which asked for 8 gaps of
+12. The first measure failed. The second failed as written, and holds once the functions that a
+complete test environment does catch are replaced. `scripts/inverse_mutants.py` is the measure,
+outside the package, since it runs the repository's tests.
+
+- **The corpus.** 118 commits since 2026-11-01 that change product code: 58 of claim-ledger,
+  meal-manager, distiller, and burgess in the first measure, and 60 others, of distiller and burgess
+  alone, in the second. At most 6 functions were drawn from each, 530 in all. A function the commit
+  adds has no old code, so it raises as its body runs, which says only whether a test runs it; the
+  items are functions whose code changed. A function removed, or a change outside any function, is
+  not measured.
+- **The first measure (2026-12-11) fails: 6 gaps and 6 equivalents.** The 6 equivalents change a
+  docstring alone. A test can read one, and 16 of the 58 such functions in both measures were
+  caught, but no caller sees a difference. So the second measure sets them apart: they run, and
+  nobody judges them.
+- **The second (2026-12-12) fails as written: 7 gaps, 2 equivalents, and 3 unclear.** The 3 are
+  from one distiller commit, and the author marked them because its tests run those functions and
+  should have failed. They should have. distiller's tests start the tool from the repository's own
+  `.venv`, which the bench's clones lacked, so 52 of that commit's 2,172 tests had failed before any
+  change was undone. They were left out of the result, and nothing said so. Nor had distiller's
+  second suite, `.claude/hooks/tests`, ever run.
+- **What the missing tests hid.** The functions of distiller and burgess that nothing had caught ran
+  again under every suite, with that environment in place, but for 48 of distiller's in scripts no
+  test loads; so did those judged in the other two, whose suites had run whole. Of the 101, 25 were
+  caught after all, every one distiller's: the 3 unclear ones, by 50, 2, and 50 tests, and 2 of the
+  first measure's 6 gaps.
+- **Completed, the second holds: 9 gaps of 12.** An addendum, written before that run had reached
+  either repository, makes an item invalid only when the run catches it, whatever its verdict, and
+  draws its replacement from those not yet judged. The 3 drawn were 2 gaps and an equivalent. Of the
+  3 equivalents of the 12, two move a body to a helper and one renames a private function's
+  parameter.
+- **What limits it.** The addendum was written with the 7 gaps known, so one gap in three was
+  enough. 11 of the 12 items are burgess's, 9 of them gaps, so the result is about that repository,
+  and the first measure, over four, stays failed. Of the 15 changed functions nothing catches in
+  the second, 3 were never judged: 9 to 12 of the 15 are gaps.
+- **What the script does about it.** It sets a commit aside when a test fails before any function is
+  put back, unless that test is named as a known failure. It runs each suite in a process of its
+  own, every run from a clean checkout, and records the tests that skipped or were deselected and
+  the test files no suite ran. Where nothing catches any function put back in a file, it replaces
+  the file by one that raises as it loads: if nothing notices that either, no test loads the file,
+  or the tests load another copy of it, and the script counts its functions apart and names the
+  file, for the reader to say which. It counts docstrings changed alone apart too, and puts back no
+  function whose code is the same.
+- **The script, checked against these outcomes.** Run on 71 of the 118 commits, burgess's 46 under
+  the one or two test files that had caught something there rather than its whole suite, it set
+  aside the 2 whose tests fail by design, and gave each of the 306 functions in the others the
+  outcome counted here. One count changed first: the bench had built one function wrong, a method
+  of a Protocol on one line, so every test seemed to catch what none runs.
+- **What it says of the analysis, with no criterion.** Each needs one of its own, on other commits.
+  - Of the 25 functions whose code changed and no test pins, 24 have an obligation, and so do the 56
+    added ones no test runs. The other one is in burgess's `server.py`, which is past the 50,000
+    AST nodes the analysis reads of a file.
+  - An obligation can leave its gap open. Where a change adds an optional parameter, it asks for a
+    call that omits it (2026-11-19), which the old code answers alike. That is the only obligation
+    of 3 of the 25, two of them judged gaps.
+  - Where a caught function has candidate tests, they name a file that caught it for all 208 of
+    claim-ledger, meal-manager, and distiller, and for 37 of burgess's 131. burgess keeps its
+    package in `scripts/`, which is not read as a source root, so its tests' imports lead nowhere,
+    and a test file that the commit adds ranks below older ones.
+  - It reports a change of behavior for the second measure's 3 equivalents, and nothing for the
+    first's 6.
+- **Where it stands.** A changed function nothing catches is one to read, not a gap to count. So
+  the script lists each with the number of its obligations, nothing gates on it, and the nightly
+  mutant job does not run it.
+
 ## A value's exact type, judged out of sample and removed (2026-12-10)
 
 The judgment of 2026-12-08 left one criterion open, the exact type's (2026-12-07): no change in its
@@ -1737,7 +1809,11 @@ nearly riskless by construction.
   and 1 after. `crosshair diffbehavior`, which searches for an input on which two versions of a
   function differ, runs the code it examines, as mutation does, so it too would stay out of the
   package and the action. How far it reaches into libraries like the benchmark's, mostly untyped and
-  with side effects, is unmeasured.
+  with side effects, is unmeasured. **Measured on 2026-12-16**, as the section above records, with
+  the whole function put back rather than a line: where no test failed, 9 of 12 judged functions
+  were gaps in the tests, once changes to a docstring alone were set apart and every suite of the
+  repository ran. `scripts/inverse_mutants.py` lists such functions to be read, and the nightly job
+  does not run it.
 
 ## Output-affecting corrections (2026-11-07, private symbols and unnamed changes)
 

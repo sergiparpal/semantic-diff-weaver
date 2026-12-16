@@ -651,6 +651,30 @@ distiller and claim-ledger since 2026-11-08; its first night, at distiller's 301
 claim-ledger's cd0c05e, caught 19 and 13 of them, with `select` choosing 54% and 83% of their test
 files on average, and missed none.
 
+## Changes no test pins
+
+`scripts/inverse_mutants.py` asks whether a repository's tests pin what a commit changed. It puts
+each changed function back to its text at the parent, one at a time, and runs the commit's tests:
+when none fails, either no test pins the change, or nothing a caller can pass tells it from the old
+code, which only a reader can say. A function the commit added raises instead, which says whether
+any test runs it. Like `mutate_select.py`, it runs the analyzed repository's tests, stays out of
+the package, and appends to a JSONL file that its `summary` subcommand reads. On 2026-12-11 and
+2026-12-12 it drew 530 functions from 118 commits of claim-ledger, meal-manager, distiller, and
+burgess. Once every suite of theirs had run:
+
+| Functions | Caught by a test | By none |
+| --- | --- | --- |
+| Code changed | 165 | 25 |
+| A docstring alone changed | 16 | 42 |
+| Added | 205 | 56 |
+
+The other 21 say nothing: 16 are in commits whose tests fail by design, 4 have the code they had,
+and 1 ran out of time. The author read 12 of those whose code changed and no test caught, without
+seeing what the analysis says of them, and judged 9 to be gaps in the tests. An earlier reading,
+which did not set docstrings apart, had failed its criterion with 6 of 12. Of the 25, 24 have an
+obligation. `docs/decisions.md`, 2026-12-16, has the criteria, how each measure went, and its
+limits.
+
 ## Test selection against real red runs
 
 `scripts/shadow_select.py` measures `select` against failures that happened: the red pull-request
