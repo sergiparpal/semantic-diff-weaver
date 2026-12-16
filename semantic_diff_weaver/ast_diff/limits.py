@@ -2,17 +2,29 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 
 MAX_AST_NODES_PER_FILE = 50_000
 MAX_AST_DEPTH = 200
 MAX_SYMBOLS_PER_FILE = 2_000
+# How long a dotted name an import loads may be in a module the call graph reads. The graph spells
+# such a name whole for each attribute chain read through it: one of 100,000 characters under nine
+# thousand chains, a file of 180 KB, took 1.8 gigabytes. The longest in 5,900 real files has 100.
+MAX_IMPORTED_NAME_CHARS = 500
 MAX_AST_SOURCE_BYTES_PER_VERSION = 1_000_000
 MAX_AST_SOURCE_BYTES_TOTAL = 16 * 1024 * 1024
 MAX_EXTRACTED_SYMBOLS_TOTAL = 4_000
 AST_ANALYSIS_TIMEOUT_SECONDS = 10.0
+# How much of that time reading the changed files may take, before what was read is compared in the
+# rest, counted from where reading ended. Over 111 commits of seven projects, reading took from 91
+# to 99 percent of the time both took.
+AST_READING_SHARE = 0.85
 MAX_SIMILARITY_CANDIDATES = 64
 MAX_EXACT_GROUP_COMPARISONS = 4_096
+# How many pairs of a changed return and a changed comparison are read to tell whether each return
+# only shows a comparison that changed (see `compare._maybe_drop_return_when_comparison_explained`).
+MAX_EXPLAINED_PAIRS = 65_536
 SIMILARITY_ACCEPT_THRESHOLD = 0.82
 SIMILARITY_TIE_MARGIN = 0.03
 
@@ -123,6 +135,22 @@ MAX_ROUTE_CHARS = 120
 # How much of an added or removed class or module its display text names.
 MAX_DISPLAY_CLASS_FIELDS = 20
 MAX_DISPLAY_MODULE_STATEMENTS = 5
+
+
+class AstResourceLimit(ValueError):
+    """Raised when untrusted source exceeds an immutable structural safety budget."""
+
+
+def check_deadline(deadline: float | None) -> None:
+    """Stop reading a file once the analysis's time is spent; no deadline never is.
+
+    Checked between two symbols and at every node a symbol's features are gathered from, not only
+    between two files: a module within every size budget, its calls nested a hundred deep, took
+    most of a minute, as each call is written out whole again for the one around it. The
+    comparison is inclusive, as `analyze._deadline_reached` explains.
+    """
+    if deadline is not None and time.monotonic() >= deadline:
+        raise AstResourceLimit("AST analysis deadline exceeded")
 
 
 @dataclass(frozen=True)

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 import semantic_diff_weaver.ast_diff.limits as ast_limits
-from semantic_diff_weaver.ast_diff import analyze_ast
+from semantic_diff_weaver.ast_diff import analyze_ast, compare
 from semantic_diff_weaver.source import SourceHunk, SourceRevisionPair
 
 
@@ -252,3 +252,15 @@ def test_a_changed_comparison_drops_only_the_return_change_it_explains(
     found = kinds(old, new)
     assert "comparison_change" in found
     assert ("return_change" in found) is return_change
+
+
+def test_a_return_change_stays_past_the_pairs_read_to_explain_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each changed return is read for each changed comparison: ten thousand of each, within the
+    node budget, are a hundred million readings."""
+    old = "def f(x):\n    return x < 5\n"
+    new = "def f(x):\n    return x <= 5\n"
+    assert kinds(old, new) == {"comparison_change"}
+    monkeypatch.setattr(compare, "MAX_EXPLAINED_PAIRS", 3)
+    assert kinds(old, new) == {"comparison_change", "return_change"}

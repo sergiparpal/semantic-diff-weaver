@@ -9,11 +9,20 @@ changes of an assignment, a condition, or a comparison that decided what the fun
 from __future__ import annotations
 
 import ast
+from itertools import product
 
 import pytest
 
 from semantic_diff_weaver.ast_diff.compare import changes_output, compare_symbol, own_call_names
-from semantic_diff_weaver.ast_diff.extract import extract_symbols, output_lines
+from semantic_diff_weaver.ast_diff.extract import (
+    _binding,
+    _feeding_chains,
+    _prefixes,
+    _read_chains,
+    _related,
+    extract_symbols,
+    output_lines,
+)
 from semantic_diff_weaver.ast_diff.types import StructuralDelta, SymbolSnapshot
 from semantic_diff_weaver.models import BehaviorCategory, RulesConfig
 from semantic_diff_weaver.semantic_candidates import classify_delta
@@ -157,6 +166,39 @@ def test_a_snapshot_reads_expressions_only_when_its_code_holds_them(
     # Extraction reads only statements unless the body's node inventory names an assignment
     # expression, a `yield`, or a `yield from`, and finds the same lines.
     assert set(_symbol(source, "f").output_lines) == lines
+
+
+def _fed_in_passes(
+    given: set[str], bindings: list[tuple[set[str], list[ast.AST]]]
+) -> tuple[set[str], set[str]]:
+    """The passes the walk replaces: every assignment again until none adds a chain."""
+    reads = set(given)
+    around = {prefix for chain in reads for prefix in _prefixes(chain)}
+    grew = True
+    while grew:
+        grew = False
+        for written, values in bindings:
+            if any(_related(chain, reads, around) for chain in written):
+                more = set().union(*(_read_chains(value) for value in values)) - reads
+                reads |= more
+                around |= {prefix for chain in more for prefix in _prefixes(chain)}
+                grew = grew or bool(more)
+    return reads, around
+
+
+def test_one_walk_finds_what_passes_over_every_assignment_find() -> None:
+    """Every body of three assignments between a name, another, and attributes of the first."""
+    chains = ["a", "b", "a.b", "a.b.c"]
+    assignments = [
+        _binding(ast.parse(f"{target} = {value}").body[0])
+        for target, value in product(chains, repeat=2)
+    ]
+    compared = 0
+    for body in product(assignments, repeat=3):
+        for given in chains:
+            assert _feeding_chains({given}, body) == _fed_in_passes({given}, body)
+            compared += 1
+    assert compared == 16**3 * 4
 
 
 def test_a_value_that_feeds_the_return_is_an_output_contract_change() -> None:
