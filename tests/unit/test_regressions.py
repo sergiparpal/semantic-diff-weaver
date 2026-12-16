@@ -7,14 +7,16 @@ import os
 import shutil
 import sys
 import warnings
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from semantic_diff_weaver.ast_diff import analyze as analyze_module
-from semantic_diff_weaver.ast_diff import analyze_ast
+from semantic_diff_weaver.ast_diff import analyze_ast, limits
 from semantic_diff_weaver.ast_diff.extract import extract_symbols, type_parameters
-from semantic_diff_weaver.ast_diff.limits import AstBudget
+from semantic_diff_weaver.ast_diff.limits import AstBudget, AstResourceLimit
 from semantic_diff_weaver.ast_diff.types import StructuralDelta
 from semantic_diff_weaver.config import load_config
 from semantic_diff_weaver.errors import ErrorCode, WeaverError
@@ -200,6 +202,123 @@ def test_matching_phase_respects_the_analysis_deadline(monkeypatch: pytest.Monke
     assert result.resource_limited_files == len(files)
     assert result.parsed_files == 0
     assert {item.kind for item in result.deltas} == {"parse_incomplete"}
+
+
+def test_a_file_whose_comparison_runs_out_of_time_keeps_none_of_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The symbols compared before the time ended would read as all that changed in the file."""
+    (small,) = _deadline_files(1)
+    text = "def f(x):\n    return x\n\n\ndef g(x):\n    return x\n"
+    large = replace(small, path="a.py", old_path="a.py", new_path="a.py")
+    large = replace(large, old_text=text, new_text=text.replace("return x", "return x + 1"))
+    compared = 0
+
+    def the_large_file_s_second_symbol_is_late(deadline: float | None) -> None:
+        nonlocal compared
+        compared += 1
+        # After the small file's function and top-level code, and the large one's `f`.
+        if compared == 4:
+            raise AstResourceLimit("AST analysis deadline exceeded")
+
+    monkeypatch.setattr(analyze_module, "check_deadline", the_large_file_s_second_symbol_is_late)
+    result = analyze_ast([large, small])
+    assert compared == 4
+    assert (result.parsed_files, result.resource_limited_files, result.changed_symbols) == (1, 1, 2)
+    # In the order the files came, whichever was compared first.
+    assert [(item.path, item.symbol) for item in result.deltas] == [
+        ("a.py", "<unparsed>"),
+        ("m0.py", "f"),
+    ]
+
+
+def test_a_step_that_outlasts_the_time_to_read_takes_none_of_the_time_to_compare(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing interrupts a step under way, as the parser's on a module at its size budgets: one
+    that ran on past the whole budget left every file read before it uncompared."""
+    small, large = _deadline_files(2)
+    large = replace(large, new_text="def f(x):\n    return x + 100\n")
+    clock = SimpleNamespace(now=0.0)
+    clock.monotonic = lambda: clock.now
+    extract = analyze_module.extract_symbols
+
+    def slow_on_the_large_file(source: str, *args: object, **options: object) -> object:
+        if source == large.new_text:
+            clock.now += 60.0
+        return extract(source, *args, **options)
+
+    monkeypatch.setattr(limits, "time", clock)
+    monkeypatch.setattr(analyze_module, "time", clock)
+    monkeypatch.setattr(analyze_module, "extract_symbols", slow_on_the_large_file)
+    result = analyze_ast([small, large])
+    assert [(item.path, item.symbol) for item in result.deltas] == [
+        ("m1.py", "<unparsed>"),
+        ("m0.py", "f"),
+    ]
+    assert (result.parsed_files, result.resource_limited_files) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("in_time", "unread", "compared"),
+    [
+        (0, {"a.py", "b.py"}, set()),
+        (1, {"a.py", "b.py"}, {"moved"}),
+        (2, {"b.py"}, {"moved", "gone"}),
+        (3, set(), {"moved", "gone", "came"}),
+    ],
+)
+def test_the_symbols_that_moved_came_or_went_respect_the_deadline(
+    in_time: int, unread: set[str], compared: set[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """They are compared once every file was, in loops of their own that nothing timed."""
+    moved = "def moved(value):\n    if value > 3:\n        return value\n    return 0\n"
+    (wide,) = _deadline_files(1)
+    hunks = (SourceHunk(id="hunk-001", old_start=1, old_count=40, new_start=1, new_count=40),)
+    old_text = f"LIMIT = 1\n\n\n{moved}\n\ndef gone(a, b, c):\n    return a\n"
+    new_text = f"LIMIT = 1\n\n\n{moved.replace('> 3', '>= 3')}\n\ndef came():\n    yield 1\n"
+    emptied = replace(wide, path="a.py", old_path="a.py", new_path="a.py", hunks=hunks)
+    emptied = replace(emptied, old_text=old_text, new_text="LIMIT = 1\n")
+    filled = replace(wide, path="b.py", old_path="b.py", new_path="b.py", hunks=hunks)
+    filled = replace(filled, old_text="LIMIT = 1\n", new_text=new_text)
+    # Each file is checked before it is read and before it is compared.
+    remaining = 2 * 2 + in_time
+
+    def fake_deadline_reached(deadline: float) -> bool:
+        nonlocal remaining
+        remaining -= 1
+        return remaining < 0
+
+    monkeypatch.setattr(analyze_module, "_deadline_reached", fake_deadline_reached)
+    result = analyze_ast([emptied, filled])
+    assert {item.path for item in result.deltas if item.kind == "parse_incomplete"} == unread
+    assert {item.symbol for item in result.deltas if item.kind != "parse_incomplete"} == compared
+    assert (result.parsed_files, result.failed_files) == (2 - len(unread), len(unread))
+    assert result.resource_limited_files == len(unread)
+    assert len(result.warnings) == len(unread)
+
+
+def test_files_whose_moved_symbols_were_not_matched_in_time_are_reported_unread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Their symbols would otherwise read as removed from one file and added to the other."""
+    late = False
+
+    def stopped(removed: list, added: list, *, deadline: float) -> None:
+        nonlocal late
+        late = True
+        raise AstResourceLimit("AST analysis deadline exceeded")
+
+    monkeypatch.setattr(analyze_module, "match_cross_file_symbols", stopped)
+    monkeypatch.setattr(analyze_module, "_deadline_reached", lambda deadline: late)
+    (first, second, kept) = _deadline_files()
+    result = analyze_ast([replace(first, new_text="\n"), replace(second, old_text="\n"), kept])
+    assert [(item.path, item.symbol) for item in result.deltas] == [
+        ("m2.py", "f"),
+        ("m0.py", "<unparsed>"),
+        ("m1.py", "<unparsed>"),
+    ]
+    assert (result.parsed_files, result.resource_limited_files) == (1, 2)
 
 
 def test_every_category_has_a_complete_profile() -> None:

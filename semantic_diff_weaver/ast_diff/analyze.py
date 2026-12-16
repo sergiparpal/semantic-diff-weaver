@@ -7,6 +7,8 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
+from contextlib import suppress
+from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import Any
 
@@ -14,8 +16,8 @@ from ..models import LineRange
 from ..source import SourceHunk, SourceRevisionPair
 from . import limits
 from .compare import changed_value_metadata, compare_symbol, first_party_names, own_call_names
-from .extract import AstResourceLimit, extract_symbols
-from .limits import AstBudget
+from .extract import extract_symbols
+from .limits import AstBudget, AstResourceLimit, check_deadline
 from .match import match_cross_file_symbols, match_symbols
 from .types import AstAnalysis, ReachedStep, StructuralDelta, SymbolSnapshot
 
@@ -56,39 +58,53 @@ def attach_reached_steps(revision: Iterable[SymbolSnapshot]) -> None:
             found = by_name.get(called, [])
         return found[0] if len(found) == 1 else None
 
-    reached: dict[tuple[int, int], tuple[tuple[ReachedStep, ...], tuple[str, ...]]] = {}
+    reached: dict[tuple[int, int], tuple[tuple[ReachedStep, ...], int, tuple[str, ...]]] = {}
 
     def reach(
         snapshot: SymbolSnapshot, depth: int
-    ) -> tuple[tuple[ReachedStep, ...], tuple[str, ...]]:
+    ) -> tuple[tuple[ReachedStep, ...], int, tuple[str, ...]]:
+        """The first `MAX_REACHED_STEPS` steps, how many there are, and the calls they come from.
+
+        The rest are only counted: a function that calls another a thousand times, which calls
+        a third a thousand times, reaches as many steps as the product, and listing them took
+        all the memory there was.
+        """
         key = (id(snapshot), depth)
         if key in reached:
             return reached[key]
-        reached[key] = ((), ())
+        reached[key] = ((), 0, ())
         own = {(name, line): kind for kind, name, line in snapshot.file_steps}
         steps: list[ReachedStep] = []
+        total = 0
         sources: list[str] = []
         for text, line in snapshot.features.get("calls", ()):
             name = text.split("(", 1)[0]
             kind = own.get((name, line))
             if kind is not None:
-                steps.append((kind, name, ""))
+                total += 1
+                if len(steps) < limits.MAX_REACHED_STEPS:
+                    steps.append((kind, name, ""))
                 sources.append(name)
                 continue
             target = resolve(name, snapshot) if depth else None
             if target is not None and target is not snapshot:
-                inner, _ = reach(target, depth - 1)
-                steps.extend((step, called, target.qualified_name) for step, called, _ in inner)
-                if inner:
+                inner, held, _ = reach(target, depth - 1)
+                if held:
+                    total += held
+                    steps.extend(
+                        (step, called, target.qualified_name)
+                        for step, called, _ in inner[: limits.MAX_REACHED_STEPS - len(steps)]
+                    )
                     sources.append(target.qualified_name)
-        reached[key] = (tuple(steps), tuple(sources))
+        reached[key] = (tuple(steps), total, tuple(sources))
         return reached[key]
 
     for snapshot in functions:
-        steps, sources = reach(snapshot, limits.REACHED_STEPS_DEPTH)
-        snapshot.reached_steps = steps[: limits.MAX_REACHED_STEPS]
-        snapshot.reached_steps_total = len(steps)
-        snapshot.step_calls = sources
+        (
+            snapshot.reached_steps,
+            snapshot.reached_steps_total,
+            snapshot.step_calls,
+        ) = reach(snapshot, limits.REACHED_STEPS_DEPTH)
 
 
 def _deadline_reached(deadline: float) -> bool:
@@ -158,11 +174,15 @@ def _parse_changed_file(
     if retained_source_bytes + source_bytes > budget.max_source_bytes_total:
         raise AstResourceLimit("aggregate AST source byte budget exceeded")
     old_symbols = (
-        extract_symbols(changed.old_text, budget)
+        extract_symbols(changed.old_text, budget, deadline=deadline)
         if changed.old_text is not None and changed.has_old_side
         else []
     )
-    new_symbols = extract_symbols(changed.new_text, budget) if changed.new_text is not None else []
+    new_symbols = (
+        extract_symbols(changed.new_text, budget, deadline=deadline)
+        if changed.new_text is not None
+        else []
+    )
     if extracted_symbols + len(old_symbols) + len(new_symbols) > budget.max_extracted_symbols_total:
         raise AstResourceLimit("aggregate symbol budget exceeded")
     return old_symbols, new_symbols, source_bytes, len(old_symbols) + len(new_symbols)
@@ -231,13 +251,19 @@ class _ChangedLines:
                 lasts.append(high)
         found: list[tuple[int, str]] = []
         for first, last in self._around(start, end):
-            for number in range(max(first, start), min(last, end) + 1):
+            number = max(first, start)
+            stop = min(last, end, len(lines))
+            while number <= stop:
                 run = bisect_right(firsts, number) - 1
-                if (run >= 0 and number <= lasts[run]) or number > len(lines):
+                if run >= 0 and number <= lasts[run]:
+                    # Past a definition it holds at once: read line by line, the lines of the
+                    # innermost of a hundred nested functions were read for each around it.
+                    number = lasts[run] + 1
                     continue
                 line = lines[number - 1].strip()
                 if line and not line.startswith("#"):
                     found.append((number, line))
+                number += 1
         return found
 
     def _around(self, start: int, end: int) -> list[tuple[int, int]]:
@@ -252,18 +278,30 @@ class _ChangedLines:
         return around
 
 
-def _changed_lines(
-    text: str | None,
-    ranges: list[tuple[int, int]],
-    symbol: SymbolSnapshot,
-    symbols: list[SymbolSnapshot],
-) -> list[tuple[int, str]]:
-    """The changed lines of a symbol's own code (`_ChangedLines.own`), for one symbol."""
-    return _ChangedLines(text, ranges, symbols).own(symbol)
-
-
-# Each file's head side, by path, with the pair and the symbols it was built from.
+# One side of each file, by path, with the pair and the symbols it was built from.
 _OwnLineIndexes = dict[str, tuple[SourceRevisionPair, list[SymbolSnapshot], _ChangedLines]]
+
+
+def _indexed_lines(
+    indexes: _OwnLineIndexes,
+    changed: SourceRevisionPair,
+    symbols: list[SymbolSnapshot],
+    *,
+    old_side: bool = False,
+) -> _ChangedLines:
+    """One side of a changed file, its head's unless `old_side`, indexed by the first of its
+    symbols to need it for all of them."""
+    entry = indexes.get(changed.path)
+    if entry is None or entry[0] is not changed or entry[1] is not symbols:
+        if old_side:
+            ranges = [(hunk.old_start, hunk.old_count) for hunk in changed.hunks]
+            lines = _ChangedLines(changed.old_text, ranges, symbols)
+        else:
+            ranges = [(hunk.new_start, hunk.new_count) for hunk in changed.hunks]
+            lines = _ChangedLines(changed.new_text, ranges, symbols)
+        entry = (changed, symbols, lines)
+        indexes[changed.path] = entry
+    return entry[2]
 
 
 def _record_own_lines(
@@ -277,17 +315,12 @@ def _record_own_lines(
 
     A finding's evidence span is its whole symbol: a function's holds the functions nested in it,
     whose lines are theirs, and a module's is the file. A coverage report says which of these
-    lines no test ran, and the finding's obligation names those (`service._unrun_lines`). A file's
-    head side is indexed once, by the first of its symbols with deltas, for all of them.
+    lines no test ran, and the finding's obligation names those (`service._unrun_lines`).
     """
     if not deltas:
         return
-    entry = indexes.get(changed.path)
-    if entry is None or entry[0] is not changed or entry[1] is not new_symbols:
-        ranges = [(hunk.new_start, hunk.new_count) for hunk in changed.hunks]
-        entry = (changed, new_symbols, _ChangedLines(changed.new_text, ranges, new_symbols))
-        indexes[changed.path] = entry
-    own = tuple(number for number, _ in entry[2].own(new))
+    lines = _indexed_lines(indexes, changed, new_symbols)
+    own = tuple(number for number, _ in lines.own(new))
     inputs = changed_inputs(new, frozenset(own))
     for delta in deltas:
         delta.own_lines = own
@@ -323,6 +356,8 @@ def _quote_unnamed_change(
     new: SymbolSnapshot,
     old_symbols: list[SymbolSnapshot],
     new_symbols: list[SymbolSnapshot],
+    old_indexes: _OwnLineIndexes,
+    indexes: _OwnLineIndexes,
 ) -> None:
     """Give a change no rule names the lines that changed, which its obligation quotes.
 
@@ -332,18 +367,8 @@ def _quote_unnamed_change(
     for delta in deltas:
         if delta.kind != "unknown_structure":
             continue
-        removed = _changed_lines(
-            changed.old_text,
-            [(hunk.old_start, hunk.old_count) for hunk in changed.hunks],
-            old,
-            old_symbols,
-        )
-        added = _changed_lines(
-            changed.new_text,
-            [(hunk.new_start, hunk.new_count) for hunk in changed.hunks],
-            new,
-            new_symbols,
-        )
+        removed = _indexed_lines(old_indexes, changed, old_symbols, old_side=True).own(old)
+        added = _indexed_lines(indexes, changed, new_symbols).own(new)
         delta.metadata.update(
             changed_value_metadata([line for _, line in removed], [line for _, line in added])
         )
@@ -405,7 +430,77 @@ def _record_incomplete_file(
     changed_symbol_keys.add((path, "<unparsed>"))
 
 
+@dataclass
+class _FileComparison:
+    """What comparing one file's two revisions found, kept only when it was compared whole."""
+
+    deltas: list[StructuralDelta] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    changed_symbol_keys: set[tuple[str, str]] = field(default_factory=set)
+    removed: list[tuple[SymbolSnapshot, SourceRevisionPair]] = field(default_factory=list)
+    added: list[tuple[SymbolSnapshot, SourceRevisionPair]] = field(default_factory=list)
+
+
+def _compare_file(
+    changed: SourceRevisionPair,
+    old_symbols: list[SymbolSnapshot],
+    new_symbols: list[SymbolSnapshot],
+    *,
+    own_calls: frozenset[str],
+    first_party: frozenset[str],
+    indexes: _OwnLineIndexes,
+    deadline: float,
+) -> _FileComparison:
+    """Match one file's symbols and compare each pair, or raise an `AstResourceLimit` past
+    `deadline`, checked between two symbols."""
+    path = changed.path
+    old_indexes: _OwnLineIndexes = {}
+    found = _FileComparison()
+    pairs, found.warnings = match_symbols(old_symbols, new_symbols, deadline=deadline)
+    for pair in pairs:
+        check_deadline(deadline)
+        if pair.old is None:
+            if pair.new is not None:
+                found.added.append((pair.new, changed))
+            continue
+        if pair.new is None:
+            found.removed.append((pair.old, changed))
+            continue
+        symbol_deltas = compare_symbol(
+            path,
+            pair.old,
+            pair.new,
+            changed.hunks,
+            old_path=changed.old_path or path,
+            new_path=changed.new_path or path,
+            own_calls=own_calls,
+            first_party=first_party,
+        )
+        _quote_unnamed_change(
+            symbol_deltas,
+            changed,
+            pair.old,
+            pair.new,
+            old_symbols,
+            new_symbols,
+            old_indexes,
+            indexes,
+        )
+        _record_own_lines(symbol_deltas, changed, pair.new, new_symbols, indexes)
+        if symbol_deltas:
+            found.changed_symbol_keys.add((path, pair.new.qualified_name))
+            found.deltas.extend(symbol_deltas)
+    return found
+
+
 def analyze_ast(files: list[SourceRevisionPair], budget: AstBudget | None = None) -> AstAnalysis:
+    """Compare every symbol of the changed files, within `budget`.
+
+    The smallest files are read first, and compared first, so that what the budget does not reach
+    is the largest module rather than every file after it. Reading leaves time to compare what it
+    read (see `limits.AST_READING_SHARE`): with one deadline for both, four modules of 660 KB
+    changed beside ten short files took it all, and none of the fourteen was compared.
+    """
     effective_budget = budget or AstBudget.default()
     deltas: list[StructuralDelta] = []
     warnings: list[str] = []
@@ -414,17 +509,24 @@ def analyze_ast(files: list[SourceRevisionPair], budget: AstBudget | None = None
     resource_limited_files = 0
     retained_source_bytes = 0
     extracted_symbols = 0
-    deadline = time.monotonic() + effective_budget.analysis_timeout_seconds
+    allowed = effective_budget.analysis_timeout_seconds
+    started = time.monotonic()
+    reading = started + allowed * limits.AST_READING_SHARE
     changed_symbol_keys: set[tuple[str, str]] = set()
-    parsed: list[tuple[SourceRevisionPair, list[SymbolSnapshot], list[SymbolSnapshot]]] = []
-    for changed in files:
-        path = changed.path
+    by_size = sorted(
+        range(len(files)),
+        key=lambda index: len(files[index].old_text or "") + len(files[index].new_text or ""),
+    )
+    read: dict[int, tuple[list[SymbolSnapshot], list[SymbolSnapshot]]] = {}
+    # The files that could not be read, and whether a budget is why.
+    unread: dict[int, bool] = {}
+    for index in by_size:
         try:
             old_symbols, new_symbols, source_bytes, symbol_count = _parse_changed_file(
-                changed,
+                files[index],
                 retained_source_bytes=retained_source_bytes,
                 extracted_symbols=extracted_symbols,
-                deadline=deadline,
+                deadline=reading,
                 budget=effective_budget,
             )
             retained_source_bytes += source_bytes
@@ -437,21 +539,25 @@ def analyze_ast(files: list[SourceRevisionPair], budget: AstBudget | None = None
             TypeError,
             ValueError,
         ) as exc:
-            failed_files += 1
-            resource_limited = isinstance(exc, (AstResourceLimit, MemoryError, RecursionError))
-            if resource_limited:
-                resource_limited_files += 1
-            _record_incomplete_file(
-                changed,
-                resource_limited=resource_limited,
-                deltas=deltas,
-                warnings=warnings,
-                changed_symbol_keys=changed_symbol_keys,
-            )
-            continue
-        parsed.append((changed, old_symbols, new_symbols))
+            unread[index] = isinstance(exc, (AstResourceLimit, MemoryError, RecursionError))
+        else:
+            read[index] = (old_symbols, new_symbols)
+    # A step under way when the time to read ends can outlast it, and takes none of the time to
+    # compare: what was read has its share from here.
+    deadline = max(started + allowed, time.monotonic() + allowed * (1 - limits.AST_READING_SHARE))
+    for index, resource_limited in sorted(unread.items()):
+        failed_files += 1
+        resource_limited_files += resource_limited
+        _record_incomplete_file(
+            files[index],
+            resource_limited=resource_limited,
+            deltas=deltas,
+            warnings=warnings,
+            changed_symbol_keys=changed_symbol_keys,
+        )
 
     # What a callable reaches through the functions it calls, among each revision's files.
+    parsed = [(files[index], *symbols) for index, symbols in sorted(read.items())]
     attach_reached_steps(snapshot for _, old_symbols, _ in parsed for snapshot in old_symbols)
     attach_reached_steps(snapshot for _, _, new_symbols in parsed for snapshot in new_symbols)
 
@@ -462,13 +568,29 @@ def analyze_ast(files: list[SourceRevisionPair], budget: AstBudget | None = None
     own_line_indexes: _OwnLineIndexes = {}
     own_calls_by_path: dict[str, frozenset[str]] = {}
     first_party_by_path: dict[str, frozenset[str]] = {}
-    for changed, old_symbols, new_symbols in parsed:
+    comparisons: dict[int, _FileComparison] = {}
+    for index in by_size:
+        # Symbol budgets alone do not bound matching and comparison in time. Without this the
+        # deadline covered only the reading.
+        if index not in read or _deadline_reached(deadline):
+            continue
+        changed, (old_symbols, new_symbols) = files[index], read[index]
         path = changed.path
         own_calls_by_path[path] = own_call_names(old_symbols, new_symbols)
         first_party_by_path[path] = first_party_names(path, old_symbols, new_symbols)
-        # Matching and comparison are the other half of the cost, and symbol budgets alone do
-        # not bound them in time. Without this the deadline covered only the parse phase.
-        if _deadline_reached(deadline):
+        with suppress(AstResourceLimit):
+            comparisons[index] = _compare_file(
+                changed,
+                old_symbols,
+                new_symbols,
+                own_calls=own_calls_by_path[path],
+                first_party=first_party_by_path[path],
+                indexes=own_line_indexes,
+                deadline=deadline,
+            )
+    for index in sorted(read):
+        changed, compared = files[index], comparisons.get(index)
+        if compared is None:
             failed_files += 1
             resource_limited_files += 1
             _record_incomplete_file(
@@ -480,37 +602,30 @@ def analyze_ast(files: list[SourceRevisionPair], budget: AstBudget | None = None
             )
             continue
         parsed_files += 1
-        pairs, match_warnings = match_symbols(old_symbols, new_symbols)
-        warnings.extend(match_warnings)
-        for pair in pairs:
-            if pair.old is None:
-                if pair.new is not None:
-                    added.append((pair.new, changed))
-                continue
-            if pair.new is None:
-                removed.append((pair.old, changed))
-                continue
-            symbol_deltas = compare_symbol(
-                path,
-                pair.old,
-                pair.new,
-                changed.hunks,
-                old_path=changed.old_path or path,
-                new_path=changed.new_path or path,
-                own_calls=own_calls_by_path[path],
-                first_party=first_party_by_path[path],
-            )
-            _quote_unnamed_change(
-                symbol_deltas, changed, pair.old, pair.new, old_symbols, new_symbols
-            )
-            _record_own_lines(symbol_deltas, changed, pair.new, new_symbols, own_line_indexes)
-            if symbol_deltas:
-                changed_symbol_keys.add((path, pair.new.qualified_name))
-                deltas.extend(symbol_deltas)
+        warnings.extend(compared.warnings)
+        deltas.extend(compared.deltas)
+        changed_symbol_keys |= compared.changed_symbol_keys
+        removed.extend(compared.removed)
+        added.extend(compared.added)
 
-    cross_pairs, removed, added, cross_warnings = match_cross_file_symbols(removed, added)
-    warnings.extend(cross_warnings)
-    for old, old_file, new, new_file in cross_pairs:
+    moved: list[tuple[SymbolSnapshot, SourceRevisionPair, SymbolSnapshot, SourceRevisionPair]] = []
+    with suppress(AstResourceLimit):
+        moved, removed, added, cross_warnings = match_cross_file_symbols(
+            removed, added, deadline=deadline
+        )
+        warnings.extend(cross_warnings)
+    # The files with a symbol left when the time ends, which is not compared.
+    unfinished: dict[str, SourceRevisionPair] = {}
+
+    def out_of_time(changed: SourceRevisionPair) -> bool:
+        if not _deadline_reached(deadline):
+            return False
+        unfinished.setdefault(changed.path, changed)
+        return True
+
+    for old, old_file, new, new_file in moved:
+        if out_of_time(new_file):
+            continue
         path = new_file.path
         symbol_deltas = compare_symbol(
             path,
@@ -538,6 +653,8 @@ def analyze_ast(files: list[SourceRevisionPair], budget: AstBudget | None = None
             changed_symbol_keys.add((path, new.qualified_name))
             deltas.extend(symbol_deltas)
     for old, changed in removed:
+        if out_of_time(changed):
+            continue
         path = changed.old_path or changed.path
         symbol_deltas = compare_symbol(
             path,
@@ -551,6 +668,8 @@ def analyze_ast(files: list[SourceRevisionPair], budget: AstBudget | None = None
             changed_symbol_keys.add((path, old.qualified_name))
             deltas.extend(symbol_deltas)
     for new, changed in added:
+        if out_of_time(changed):
+            continue
         path = changed.new_path or changed.path
         symbol_deltas = compare_symbol(
             path,
@@ -570,6 +689,18 @@ def analyze_ast(files: list[SourceRevisionPair], budget: AstBudget | None = None
         if symbol_deltas:
             changed_symbol_keys.add((path, new.qualified_name))
             deltas.extend(symbol_deltas)
+
+    for changed in unfinished.values():
+        parsed_files -= 1
+        failed_files += 1
+        resource_limited_files += 1
+        _record_incomplete_file(
+            changed,
+            resource_limited=True,
+            deltas=deltas,
+            warnings=warnings,
+            changed_symbol_keys=changed_symbol_keys,
+        )
 
     deltas, changed_symbol_keys = _drop_redundant_module_deltas(deltas, changed_symbol_keys)
     return AstAnalysis(

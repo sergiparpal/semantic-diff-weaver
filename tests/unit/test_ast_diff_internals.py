@@ -228,6 +228,20 @@ def test_cross_file_matching_leaves_unrelated_symbols_unmatched() -> None:
     assert still_removed and still_added
 
 
+def test_a_changed_symbol_is_not_looked_for_in_other_files_past_the_deadline() -> None:
+    """Only what was renamed and changed as it moved is compared with each of its kind."""
+    old = "def moved(value):\n    if value > 3:\n        return value\n    return 0\n"
+    new = old.replace("> 3", ">= 3").replace("moved", "renamed")
+    removed = [(item, _pair(old, None, "a.py")) for item in extract_symbols(old)]
+    added = [(item, _pair(None, new, "b.py")) for item in extract_symbols(new)]
+    pairs, *_ = match_cross_file_symbols(removed, added)
+    assert [(item.qualified_name, found.qualified_name) for item, _, found, _ in pairs] == [
+        ("moved", "renamed")
+    ]
+    with pytest.raises(AstResourceLimit):
+        match_cross_file_symbols(removed, added, deadline=0.0)
+
+
 def test_ambiguous_cross_file_move_is_flagged_rather_than_guessed() -> None:
     source = "def moved(value):\n    return value + 1\n"
     result = analyze_ast(
@@ -471,14 +485,14 @@ def test_a_module_s_unnamed_change_leaves_out_the_lines_of_its_definitions() -> 
 def test_changed_lines_read_only_a_revision_that_exists(
     text: str | None, kind: str, expected: list[tuple[int, str]]
 ) -> None:
-    from semantic_diff_weaver.ast_diff.analyze import _changed_lines
+    from semantic_diff_weaver.ast_diff.analyze import _ChangedLines
 
     symbol = replace(
         {item.qualified_name: item for item in extract_symbols("def f():\n    pass\n")}["f"],
         kind=kind,
     )
     # Lines past the end of the text are ignored, as a hunk of a shorter revision would be.
-    assert _changed_lines(text, [(2, 5)], symbol, [symbol]) == expected
+    assert _ChangedLines(text, [(2, 5)], [symbol]).own(symbol) == expected
 
 
 def _walk_own_lines(

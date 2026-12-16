@@ -264,6 +264,20 @@ def test_a_change_that_binds_the_variables_in_another_order_is_compared_as_writt
     assert "condition_change" in _deltas(old, new, "pick")
 
 
+def test_a_name_with_combining_marks_is_renamed_whole() -> None:
+    """A name in Hindi or Thai holds vowel signs, which a regular expression's word characters
+    leave out: a pattern ending at a word's edge never found one that ends with such a sign."""
+    for name in (
+        "\u0939\u093f\u0928\u094d\u0926\u0940",
+        "\u0e0a\u0e37\u0e48\u0e2d",
+        "gr\u00f6\u00dfe",
+    ):
+        assert name.isidentifier()
+        for source in (SUM, BOUNDARY):
+            renamed = re.sub(r"\bitem\b", name, source)
+            assert _deltas(SUM, renamed) == _deltas(SUM, _renamed(source))
+
+
 def test_a_body_that_renamed_nothing_is_compared_as_written() -> None:
     old, new = _symbol(SUM, "sum_positive"), _symbol(BOUNDARY, "sum_positive")
     assert old.local_renaming == new.local_renaming
