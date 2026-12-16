@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Security:** no text in an analyzed repository can make redaction slow. Four of its nine patterns
+  read the same characters again from every point where a match could start, and the AST deadline
+  cannot stop a regular expression that has started. One committed constant of 6 KB, `pass_`
+  repeated, held an analysis for 250 seconds. Its file was by then past the 10-second deadline, so
+  its changes went unread. That analysis now takes under a second and reads them. The four patterns
+  are those for sensitive assignments, whose time grew with the cube of the text's length, and for
+  credentials in URIs, `authorization` values after many blanks, and JSON Web Tokens, whose time
+  grew with its square. Each is linear now, and on ordinary code redaction takes 15% less time. What
+  is redacted is the same: the old and the new patterns agreed on every one of 46 million generated
+  texts, 12 million of which held something to redact, on each of five Python versions from 3.11.1
+  to 3.14.6, and 60 commits of this repository analyze alike.
+  `tests/security/test_redaction_inputs.py` holds the hostile texts and a smaller comparison. No
+  schema change.
 - **Evaluation:** `scripts/inverse_mutants.py` measures whether a repository's tests pin a commit's
   changes: each changed function goes back to its old code, one at a time, under the commit's
   tests. Two measures on four repositories asked whether a function that no test then catches is a
