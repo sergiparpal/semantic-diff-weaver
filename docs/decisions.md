@@ -666,6 +666,47 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A module of up to 100,000 nodes is read (2026-12-17)
+
+A module over 50,000 syntax-tree nodes was left unread: the analysis gave one finding that said so,
+compared nothing else in it, and followed no call into it. burgess's `server.py`, where that
+project keeps its engine, crossed the limit on 2026-12-02, and the 23 commits that touched it until
+2026-12-16 went unread. The limit is 100,000 now, for the analysis and the call graph alike. "The
+time budgets hold inside a file" (2026-12-16) came first, so this limit is not what bounds the time.
+
+- **What it reads.** Those 23 commits go from 87 findings to 267 and from 87 obligations to 269, and
+  none leaves a file unread. The inverse mutants (further below) had sampled 20 functions of that
+  file with no obligation. 19 have one now, and the other changed a comment alone.
+- **What else it changes.** Of the benchmark's 180 development cases, 174 give the same analysis.
+  The other six are redis-py's, whose `redis/commands/core.py` has 52,362 nodes. They no longer warn
+  that a module could not be read for following calls, and the rest of each is the same.
+- **What it costs.** A commit of `server.py`, with the file grown to each size by functions of its
+  own, was analyzed five times on a quiet machine. The medians are 4.5 seconds and 144 MB at 57,879
+  nodes, 5.5 and 168 at 99,979, and 7.7 and 202 at 149,979. The AST stage takes 1.5, 2.4, and 4.1 of
+  those seconds, and the call graph 0.6, 0.6, and 0.9.
+- **Why 100,000.** At 60,000 burgess would have been past it again in days. At 100,000 the AST stage
+  leaves room for a machine three times slower. At 150,000 it leaves room for one twice as slow and
+  gains nothing here: 100,000 nodes written as `server.py`'s are 1,009,302 bytes, and the analysis
+  reads 1,000,000 of a file.
+- **Reading only the changed symbols of a larger module was rejected.** On the 23 commits it finds
+  the same in 22 and saves about a second. But the call graph still lacks the module: 15 commits
+  lose a group of connected findings, and 13 change obligations, most of which then name a private
+  method where the whole reading names the caller to go through. It would be a second way to read a
+  file, kept for the few past the limit.
+- **The other ceilings stay.** `server.py` has about 350 of the 2,000 symbols. The 1,000,000 bytes
+  bound Python's parser, which no deadline interrupts and which takes over 900 MB on the densest
+  megabyte. The file holds 661,145, and at the pace of its last two weeks reaches them in late
+  January. It will go unread again then, and the answer is to split it.
+- **Hostile modules.** The 13 of "The time budgets hold inside a file", grown to 99,900 nodes, take
+  at most 24 seconds and 152 MB from the command line, on a machine that others were loading. In
+  turn with them, at 49,900 nodes and the old limit, they take at most 18 seconds and 116 MB. Five
+  files of "A hostile file is bounded wherever it is read" that the old limit refused are read now,
+  in at most 19 seconds. Two repositories of 40 modules just under the new one, built to grow the
+  call graph, take at most 26 seconds, and 571 MB with the graph's deadline lifted.
+  `tests/security/test_analysis_budgets.py` takes the size of its widest modules from the limit, and
+  `tests/performance` reads a module at it, both revisions and then its calls, under ceilings of 8
+  and 5 seconds.
+
 ## A hostile file is bounded wherever it is read (2026-12-17)
 
 The AST stage reads the changed modules within budgets. The test files, a `conftest.py` beside them,
@@ -799,8 +840,8 @@ criterion written before anything ran, it holds.
   path with `spec_from_file_location`; the modules of a directory that has an `__init__.py` and is
   put on the path all the same; and a module more than eight directories deep. Of the 17 burgess
   functions left unmatched, the tests of 12 load the module from a file path, 3 changes are in
-  `server.py`, which is past the 50,000 AST nodes the analysis reads of a file, one test reads the
-  code as text, and one gets the engine it calls from a fixture of `conftest.py`.
+  `server.py`, which was past the 50,000 AST nodes the analysis then read of a file, one test reads
+  the code as text, and one gets the engine it calls from a fixture of `conftest.py`.
 - **Where it can be wrong.** A file named like an installed package that a test imports, in a
   directory of its own, can be taken for it: an `examples/flask/app.py`, for `flask.app`. On 20,000
   random repositories whose packages' places are known, with imports Python can resolve, no name

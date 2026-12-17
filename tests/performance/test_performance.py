@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import ast
 import time
 
 import pytest
 
 from semantic_diff_weaver.ast_diff import StructuralDelta, analyze_ast, module_references
+from semantic_diff_weaver.ast_diff.limits import MAX_AST_NODES_PER_FILE
 from semantic_diff_weaver.call_graph import MAX_CALL_GRAPH_FILES, CallGraph
 from semantic_diff_weaver.change_groups import group_changes
 from semantic_diff_weaver.git_diff import ChangedFile, GitTreeEntry
@@ -75,6 +77,72 @@ def test_mass_rename_matching_is_bounded() -> None:
     elapsed = time.perf_counter() - started
     assert result.changed_symbols == count * 2
     assert elapsed < 2.0
+
+
+def _settling(index: int, operator: str) -> str:
+    """Thirteen lines, as much syntax to a line as code has."""
+    return (
+        f"def settle{index}(order, rates, limit={index}):\n"
+        '    """Total an order at its rates, and refuse one past the limit."""\n'
+        "    total = 0\n"
+        "    for line in order.lines:\n"
+        f"        if line.quantity {operator} 0 or line.sku in order.held:\n"
+        "            continue\n"
+        "        total += line.quantity * rates.get(line.sku, 1)\n"
+        "    if total > limit:\n"
+        "        raise ValueError(order.id)\n"
+        f"    record(order.id, total=total, previous=settle{max(index - 1, 0)})\n"
+        "    return {'id': order.id, 'total': total}\n\n\n"
+    )
+
+
+@pytest.mark.performance
+@pytest.mark.no_cover
+def test_a_module_at_the_node_limit_is_read_whole_in_time() -> None:
+    """The largest module the analysis reads, one function in ten changed, then its calls. Past
+    the stage's deadline it would go unread, so what is left of it is the room a slower machine
+    has: a step that comes to cost more here asks for a lower limit, not for a higher ceiling.
+
+    The ceiling being that deadline's, it leaves less room than the others here: about three times
+    what a quiet machine takes, and CI's slowest leg in 120 took three times as long for this
+    suite. So a first reading that is too slow, as on a runner busy elsewhere, gets a second.
+    """
+    nodes = sum(1 for _ in ast.walk(ast.parse(_settling(1, "<")))) - 1
+    count = (MAX_AST_NODES_PER_FILE - 1) // nodes
+    edited = range(0, count, 10)
+    changed = SourceRevisionPair(
+        path="src/orders.py",
+        old_path="src/orders.py",
+        new_path="src/orders.py",
+        old_text="".join(_settling(index, "<") for index in range(count)),
+        new_text="".join(
+            _settling(index, "<=" if index in edited else "<") for index in range(count)
+        ),
+        hunks=tuple(
+            SourceHunk(
+                id=f"hunk-{index}",
+                old_start=index * 13 + 5,
+                old_count=1,
+                new_start=index * 13 + 5,
+                new_count=1,
+            )
+            for index in edited
+        ),
+    )
+    for _ in range(2):
+        started = time.perf_counter()
+        result = analyze_ast([changed])
+        read = time.perf_counter() - started
+        if read < 8.0:
+            break
+    started = time.perf_counter()
+    graph = CallGraph({changed.path: module_references(changed.new_text, "src")})
+    followed = time.perf_counter() - started
+    # The times first: past the deadline the module is unread, and what is missing says less.
+    assert read < 8.0
+    assert followed < 5.0
+    assert (result.parsed_files, result.changed_symbols) == (1, len(edited))
+    assert len(graph.callers((changed.path, "settle0"))) == count
 
 
 @pytest.mark.performance

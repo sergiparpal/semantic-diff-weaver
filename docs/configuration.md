@@ -111,7 +111,7 @@ Files omitted by an immutable ceiling are reported explicitly and mark the analy
 truncated.
 
 AST processing applies tighter independent ceilings before structural matching: 1,000,000 UTF-8
-bytes per file version, 16 MiB of aggregate source, 50,000 nodes and 2,000 symbols per file, 4,000
+bytes per file version, 16 MiB of aggregate source, 100,000 nodes and 2,000 symbols per file, 4,000
 retained symbols across the request, bounded similarity candidate windows, and a cooperative
 10-second analysis deadline that spans parsing, matching, and comparison. The deadline holds inside
 a file too: it is checked between two symbols and at each node read of one, so what can outlast it

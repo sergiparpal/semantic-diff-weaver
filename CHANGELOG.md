@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Findings:** a module of up to 100,000 syntax-tree nodes is read, twice the previous limit. A
+  larger one gives a single finding, that it was not read, and calls into it are not followed.
+  burgess's `server.py` crossed the old limit on 2026-12-02, and its 23 commits since then go from
+  87 findings to 267. On a quiet machine, the analysis of a commit takes 5.5 seconds and 168 MB with
+  a module of that size. Of the 180 development cases only redis-py's six change: its
+  `commands/core.py` is read now, and they lose the warning that a module was not.
+  `docs/decisions.md` says why not more, and why not the changed symbols alone. `tests/performance`
+  holds a module at the limit under the deadlines.
 - **Security:** one hostile Python file read outside the AST stage, as a test file, a `conftest.py`,
   or a module the change leaves alone, can no longer end an analysis, hang it, or exhaust memory. On
   0.35.2, a 10 KB test with one deep expression ended it with "failed unexpectedly", `import_module`
