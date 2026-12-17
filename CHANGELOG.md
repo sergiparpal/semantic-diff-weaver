@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Security:** what an API schema or a configuration file gives a sensitive name is redacted at any
+  depth under it. Redaction tells a secret by the name right beside it in the same text, and a
+  document keeps the two apart, so three forms reached the brief, the JSON, and a model's input: the
+  `default`, the `enum`, or the `const` of a property `password`; what a configuration file nests
+  under a key such as `credentials`; and the list of `passwords`. The names on the way to a value
+  are read now: a property's, a parameter's, a header's, a key's, and the schema's own. What only
+  describes the secret stays shown, such as its `type`, `format`, `pattern`, or `minLength`. With a
+  marker in every such value of 396 real documents and three changes of each, 435 of 1,188 analyses
+  showed one, and now 15 do, in properties that a schema names `type`, `name`, or `$id`. A value
+  that is no secret goes too, as the `NONE` and the `BASIC` that a schema `Authorization` allows.
+- **Findings:** where both sides of such a change read alike once redacted, its obligations say so,
+  as in "`password` no longer accepts the redacted value it lost", and give neither the value nor a
+  digest or a length of it. In 9,611 changes of such files in the histories of 15 public
+  repositories, no finding comes or goes, and 282 of 57,439 deltas show less. On the last 60 commits
+  here and the 210 benchmark cases, every analysis is the same. A finding that shows less reads as
+  updated, once, against a baseline from an earlier version. `docs/decisions.md` records the
+  measurements and what stays shown. No error code, evidence ID, or schema changes.
 - **Findings:** what an analysis reads depends far less on what else the machine runs. The AST stage
   had 10 seconds and the call graph 5 to read its modules, by the clock, so on a busy machine a
   large module went unread, and tests that reach a change through calls were not found. Both count

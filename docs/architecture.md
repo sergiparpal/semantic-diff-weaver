@@ -88,7 +88,10 @@ the configuration files `paths.config_files` names, read with the documents and 
 YAML, JSON, or TOML: each value by its dotted key path, a list as one value, and the delta
 classified by the words of its key and whether its value is a number or a boolean. Both modules
 make their deltas through `deltas.py`, which bounds how many one document makes, cuts each symbol,
-and redacts what each shows. A configuration key reaches the tests whose body uses its names.
+and redacts what each shows. The names on the way to a value, a property's or a key's, are in no
+text beside it where the patterns could read them, so `withheld.py` follows them as that text is
+written, and puts `[REDACTED]` for what a sensitive one is given. A configuration key reaches the
+tests whose body uses its names.
 
 Deterministic rules create evidence before model use. Their term-based probes read the changed
 expressions together with the symbol name, because names carry authorization, validation, retry, and
@@ -309,8 +312,10 @@ way, a bound for either side of it, and a keyword no rule names for what it chan
 component is the place the analysis cannot put on a side, since a `$ref` is compared as text: its
 scenario says so and asks for the test at the operations that use it, on whichever side they do. A
 finding whose evidence holds both halves of a pair — a response added and one removed, a property
-added and one removed — says both. A delta of a kind no scenario is written from, a configuration
-file's or an unparsed document's, keeps its category's scenarios.
+added and one removed — says both. Two sides that read alike once redacted differ "only in what is
+redacted", and the delta of an `enum` with withheld values counts those it gained and lost, which
+its two texts no longer tell. A delta of a kind no scenario is written from, a configuration file's
+or an unparsed document's, keeps its category's scenarios.
 
 Per-category behavior knowledge lives once, in `taxonomy.py`: impact weight, obligation scenario
 templates, and candidate-test terminology. Completeness over `BehaviorCategory` is enforced at import

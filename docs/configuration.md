@@ -206,8 +206,10 @@ paths:
 Each changed YAML, JSON, or TOML file a glob names is compared key by key: its values are
 flattened to dotted key paths, `database.pool.max_size`, and each key added, removed, or set to
 another value is a finding named by its path, with the old and new value as its evidence. A list
-is one value as a whole. Comments and layout change no value. The finding is classified by the
-words of its key, the first that apply:
+is one value as a whole. A string under a sensitive key, at any depth, reads `[REDACTED]` there:
+`credentials.value` as much as `password`, but not `credentials.type`, which only describes one.
+Comments and layout change no value. The finding is classified by the words of its key, the first
+that apply:
 
 | Key or value | Category |
 | --- | --- |

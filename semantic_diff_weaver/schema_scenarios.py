@@ -16,8 +16,9 @@ whichever side they do.
 
 Only what the evidence holds is quoted, already redacted and bounded by `schema_diff.deltas`,
 each fragment as a code span. The renderer keeps it one, so a document's text never becomes
-Markdown of its own. A delta of a kind no scenario here is written from — a configuration file's,
-or a document that could not be parsed — keeps its category's scenarios.
+Markdown of its own. Where both sides of a change read alike once redacted, a scenario says so,
+rather than that one value is now the other. A delta of a kind no scenario here is written from —
+a configuration file's, or a document that could not be parsed — keeps its category's scenarios.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from .ast_diff import StructuralDelta
+from .ast_diff.withheld import REDACTED
 from .evidence_scenarios import fitted_scenario, quote, quote_pair, quotes
 from .models import BehaviorChange, Evidence, ObligationType
 from .schema_diff.deltas import MAX_SHOWN_CHARS
@@ -63,11 +65,13 @@ class SchemaChange:
     # schema, `status` or `address.city`: the field a test sends or reads.
     keyword: str = ""
     pointer: str = ""
-    # Each side as the delta shows it, redacted and bounded, without the place it repeats.
+    # Each side as the delta shows it, redacted and bounded, without the place it repeats, and
+    # whether either was cut to that bound.
     old: str = ""
     new: str = ""
-    # The values an `enum` gained and lost, when both sides parse as lists of values, at most
-    # `MAX_NAMED_VALUES` of each, and how many of each there are.
+    cut: bool = False
+    # The values an `enum` gained and lost, when both sides parse as lists of values or the delta
+    # tells them, at most `MAX_NAMED_VALUES` of each, and how many of each there are.
     gained: tuple[str, ...] = ()
     lost: tuple[str, ...] = ()
     gained_total: int = 0
@@ -108,11 +112,12 @@ def _text(value: object) -> str:
 
 
 def _names(value: object) -> tuple[tuple[str, ...], int]:
-    """Document keys a delta recorded, as many as a scenario names, and how many there are."""
+    """Document keys, or values, a delta recorded, as many as a scenario names, and how many there
+    are: two that read alike, being withheld, are still two."""
     if not isinstance(value, list):
         return (), 0
-    names = tuple(item for item in value if isinstance(item, str))
-    return names[:MAX_NAMED_VALUES], len(names)
+    names = [item for item in value if isinstance(item, str)]
+    return tuple(dict.fromkeys(names))[:MAX_NAMED_VALUES], len(names)
 
 
 def _side(text: str | None, location: str) -> str:
@@ -164,6 +169,9 @@ def describe_schema_change(delta: StructuralDelta) -> SchemaChange | None:
     location = _text(delta.metadata.get("location"))
     old, new = _side(delta.old, location), _side(delta.new, location)
     enum = _enum_sides(old, new) if delta.kind == "schema_enum_change" else ((), 0, (), 0)
+    if "gained" in delta.metadata:
+        # Values withheld from both sides read alike there, and the delta tells them apart.
+        enum = (*_names(delta.metadata["gained"]), *_names(delta.metadata.get("lost")))
     gained, gained_total, lost, lost_total = enum
     now_required, now_required_total = _names(delta.metadata.get("became_required"))
     now_optional, now_optional_total = _names(delta.metadata.get("became_optional"))
@@ -176,6 +184,7 @@ def describe_schema_change(delta: StructuralDelta) -> SchemaChange | None:
         pointer=_text(delta.metadata.get("pointer")),
         old=old,
         new=new,
+        cut=any(len(side or "") >= MAX_SHOWN_CHARS for side in (delta.old, delta.new)),
         gained=gained,
         lost=lost,
         gained_total=gained_total,
@@ -287,19 +296,25 @@ class _Found:
             "reference is compared as text and never resolved"
         )
 
+    @property
+    def apart(self) -> str:
+        """Where two sides that read alike differ, which no quote of them says, or empty for two
+        that read apart. Each is shown redacted, and only so far (`deltas.MAX_SHOWN_CHARS`)."""
+        if self.change.old != self.change.new:
+            return ""
+        if REDACTED not in self.change.new:
+            return "only past the part shown"
+        past = " or past the part shown" if self.change.cut else ""
+        return f"only in what is redacted{past}"
+
     def reads(self, what: str, *, plural: bool = False) -> str:
         """`what` now reads one value where it read another, without naming the subject, for a
         Given that has named it already."""
         old, new = quote_pair(self.change.old, self.change.new)
         reads, it = ("read", "they") if plural else ("reads", "it")
         if self.change.old and self.change.new:
-            if self.change.old == self.change.new:
-                # Each side is shown only so far, and the two differ past it: quoted around
-                # where they differ, both would read the same (`deltas.MAX_SHOWN_CHARS`).
-                return (
-                    f"{what} {reads} {new}, which differs from what {it} read only past the "
-                    "part shown"
-                )
+            if self.apart:
+                return f"{what} {reads} {new}, which differs from what {it} read {self.apart}"
             return f"{what} now {reads} {new} where {it} read {old}"
         if self.change.new:
             return f"{what} {reads} {new}, where there was none"
@@ -335,6 +350,19 @@ class _Found:
         )
 
 
+def _redacted(text: str) -> bool:
+    """Whether a value is shown as the mark alone, which is no value for a test to send."""
+    return text.strip('"') == REDACTED
+
+
+def _valued(values: Sequence[str], total: int, how: str) -> str:
+    """The values an `enum` gained or lost, quoted, or how many there are where none can be."""
+    told = [value for value in values if not _redacted(value)]
+    if told:
+        return quotes(told, total)
+    return f"the redacted value it {how}" if total == 1 else f"the {total} redacted values it {how}"
+
+
 def _enum_scenarios(found: _Found) -> tuple[Scenario, ...]:
     """The values a field takes, which the delta holds on both sides: a test sends or reads one
     the enumeration lost, and one it gained."""
@@ -356,7 +384,7 @@ def _enum_scenarios(found: _Found) -> tuple[Scenario, ...]:
         )
     scenarios: list[Scenario] = []
     if change.lost:
-        lost = quotes(change.lost, change.lost_total)
+        lost = _valued(change.lost, change.lost_total, "lost")
         scenarios.append(
             found.scenario(
                 ObligationType.NEGATIVE,
@@ -370,7 +398,7 @@ def _enum_scenarios(found: _Found) -> tuple[Scenario, ...]:
             )
         )
     if change.gained:
-        gained = quotes(change.gained, change.gained_total)
+        gained = _valued(change.gained, change.gained_total, "gained")
         scenarios.append(
             found.scenario(
                 ObligationType.POSITIVE,
@@ -538,6 +566,11 @@ def _pattern_scenarios(found: _Found) -> tuple[Scenario, ...]:
 def _default_scenarios(found: _Found) -> tuple[Scenario, ...]:
     """What a request that omits the field gets, and the former default passed explicitly."""
     old, new = quote_pair(found.change.old, found.change.new)
+    current, former = f"the default {new}", f"the former default {old}"
+    if found.apart or _redacted(found.change.new):
+        new = current = "the new default"
+    if found.apart or _redacted(found.change.old):
+        old = former = "the former default"
     told = found.changed(f"the default of {found.field}")
     omitted = found.scenario(
         ObligationType.REGRESSION,
@@ -545,7 +578,7 @@ def _default_scenarios(found: _Found) -> tuple[Scenario, ...]:
         told,
         f"{found.carrier} omits {found.field}",
         found.asserted(
-            f"the outcome is the one the default {new} gives, not {old}",
+            f"the outcome is the one {current} gives, not {old}",
             f"the client reads {new} where the schema promised {old}",
         ),
     )
@@ -553,7 +586,7 @@ def _default_scenarios(found: _Found) -> tuple[Scenario, ...]:
         return (omitted,)
     explicit = found.scenario(
         ObligationType.POSITIVE,
-        f"Verify {found.subject} with {found.field} as the former default {old}",
+        f"Verify {found.subject} with {found.field} as {former}",
         told,
         f"{found.carrier} carries {found.field} as {old}, what omitting it gave before",
         "The outcome is the one the former default gave, asserted independently of the default",
@@ -895,7 +928,9 @@ def _security_scenario(found: _Found) -> tuple[Scenario, ...]:
         found.scenario(
             ObligationType.NEGATIVE,
             f"Verify who {found.subject} now admits and who it denies",
-            f"In {found.subject}, {found.place} now requires {new} where it required {old}",
+            found.changed(f"what {found.place} requires")
+            if found.apart
+            else f"In {found.subject}, {found.place} now requires {new} where it required {old}",
             f"a request to {found.subject} carries the former credentials, and another none"
             if found.named
             else "a request carries the former credentials, and another none",
@@ -911,7 +946,10 @@ def _server_scenario(found: _Found) -> tuple[Scenario, ...]:
         found.scenario(
             ObligationType.REGRESSION,
             f"Verify clients of {found.subject} reach the API at {new}",
-            f"In {found.subject}, where the API is served from now reads {new} where it read {old}",
+            found.changed("where the API is served from")
+            if found.apart
+            else f"In {found.subject}, where the API is served from now reads {new} where it read "
+            f"{old}",
             "a client built from the document calls an operation",
             "It reaches the API at the new address, and a client built for the former one is "
             "migrated deliberately",

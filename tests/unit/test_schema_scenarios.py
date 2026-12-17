@@ -828,3 +828,165 @@ def test_an_enum_that_only_gained_a_value_asks_for_the_request_that_carries_it()
     assert (
         scenario.relevance == CATEGORY_PROFILES[BehaviorCategory.VALIDATION].scenarios[0].relevance
     )
+
+
+def _password(keyword: str) -> str:
+    """A request body whose `password` has this keyword."""
+    return post(f"type: object\nproperties:\n  password: {{type: string, {keyword}}}")
+
+
+def _told(scenarios: tuple[Scenario, ...]) -> list[str]:
+    return [
+        " / ".join((item.title, item.given, item.when, item.then, item.type.value))
+        for item in scenarios
+    ]
+
+
+ONLY_REDACTED = "which differs from what it read only in what is redacted"
+
+
+def test_a_secret_default_that_changes_keeps_both_its_obligations() -> None:
+    """Both sides read alike, so no quote tells the one from the other: the words do."""
+    omitted, explicit = _scenarios(
+        _password("default: purple tiger"), _password("default: orange falcon")
+    )
+    given = f'In `POST /orders`, the default of `password` reads `"[REDACTED]"`, {ONLY_REDACTED}'
+    assert omitted.title == "Verify what `POST /orders` does when `password` is omitted"
+    assert omitted.given == explicit.given == given
+    assert omitted.then == "The outcome is the one the new default gives, not the former default"
+    assert explicit.title == "Verify `POST /orders` with `password` as the former default"
+    assert explicit.when == (
+        "A request to `POST /orders` carries `password` as the former default, what omitting it "
+        "gave before"
+    )
+
+
+def test_a_secret_default_that_comes_or_goes_is_told_by_its_side() -> None:
+    (gained,) = _scenarios(_password("minLength: 8"), _password("minLength: 8, default: falcon"))
+    assert gained.given.endswith('reads `"[REDACTED]"`, where there was none')
+    assert gained.then == "The outcome is the one the new default gives, not `∅`"
+    omitted, explicit = _scenarios(
+        _password("minLength: 8, default: falcon"), _password("minLength: 8")
+    )
+    assert omitted.then == "The outcome is the one the default `∅` gives, not the former default"
+    assert explicit.title == "Verify `POST /orders` with `password` as the former default"
+
+
+def test_a_default_that_holds_a_secret_is_quoted_without_it() -> None:
+    """Told apart by what it shows beside the secret, and by the words where that reads alike."""
+    login = (
+        "type: object\nproperties:\n  login: {{type: object, default: {{by: {}, password: {}}}}}"
+    )
+    tiger, owl, falcon = (
+        post(login.format(*given)) for given in (("me", "tiger"), ("me", "owl"), ("you", "falcon"))
+    )
+    (omitted, explicit), (alike, _) = _scenarios(owl, falcon), _scenarios(tiger, owl)
+    assert omitted.then == (
+        'The outcome is the one the default `{"by": "you", "password": [REDACTED]}` gives, not '
+        '`{"by": "me", "password": [REDACTED]}`'
+    )
+    assert explicit.title.endswith('as the former default `{"by": "me", "password": [REDACTED]}`')
+    assert alike.then == "The outcome is the one the new default gives, not the former default"
+
+
+def test_a_secret_default_in_a_response_is_not_quoted_to_its_client() -> None:
+    schema = "type: object\nproperties:\n  access_token: {{type: string, default: {}}}"
+    omitted, _ = _scenarios(returning(schema.format("tiger")), returning(schema.format("falcon")))
+    assert omitted.then == (
+        "The client reads the new default where the schema promised the former default"
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        (
+            "[purple]",
+            "[purple, orange, falcon]",
+            ["now accepts the 2 redacted values it gained"],
+        ),
+        (
+            "[purple, tiger, owl]",
+            "[orange]",
+            [
+                "no longer accepts the 3 redacted values it lost",
+                "now accepts the redacted value it gained",
+            ],
+        ),
+        # What tells nothing is named as it was, and the secrets beside it are counted.
+        ("[purple, null]", "[purple]", ["no longer accepts `null`"]),
+        ("[purple]", "[purple, null, orange, falcon]", ["now accepts `null` and 2 more"]),
+        ("[a]", "[a, b, c, d, e, f, g, h, i, j, null]", ["now accepts `null` and 9 more"]),
+    ],
+    ids=["gained", "both", "null", "null and others", "many others and null"],
+)
+def test_the_values_a_secret_enum_gains_and_loses_are_counted(
+    old: str, new: str, said: list[str]
+) -> None:
+    """Values withheld from both sides read alike, so the delta tells which each side lacks."""
+    scenarios = _scenarios(_password(f"enum: {old}"), _password(f"enum: {new}"))
+    for scenario, words in zip(scenarios, said, strict=True):
+        assert scenario.title == f"Verify `POST /orders` {words} at `password`"
+        assert scenario.given.startswith(f"In `POST /orders`, `password` {words}: its `enum`")
+        assert scenario.when.startswith("A request to `POST /orders` carries `password` as ")
+    assert not any(
+        word in told
+        for told in _told(scenarios)
+        for word in ("purple", "tiger", "owl", "orange", "falcon")
+    )
+
+
+def test_a_secret_enum_whose_lists_read_alike_says_where_they_differ() -> None:
+    lost, gained = _scenarios(_password("enum: [purple]"), _password("enum: [orange]"))
+    assert lost.type.value == "negative" and gained.type.value == "positive"
+    assert lost.given.endswith(f': its `enum` reads `["[REDACTED]"]`, {ONLY_REDACTED}')
+
+
+@pytest.mark.parametrize("length", [6, 60, 600])
+def test_a_secret_s_length_chooses_no_obligation(length: int) -> None:
+    """A list too long to be shown is not read for its values, so how the obligations of one are
+    written would tell whether its secrets fit."""
+    secrets = [f"{index:0>{length}}" for index in range(6)]
+    old, new = (
+        _password(f"enum: {str(secrets[first : first + 4]).replace(chr(39), chr(34))}")
+        for first in (0, 2)
+    )
+    lost, gained = _scenarios(old, new)
+    assert "no longer accepts the 2 redacted values it lost" in lost.title
+    assert "now accepts the 2 redacted values it gained" in gained.title
+
+
+def test_a_secret_enum_of_more_values_than_fit_stands_for_them() -> None:
+    values = ", ".join(f'"key {index}"' for index in range(101))
+    scenario = _only(_password(f'enum: ["old", {values}]'), _password(f'enum: ["new", {values}]'))
+    assert scenario.title == "Verify the values `POST /orders` accepts at `password`"
+    assert scenario.given.endswith("only in what is redacted or past the part shown")
+
+
+def test_a_secret_constant_that_changes_is_still_a_finding() -> None:
+    scenario = _scenarios(_password("const: purple tiger"), _password("const: orange falcon"))[0]
+    assert scenario.given == (
+        "In `POST /orders`, the `const` of `request body application/json: password` reads "
+        f'`"[REDACTED]"`, {ONLY_REDACTED}, and no rule names what it changes'
+    )
+
+
+def test_a_server_or_a_scheme_that_reads_alike_is_not_said_to_be_another() -> None:
+    """The patterns redact a credential in an address or in a scheme's words on both sides."""
+    servers = 'servers: [{{url: "https://shop:{}@api.shop.example"}}]\npaths: {{}}'
+    scenario = _only(
+        API.format(body=servers.format("tiger")), API.format(body=servers.format("falcon"))
+    )
+    assert scenario.given.startswith("In `openapi.yaml`, where the API is served from reads `")
+    assert scenario.given.endswith(ONLY_REDACTED)
+    schemes = (
+        'components: {{securitySchemes: {{key: {{type: http, description: "api_key={}"}}}}}}\n'
+        "paths: {{}}"
+    )
+    scenario = _only(
+        API.format(body=schemes.format("tiger")), API.format(body=schemes.format("falcon"))
+    )
+    assert scenario.given.startswith(
+        "In `openapi.yaml`, what `security scheme key` requires reads `"
+    )
+    assert scenario.given.endswith(ONLY_REDACTED)
