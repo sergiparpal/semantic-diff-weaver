@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..models import LineRange
+from .withheld import Span
 
 # A condition on the path to an exit of a callable, as a word and a test (see
 # `extract.function_exits`), and an exit: its kind, its value as code, and the conditions on the
@@ -251,6 +252,9 @@ class SymbolSnapshot:
     reads: frozenset[str] = frozenset()
     # A module's whole file: each name an import anywhere in it binds, to what those imports import.
     imported: dict[str, frozenset[str]] = field(default_factory=dict)
+    # A module's whole file: where each literal stands that its code gives a sensitive name, or
+    # compares with one (see `withheld.withhold`).
+    withheld: tuple[Span, ...] = ()
     # A module's or a class's fingerprint without what only a type checker reads: annotations that
     # run nothing, and a module's type variables (see `extract.without_typing`). None for any other
     # symbol, or a class whose annotations may make fields, never read as typing alone.
@@ -394,6 +398,9 @@ class AstAnalysis:
     failed_files: int
     changed_symbols: int
     resource_limited_files: int = 0
+    # By the path of each file read, where the literals stand in its head-side text that are to be
+    # withheld from a line of it quoted by itself (see `withheld.redacted_source`).
+    withheld: dict[str, tuple[Span, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

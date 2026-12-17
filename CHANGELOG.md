@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Security:** a secret that the analysis quotes apart from its name is redacted too. Redaction
+  tells a secret by the name beside it in the same text, and the analysis takes code apart, so four
+  forms reached the brief, the JSON, and a model's input: a sensitive parameter's default that
+  changed beside another, which the obligations quote; the call within what a keyword is given, the
+  `Secret('…')` of `open(password=Secret('…'))`, which the evidence also lists by itself; the value
+  of two targets, as in `client.password = client.saved = '…'`; and a changed line, or one no test
+  ran, whose name is on another. The syntax tree holds each literal and its name together, so it is
+  found there, before anything is quoted, and so are those within a longer value, as in
+  `password = salt + '…'` or `password in ('…', '…')`. With a marker in every such literal of 593
+  real files and five changes of each, the brief of 723 of 2,940 analyses showed one, and now none
+  does. A parser's `token = state.push('…')` loses its literal too.
+- **Findings:** a sensitive default that is all that changed is a finding now, where there was none,
+  since both sides read alike once redacted. Its obligations say that the new default "differs from
+  its former one only in what is redacted", and ask for a call that omits the parameter and one that
+  passes the former default. Neither value is shown, nor a digest of it, which a guess could be
+  checked against. Two calls or lines that read alike are told apart in the same words. No other
+  finding or obligation comes or goes, or changes its words, on the last 60 commits here and the 210
+  benchmark cases, where 3 analyses show less in one evidence text each. `docs/decisions.md` records
+  the measurements and what stays shown. No error code, evidence ID, or schema changes.
 - **Findings:** a module of up to 100,000 syntax-tree nodes is read, twice the previous limit. A
   larger one gives a single finding, that it was not read, and calls into it are not followed.
   burgess's `server.py` crossed the old limit on 2026-12-02, and its 23 commits since then go from

@@ -23,6 +23,7 @@ from semantic_diff_weaver.ast_diff import analyze as analyze_module
 from semantic_diff_weaver.ast_diff.analyze import attach_reached_steps
 from semantic_diff_weaver.ast_diff.extract import extract_symbols
 from semantic_diff_weaver.ast_diff.limits import AstBudget
+from semantic_diff_weaver.ast_diff.withheld import redacted_source, withhold
 from semantic_diff_weaver.call_graph import CUT_SHORT, CallGraph
 from semantic_diff_weaver.service import analyze
 from semantic_diff_weaver.source import SourceHunk, SourceRevisionPair
@@ -88,6 +89,35 @@ def test_the_time_budget_holds_inside_one_module(source: str) -> None:
     ]
     assert "exceeded an immutable AST safety budget" in result.warnings[0]
     assert elapsed < 10.0
+
+
+# Every `'a'` is given a sensitive name, by as much code as the size budgets admit.
+SENSITIVE = {
+    "targets": "password = " * WIDE + "'a'\n",
+    "targets-of-many-items": f"({'password, ' * 200}) = " * (WIDE // 200)
+    + "("
+    + "'a', " * 200
+    + ")\n",
+    "a-loop-over-nested-items": f"for {'(' * 60}password{', b)' * 60} in (\n"
+    + f"{'(' * 60}'a'{', 1)' * 60},\n" * (WIDE // 120)
+    + "): c\n",
+    "a-line": "password='a';" * (WIDE // 2) + "\n",
+    "a-string-of-lines": 'password = """' + "'a'\n" * 200_000 + '"""\n',
+}
+
+
+@pytest.mark.no_cover
+@pytest.mark.parametrize(
+    "source", [pytest.param(text, id=name) for name, text in SENSITIVE.items()]
+)
+def test_what_sensitive_names_are_given_is_found_in_time_linear_in_the_code(source: str) -> None:
+    """The deadline is not checked while a module is searched for it, nor while its lines are
+    written without it."""
+    tree = ast.parse(source)
+    started = time.perf_counter()
+    shown = redacted_source(source, withhold(tree, source))
+    assert time.perf_counter() - started < 10.0
+    assert "'a'" not in shown and "[REDACTED]" in shown
 
 
 def test_a_chain_of_assignments_in_reverse_is_followed_in_one_walk() -> None:

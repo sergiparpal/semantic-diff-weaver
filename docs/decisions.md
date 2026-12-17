@@ -666,6 +666,108 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A secret quoted apart from its name is withheld where the code is read (2026-12-17)
+
+Redaction tells a secret by the name beside it in the same text, as "A literal beside a sensitive
+name is redacted whole" (2026-12-16) records, and the analysis takes code apart. Four forms that
+entry left shown were each followed from a commit to the brief, the JSON, and what a model is sent:
+
+- a parameter's default that changed beside another change: "`password` is omitted, so its new
+  default `'…'` applies";
+- the call within what a keyword is given, the `Secret('…')` of `open(password=Secret('…'))`, which
+  the evidence also lists by itself;
+- the value of two targets: `client.password = client.saved = '…'` is written
+  `client.password, client.saved = '…'`;
+- a changed line whose name is on another, as under `if password == (`.
+
+No pattern can tell what such a literal is. The syntax tree holds it and its name together, so
+`ast_diff/withheld.py` finds it there, before any text is written from the tree. The fourth form
+is closed as well: it costs nothing more, since the same search says where each literal stands.
+
+- **What is withheld** is each literal that a sensitive name is given or compared with. A name is
+  given what is assigned to it, alone, beside other targets, or unpacked; a parameter, its default;
+  a keyword or a key, its value; and a loop's variable, each item written out for it. It is compared
+  by `==` or `!=`, in either order, with the items that `in` looks for it in, and with a `case`. The
+  patterns say what a sensitive name is, so `token_type` is none here either. A string needs a
+  letter or a digit, and a number goes only where it is all that the name of a secret itself is
+  given: `password=90210`, not `token_limit=4096`.
+- **A longer value may hold several literals**, as `salt + '…'` and `Secret('…', '…')` do. All of
+  them go, but for those that the code says are something else. Counted in the 7,361 production
+  files of the benchmark's 35 repositories, the standard library, and the installed packages:
+
+  | Stays as it is written | Literals | Projects |
+  | --- | --- | --- |
+  | The key a call looks up, `get('password')` | 156 | 31 |
+  | What a keyword or a key of another name holds, `algorithm='HS256'` | 73 | 14 |
+  | A charset, `encode('utf-8')` | 43 | 16 |
+  | A regular expression, `re.compile('…')` | 5 | 5 |
+
+  So does the name of an environment variable in capitals, `env('DB_PASSWORD')`, as an application's
+  settings write it: here only the tests of one project do. A keyword whose name says nothing of
+  what it holds, such as `default` or `value`, is no nearer name: `password=Field(default='…')`
+  shows none.
+- **Nothing is compared otherwise.** The literals are marked in the tree and stay in it, so the
+  fingerprints and the words that choose a category are those of the code. Each text that lacks one
+  keeps the text it was compared as (`Withheld.compared`), which nothing shows: a call given another
+  secret is still another call. On the last 60 commits here and the 210 benchmark cases, no finding
+  or obligation comes or goes, or changes its words, and 3 of the 270 analyses show less, in one
+  evidence text each: the lists of secret files' names in this repository's own `path_policy.py`,
+  which two of the commits change, and werkzeug's `_token_chars = frozenset('…')`. Of the 1,823,999
+  texts that extraction records of 595 real files with such a literal, 3,136 show less, none shows
+  more, and each is compared as it was.
+- **A sensitive default that changes alone is a finding now.** Both sides read alike once redacted,
+  and the signature was compared as it is shown, so nothing said that a caller who omits the
+  parameter gets another value. It is a changed default like any other, and its obligations say that
+  it "differs from its former one only in what is redacted". They tell neither value, and give no
+  digest of one, since a guess could be checked against it. Two calls that read alike, and two
+  lines, are told apart in the same words.
+- **What it costs.** A literal that is no secret goes too, as with the patterns. What is withheld,
+  by where it stands in what the name is given: the literals of the files that the commits and the
+  development cases change, each once a file, and those of the same 7,361 production files and of
+  2,622 of tests.
+
+  | Where the literal stands | 60 commits | 180 cases | Production | Tests |
+  | --- | --- | --- | --- | --- |
+  | It is all that the name is given | 8 | 217 | 204 | 2,250 |
+  | Within a call, `Secret('…')` | 0 | 48 | 310 | 585 |
+  | Within a collection | 40 | 43 | 162 | 332 |
+  | Within an operation, an f-string, or a condition | 9 | 18 | 48 | 222 |
+
+  Most of those in production code are a parser's, as in `token = state.push('…')`, the name of a
+  kind of token, or a path. Some twenty are sample credentials, such as kombu's
+  `'password': 'guest'`. A list whose name goes on after the word is withheld too, since Django's
+  `SECRET_KEY_FALLBACKS` holds real secrets, and this repository's own `SECRET_SUFFIXES` goes with
+  it.
+- **What stays shown**, beside what the entry of 2026-12-16 lists:
+  - `'…' in password`, `password.startswith('…')`, and `password.strip() == '…'`: the literal is a
+    part of the secret, or is compared with what a method made of it.
+  - what a name is given, or compared with, by a call: `setattr(user, 'password', '…')`,
+    `add_argument('--password', default='…')`, `compare_digest(token, '…')`, and the
+    `enumerate(['…'])` that a loop reads; what a function of such a name returns; and the items of a
+    pair that is compared, `(user, password) == ('admin', '…')`. None of the production files above
+    has a secret there, and those of tests have some seventy.
+  - the first string a lookup is given, whatever it is, and `API_KEY = {'prod': '…'}`, whose key
+    names something else.
+  - a negative number, one within a call, and one a name is compared with.
+  - the fields of a class or a mapping that a `case` matches.
+  - on the side of a change before a name became sensitive, what the old name is assigned:
+    `self.key = '…'` beside `self.token = '…'`. A call that both sides make is withheld from both.
+  - a name spelled with escapes or with compatibility characters, as `config['p\x61ssword']`.
+- **What holds it.** A marker was put in each withheld literal of 593 real files, and five changes
+  of each were analyzed: every marker becomes another, the file is added, or removed, every function
+  changes around its markers, and every marker changes in the file's own layout under a coverage
+  report that ran no line. Of 2,940 analyses, the brief of 723 showed a marker before, and none
+  shows one now, in the JSON or a model's input either. `tests/unit/test_withheld.py` and
+  `tests/security/test_secret_literals.py` hold each form, and breaking any one of 127
+  pieces of the code that does this fails a test. The second makes each change twice, the other
+  time with secrets of other lengths, and all that is shown must be the same, but for the ids of
+  the analysis and the commits: so nothing tells a digest, or a length, to check a guess against.
+- **Time.** A file without a sensitive word is not searched. In another, only the code on a line
+  that has one is, with what that code gives a sensitive name, whatever line it is on, as the rows
+  under `for user, password in (` are. With every token on a line of its own, in each of those 593
+  files, it finds what a search of the whole tree does. On every 23rd of the files above it takes
+  1.8% of the time that extraction does.
+
 ## A module of up to 100,000 nodes is read (2026-12-17)
 
 A module over 50,000 syntax-tree nodes was left unread: the analysis gave one finding that said so,
@@ -1049,8 +1151,8 @@ was followed from a commit to the brief, the JSON, and what a model is sent.
   expressions, and oauthlib's `headers['Authorization'] = '<SANITIZED>'`. The analysis compares some
   values as they are shown, so where the literal is all that changed, both sides read alike. A
   comparison's finding is then an unknown change of the body, as that of `open({'password': '…'})`
-  already was. A default that changes alone gets no finding, as before, and now neither does one
-  with an apostrophe, whose end had told the two apart.
+  already was. A default that changed alone got no finding, as before, and neither did one with an
+  apostrophe, whose end had told the two apart; each has one since 2026-12-17.
 - **What stays shown**, judged on the same files:
   - `'…' == password`: none of 136,897 comparisons is written so, and it needs a pattern of its own,
     which every text would pay for.
@@ -1062,16 +1164,14 @@ was followed from a commit to the brief, the JSON, and what a model is sent.
   - a private key right after `authorization:` or `bearer`, in text such as a README's. The
     patterns for those two read first and take its first word, as they did, so its other lines
     are shown. In Python code it is one string, redacted whole.
-  - a literal further from the name: `os.getenv('PASSWORD', '…')`, `password in ('…', '…')`,
-    `password.strip() == '…'`, `password = salt + '…'`, `user, password = 'admin', '…'`. So is the
-    piece that `password += '…'` adds, in one production statement, and the second of the two
-    strings in `password == '…' '…'`, which no file has on one line.
-  - a literal that the analysis quotes without the name. Evidence lists the call within
-    `open(password=SecretStr('…'))` by itself, and writes the targets of
-    `x.password = x.saved = '…'` as `x.password, x.saved`. An obligation may quote the lines that
-    changed one by one, with the name on another, and one on a default that changed says "`password`
-    is omitted, so its new default `'…'` applies". No pattern can tell what such a literal is. The
-    extraction that records it knows the name, so the fix belongs there.
+  - a literal further from the name: `os.getenv('PASSWORD', '…')`, `password.strip() == '…'`, and
+    in text that is no Python code, such as a README's, `password in ('…', '…')`,
+    `password = salt + '…'`, `user, password = 'admin', '…'`, the piece that `password += '…'` adds,
+    and the second of the two strings in `password == '…' '…'`.
+  - a literal that the analysis quoted without the name, such as the call within
+    `open(password=SecretStr('…'))`, which evidence lists by itself. No pattern can tell what it is.
+    "A secret quoted apart from its name is withheld where the code is read" (2026-12-17) closes
+    these, and the last five above in Python code.
 - **What holds it.** A value is also read as it was through 0.35.2, and what either reading takes is
   redacted. So nothing that was redacted is shown but those signs, whatever the text holds: not in
   the texts of those analyses, in the 34,211 statements of those files with a sensitive word, or in
