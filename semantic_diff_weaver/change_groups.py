@@ -25,7 +25,8 @@ Variable = tuple[str, str]
 # and each variable counted with its path and `ENTRY_CHARS` for what is written around them. A group
 # names what its entry points reach, so one finding is written again for each: sixty functions that
 # reach ten variables, with names of 400,000 characters, made a result of 240 megabytes. The largest
-# groups of 141 real changes take 90,000.
+# groups of 141 changes, 51 that a script made in 17 large projects and 90 commits of this
+# repository, take 90,000.
 MAX_GROUPED_CHARS = 10_000_000
 ENTRY_CHARS = 20
 
