@@ -101,6 +101,8 @@ SENSITIVE = {
     + "): c\n",
     "a-line": "password='a';" * (WIDE // 2) + "\n",
     "a-string-of-lines": 'password = """' + "'a'\n" * 200_000 + '"""\n',
+    "a-lookup-of-many-names": "get(" + "'password', 'a', " * (WIDE // 2) + ")\n",
+    "a-lookup-after-another": "b = " + "get('password') or 'a' or " * (WIDE // 4) + "c\n",
 }
 
 

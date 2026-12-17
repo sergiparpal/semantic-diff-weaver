@@ -109,6 +109,10 @@ HOSTILE = {
         "password='" + r"\'" * (LENGTH // 2),
         "password=[REDACTED]",
     ),
+    "a string of the other quotes that never closes": (
+        "password='" + '"' * LENGTH,
+        "password=[REDACTED]",
+    ),
     "a triple-quoted string of quotes that never closes": (
         "password='''" + "a'" * (LENGTH // 2),
         "password=[REDACTED]",
@@ -126,6 +130,46 @@ HOSTILE = {
         "password: [REDACTED]]" + "[]" * (LENGTH // 2 - 1),
     ),
     "an annotation of many types": (f"password: a{UNION}", f"password: [REDACTED]{UNION}"),
+    "a lookup within a lookup, over and over": ("get(" * (LENGTH // 4), "get(" * (LENGTH // 4)),
+    "a lookup of a long name": (f"get('{PASS}id', 'hunter2')", f"get('{PASS}id', [REDACTED])"),
+    "a lookup, then blanks": (f"get('token'{BLANKS}", f"get('token'{BLANKS}"),
+    "a lookup and what it gives, over and over": (
+        "get('token','a')" * (LENGTH // 16),
+        "get('token',[REDACTED])" * (LENGTH // 16),
+    ),
+    "a lookup and what is looked for, over and over": (
+        "get('token')or'a' in " * (LENGTH // 21),
+        "get('token')or'a' in " * (LENGTH // 21),
+    ),
+    "a lookup of escaped quotes": (
+        "get('" + "\\'" * (LENGTH // 2) + "', 'token', 'hunter2')",
+        "get('" + "\\'" * (LENGTH // 2) + "', 'token', [REDACTED])",
+    ),
+    "an escaped quote after a call's bracket, over and over": (
+        '(\\"' * (LENGTH // 3),
+        '(\\"' * (LENGTH // 3),
+    ),
+    "an escaped quote after a call's argument, over and over": (
+        "('a'\\\"" * (LENGTH // 6),
+        "('a'\\\"" * (LENGTH // 6),
+    ),
+    "a call of many sensitive names": (
+        "f(" + "'token'," * (LENGTH // 8),
+        "f(" + "'token'," * (LENGTH // 8),
+    ),
+    # Were a string here read as a value is, it could end at the quotes of any after it.
+    "triple-quoted strings before the name of a lookup, over and over": (
+        "get('''a''', " * (LENGTH // 13) + "'token', 'hunter2')",
+        "get('''a''', " * (LENGTH // 13) + "'token', [REDACTED])",
+    ),
+    "triple quotes that the next lookup's close, over and over": (
+        "get('token', '''" * (LENGTH // 16),
+        "get('token', [REDACTED]",
+    ),
+    "calls that open with a sensitive name, then many arguments": (
+        "f('token'," * (LENGTH // 20) + "a=1," * (LENGTH // 8) + "default='hunter2')",
+        "f('token'," * (LENGTH // 20) + "a=1," * (LENGTH // 8) + "default=[REDACTED])",
+    ),
 }
 
 
@@ -133,9 +177,10 @@ HOSTILE = {
 def test_hostile_text_is_redacted_in_time_linear_in_its_length(text: str, expected: str) -> None:
     tracemalloc.start()
     try:
-        started = time.perf_counter()
+        # The processor's time: other programs on the machine make no search longer.
+        started = time.process_time()
         redacted = redact_text(text, max_chars=sys.maxsize)
-        elapsed = time.perf_counter() - started
+        elapsed = time.process_time() - started
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
@@ -262,6 +307,7 @@ def _statements() -> Iterator[str]:
             "k1.get('NAME') != VALUE",
         ),
         *("{'NAME': VALUE, 'k1': k2}", "credentials = {'NAME': VALUE, 'k1': k2}"),
+        *("k1.get('NAME', VALUE)", "k1.get('NAME') or VALUE", "k1('NAME', k2=k6, default=VALUE)"),
         *("valid_token = NAME == VALUE", "if NAME:\n    NAME = VALUE", "NAME:\n  k1: VALUE"),
     )
     values = (
@@ -288,6 +334,10 @@ def _pieces() -> Iterator[str]:
         *(" = ", ": ", " == ", " != ", " := ", "'] = ", "') == ", '": ', "=", "+", " + "),
         *("'", '"', "'''", '"""', "\\'", "\\", "b'", " ", "\n", ",", "}", "]", "(", "{", "|"),
         *(key, "bearer ", "str"),
+        *("get(", "getattr(k, ", "', '", '", "', "', default='"),
+        *("') or '", "', '') or \"", "') in "),
+        *("ghp_" + "a1" * 10, "sk-" + "b2" * 10, ".".join(("eyJ" + "c3" * 5, "d4" * 5, "e5" * 5))),
+        "x://u:p@h",
     )
     for _ in range(30_000):
         chosen = [

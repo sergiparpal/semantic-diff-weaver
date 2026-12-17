@@ -666,6 +666,119 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## What a lookup by a sensitive name falls back on is redacted (2026-12-17)
+
+"A literal beside a sensitive name is redacted whole" (2026-12-16) left a form shown that code often
+holds. For a commit that adds `KEY = os.getenv('API_KEY', 'purple-tiger-22')`, the brief gave that
+call as its evidence, and an obligation quoted it. The sensitive name is a string there and the
+secret is the next one, with a comma between them. But most commas between two strings tell nothing,
+as in `['password', 'username']` or `replace('token', 'x')`, and redacting too much hides what a
+finding rests on. So the rules were counted before one was chosen.
+
+- **What is redacted now**, where it is a string with a letter or a digit, as far as its own closing
+  quote. The name and the call stay as they are:
+  - the argument after a sensitive name in a lookup: a call to `get`, `getattr`, `getenv`,
+    `get_env`, `pop`, `set`, `setattr`, `setdefault`, or `setenv`, in any case and after any `.` or
+    `_`, as in `os.environ.get('SECRET_KEY', '…')`, `config.get('db', 'password', '…')`, or
+    `setattr(user, 'password', '…')`;
+  - what `or` gives after such a call: `os.getenv('PASSWORD') or '…'`;
+  - the `default` or the `fallback` after a sensitive name in any call:
+    `env('SECRET_KEY', default='…')`, `add_argument('--password', help='…', default='…')`.
+- **What each rule redacts that nothing had**, a rule left out being counted over those kept: of the
+  99,067 distinct texts that a finding can show in the analyses of 60 recent commits here and of the
+  210 benchmark cases; and of the statements of 105,121 files of the standard library, the installed
+  packages, the development cases' repositories, and 26 public applications, 6,164,880 in production
+  code and 4,891,949 in tests.
+
+  | Rule | Analyses | Production | Tests |
+  | --- | --- | --- | --- |
+  | The argument after the name, in a lookup | 1 | 157 | 395 |
+  | What `or` gives after a lookup | 0 | 8 | 2 |
+  | `default=` or `fallback=` after the name | 0 | 5 | 2 |
+  | Left out: the argument after the name, in any other call | 7 | 175 | 511 |
+  | Left out: the string after any other comma | 31 | 1,560 | 4,723 |
+  | Left out: the later items of a collection | 8 | 795 | 2,632 |
+  | Left out: `password in ('…', '…')` | 4 | 67 | 19 |
+  | Left out: `password or '…'` | 0 | 34 | 21 |
+  | Left out: a lookup of a `*_type` | 0 | 17 | 0 |
+
+- **Why those three.** Of the 170 literals that they redact in production code, 17 are credentials:
+  default passwords, development keys, and a whole private key in base64. The others are 75 special
+  tokens of language models, as in `getattr(config, 'pad_token', '<pad>')`, 48 names of methods,
+  headers, or fields, 13 flags, 8 placeholders, 7 durations or limits, and 2 hashes, and no text
+  tells all of those from a password.
+- **Why not the others.** A few placeholders aside, such as `changeme`, the first four tell no
+  secret, and a finding rests on what they would redact:
+  - another call gives an error its message, or an index its table:
+    `_error_response('invalid_token', 'Registration access token required')`;
+  - a comma elsewhere divides the values that code accepts:
+    `grant_type not in ('authorization_code', 'openid')`;
+  - the later items of a collection are the rest of a table: 5,746 literals in 795 statements, as
+    those of `PASSWORD_HASHERS = ['…', '…']`;
+  - what `in` looks through is a parser's words: `token in ('def', 'class')`.
+
+  In Python code the last two are withheld all the same, where the syntax tree tells what a name is
+  given or compared with: see "A secret quoted apart from its name is withheld where the code is
+  read" (2026-12-17). These counts keep them shown in other text, such as a README's.
+- **The syntax tree tells a fallback too.** The patterns need the name, the call, and the literal in
+  one text, and the analysis takes a call apart. It cuts an argument at its 100th character, and
+  what would close its string or its bracket goes with the cut, so the `default` after a long `help`
+  passed for a part of it. It ends a call it has cut with a digest of all of it, which a guess can
+  be checked against. And it quotes a changed line by itself, as `default='…',` is. So
+  `ast_diff/withheld.py` withholds the same strings, before any text is made of them, and after a
+  lookup every string of the `or`, not only the next, as in `getenv('TOKEN') or salt or '…'`. There
+  too only a string by itself is a fallback: with any expression for one, as in
+  `getenv('PASSWORD', DEFAULT or '…')`, 21 more literals of those files' production code would go,
+  and none is a secret.
+- **A long call is redacted before it is cut.** An obligation quotes a call of over 200 characters
+  from shortly before the place where its two sides first differ. It was cut there and then
+  redacted, so a secret that only the patterns tell, as in `config.get(…, 'password', '…' + salt)`,
+  showed its end, with no name left beside it.
+- **What it costs.** A literal that is no secret goes too. In those analyses the one text is
+  `data.get('token_endpoint_auth_method', 'client_secret_basic')`, in two changes of
+  django-oauth-toolkit. No finding quotes it, so all 270 analyses are the same, and so is what a
+  model is sent. Where the fallback is all that changed, both sides of a value returned, assigned,
+  or tested read alike, as those of `return password == '…'` did. So only the call is reported, or
+  after an `or`, whose literal is no call's, a change "in a way no rule names". In 150 such changes,
+  five forms in thirty places, the brief had shown both secrets. Each still gives a finding, which
+  says that its two sides differ only in what is redacted.
+- **What stays shown**, besides the forms of that entry:
+  - in text that is no Python code, a literal whose place tells what it is, and not the text beside
+    it. Production code has 9 as in `password: str = Field(default='…')`, 5 of them default
+    passwords or keys, and 34 after a name and an `or`, 3 of them default passwords, as in
+    `connect(password=config.password or '…')`. The tree withholds all of those 8, since a sensitive
+    name is given each, but not `client.open(config.password or '…')`;
+  - a `default` whose name is given by keyword, as in `option(name='password', default='…')`, since
+    a `name` is as often a field's: 6 of those, one a default password;
+  - a fallback whose name is no such string: `getenv('PGPASSWORD', '…')`, where the sensitive word
+    is no word of its own, and `config.get(PASSWORD, '…')`, where a constant holds it. In production
+    code 67 lookups have a string after a sensitive variable, most of them as in
+    `getattr(token, 'claims', None)`, and none falls back on a secret.
+- **What holds it.** The patterns only add what a lookup gives to what they took before, so they
+  show nothing that was redacted: not in 10 million texts of random pieces, of which 6.3 million
+  held something to redact, nor in a million more redacted twice, as a README is. Of 300,000 random
+  calls with a marker in each literal, the texts of 177,242 showed one that a sensitive name is
+  given or that a lookup by it falls back on, and now none does. A marker also took the place of the
+  432 fallbacks in 202 of the files above that were still shown, and five changes of each file were
+  analyzed, as for the syntax tree's literals. Of 990 analyses, 596 showed a marker, in the brief,
+  the JSON, or a model's input, and now none does. `tests/security/test_secret_literals.py` follows
+  each form from a commit, twice, with secrets of other lengths, and all that is shown must be the
+  same. `tests/unit/test_path_policy.py` and `tests/unit/test_withheld.py` hold each form of the
+  rule, and `tests/security/test_redaction_inputs.py` a smaller comparison with the patterns through
+  0.35.2. Breaking any one of 86 pieces of the new code fails a test.
+- **One thing is shown again.** A fallback that itself holds a label, as `'…?token='` does, hid what
+  came after it in the call, by accident, and no longer does once it is withheld itself. Of those
+  random calls, made with such words, 3% show a piece more, none of it given to a sensitive name.
+  None of the 8.2 million calls of the files above does, nor any of the 714,639 texts that
+  extraction records of those 202 files.
+- **Time and memory.** The time still grows as the text does, up to 800,000 characters. Whatever a
+  pattern repeats can be read in one way only. With a backslash allowed between two arguments, or
+  more than nine strings before a name, a search would take time that grows with the square of the
+  text, and the tests hold a text for each. Over the texts of those analyses redaction takes 13% to
+  18% more instructions, about 0.2 s on the 3.1 million characters of the 60 commits here, and the
+  extraction of those 202 files 1% more. Seven Python versions from 3.11.1 to 3.14.6 redact 347,135
+  texts alike.
+
 ## The time budgets count processor time (2026-12-17)
 
 The AST stage had 10 seconds, and the call graph 5 to read its modules, by the clock, which also
@@ -796,11 +909,12 @@ is closed as well: it costs nothing more, since the same search says where each 
 - **What stays shown**, beside what the entry of 2026-12-16 lists:
   - `'…' in password`, `password.startswith('…')`, and `password.strip() == '…'`: the literal is a
     part of the secret, or is compared with what a method made of it.
-  - what a name is given, or compared with, by a call: `setattr(user, 'password', '…')`,
-    `add_argument('--password', default='…')`, `compare_digest(token, '…')`, and the
+  - what a name is given, or compared with, by a call: `compare_digest(token, '…')` and the
     `enumerate(['…'])` that a loop reads; what a function of such a name returns; and the items of a
     pair that is compared, `(user, password) == ('admin', '…')`. None of the production files above
-    has a secret there, and those of tests have some seventy.
+    has a secret there, and those of tests have some seventy, among them two forms that are redacted
+    since "What a lookup by a sensitive name falls back on is redacted" (2026-12-17):
+    `setattr(user, 'password', '…')` and `add_argument('--password', default='…')`.
   - the first string a lookup is given, whatever it is, and `API_KEY = {'prod': '…'}`, whose key
     names something else.
   - a negative number, one within a call, and one a name is compared with.
@@ -1220,10 +1334,11 @@ was followed from a commit to the brief, the JSON, and what a model is sent.
   - a private key right after `authorization:` or `bearer`, in text such as a README's. The
     patterns for those two read first and take its first word, as they did, so its other lines
     are shown. In Python code it is one string, redacted whole.
-  - a literal further from the name: `os.getenv('PASSWORD', '…')`, `password.strip() == '…'`, and
-    in text that is no Python code, such as a README's, `password in ('…', '…')`,
-    `password = salt + '…'`, `user, password = 'admin', '…'`, the piece that `password += '…'` adds,
-    and the second of the two strings in `password == '…' '…'`.
+  - a literal further from the name: `password.strip() == '…'`; `os.getenv('PASSWORD', '…')`, until
+    "What a lookup by a sensitive name falls back on is redacted" (2026-12-17); and in text that is
+    no Python code, such as a README's, `password in ('…', '…')`, `password = salt + '…'`,
+    `user, password = 'admin', '…'`, the piece that `password += '…'` adds, and the second of the
+    two strings in `password == '…' '…'`.
   - a literal that the analysis quoted without the name, such as the call within
     `open(password=SecretStr('…'))`, which evidence lists by itself. No pattern can tell what it is.
     "A secret quoted apart from its name is withheld where the code is read" (2026-12-17) closes
