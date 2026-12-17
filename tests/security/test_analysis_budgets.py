@@ -6,6 +6,7 @@ hostile. 0.35.2 ran most of them for minutes, or until no memory was left.
 
 from __future__ import annotations
 
+import ast
 import itertools
 import time
 import tracemalloc
@@ -28,8 +29,9 @@ from semantic_diff_weaver.source import SourceHunk, SourceRevisionPair
 
 Factory = Callable[..., tuple[Path, str, str]]
 
-# A value of some 50,000 nodes with what is nested around it, which every size budget admits.
-WIDE = 24_500
+# How many names fill a module to just under the node limit, with what is nested around them: each
+# takes two nodes. The other size budgets admit it too.
+WIDE = limits.MAX_AST_NODES_PER_FILE // 2 - 500
 
 
 def _pair(source: str, path: str = "mod.py") -> SourceRevisionPair:
@@ -74,6 +76,8 @@ def test_the_time_budget_holds_inside_one_module(source: str) -> None:
     """The deadline was checked between files alone, so one module under every size budget ran for
     as long as it liked: these four took from half a minute to more than a minute each."""
     budget = replace(AstBudget.default(), analysis_timeout_seconds=0.5)
+    # Past the node limit it would go unread too, and say nothing of the time.
+    assert sum(1 for _ in ast.walk(ast.parse(source))) <= budget.max_nodes_per_file
     started = time.perf_counter()
     result = analyze_ast([_pair(source)], budget)
     elapsed = time.perf_counter() - started

@@ -5,7 +5,11 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-MAX_AST_NODES_PER_FILE = 50_000
+# The largest module read. Real code takes about 12 microseconds a node and revision, so one of
+# this size takes a quarter of `AST_ANALYSIS_TIMEOUT_SECONDS`, and a machine three times slower
+# still reads it in time. This bounds the memory a module takes and how long one step over it can
+# run, which no deadline interrupts; the deadline bounds the rest (see `check_deadline`).
+MAX_AST_NODES_PER_FILE = 100_000
 MAX_AST_DEPTH = 200
 MAX_SYMBOLS_PER_FILE = 2_000
 # How long a dotted name an import holds may be in any file, and one it loads, package included, in
