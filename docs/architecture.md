@@ -51,9 +51,11 @@ is a callable whose parameters' annotations alone changed, where nothing it is d
 deferred or evaluates only the standard typing vocabulary; a module or a class without
 decorators, keywords, or bases from elsewhere whose annotations or type variables alone changed;
 and a module whose `__version__` string alone did. The
-`AstBudget` wall-clock deadline is checked before each file is read and before it is compared,
-between two symbols, and at each node a symbol's features are gathered from, and counts as spent
-once reached, so a coarse platform clock cannot let an exhausted budget read as live. The smallest
+`AstBudget` deadline counts the processor time of the thread that analyzes, not what the machine
+gives to other programs, and bounds that by the clock too (`limits.Deadline`, which the call graph
+shares). It is checked before each file is read and before it is compared, between two symbols, and
+at each node a symbol's features are gathered from, and counts as spent once reached, so a coarse
+platform clock cannot let an exhausted budget read as live. The smallest
 files are read and compared first, and reading leaves part of the time (`limits.AST_READING_SHARE`)
 to compare what it read. A file whose comparison the deadline stops is reported unread and keeps
 none of its findings, since those of its first symbols would read as all that changed.

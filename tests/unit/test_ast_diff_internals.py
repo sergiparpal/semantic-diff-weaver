@@ -25,7 +25,7 @@ from semantic_diff_weaver.ast_diff.extract import (
     extract_symbols,
     unparse_redacted,
 )
-from semantic_diff_weaver.ast_diff.limits import AstBudget
+from semantic_diff_weaver.ast_diff.limits import AstBudget, Deadline
 from semantic_diff_weaver.ast_diff.match import (
     match_cross_file_symbols,
     match_symbols,
@@ -250,7 +250,7 @@ def test_a_changed_symbol_is_not_looked_for_in_other_files_past_the_deadline() -
         ("moved", "renamed")
     ]
     with pytest.raises(AstResourceLimit):
-        match_cross_file_symbols(removed, added, deadline=0.0)
+        match_cross_file_symbols(removed, added, deadline=Deadline(0.0))
 
 
 def test_ambiguous_cross_file_move_is_flagged_rather_than_guessed() -> None:

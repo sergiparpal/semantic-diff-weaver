@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Iterable
@@ -17,7 +16,7 @@ from ..source import SourceHunk, SourceRevisionPair
 from . import limits
 from .compare import changed_value_metadata, compare_symbol, first_party_names, own_call_names
 from .extract import extract_symbols
-from .limits import AstBudget, AstResourceLimit, check_deadline
+from .limits import AstBudget, AstResourceLimit, Deadline, check_deadline
 from .match import match_cross_file_symbols, match_symbols
 from .types import AstAnalysis, ReachedStep, StructuralDelta, SymbolSnapshot
 from .withheld import Span, Withheld, redacted_source
@@ -108,15 +107,10 @@ def attach_reached_steps(revision: Iterable[SymbolSnapshot]) -> None:
         ) = reach(snapshot, limits.REACHED_STEPS_DEPTH)
 
 
-def _deadline_reached(deadline: float) -> bool:
-    """Report whether the analysis budget is spent, inclusively of the deadline itself.
-
-    The comparison must not be strict. ``time.monotonic()`` is only as fine as the platform
-    clock — roughly 15.6ms on Windows before Python 3.13 — so two reads inside one tick return
-    the same value, and a strict ``>`` would let an already-expired budget read as live. A zero
-    or sub-tick timeout is exactly the case a caller uses to mean "do no further work".
-    """
-    return time.monotonic() >= deadline
+def _deadline_reached(deadline: Deadline) -> bool:
+    """Whether the analysis's time is spent, asked between two files or two symbols that moved,
+    came, or went, where what is left is reported rather than abandoned."""
+    return deadline.reached()
 
 
 def _hunk_line_range(hunk: SourceHunk | None, *, side: str) -> LineRange | None:
@@ -162,7 +156,7 @@ def _parse_changed_file(
     *,
     retained_source_bytes: int,
     extracted_symbols: int,
-    deadline: float,
+    deadline: Deadline,
     budget: AstBudget,
 ) -> tuple[list[SymbolSnapshot], list[SymbolSnapshot], int, int]:
     sources = [source for source in (changed.old_text, changed.new_text) if source is not None]
@@ -462,7 +456,7 @@ def _compare_file(
     own_calls: frozenset[str],
     first_party: frozenset[str],
     indexes: _OwnLineIndexes,
-    deadline: float,
+    deadline: Deadline,
 ) -> _FileComparison:
     """Match one file's symbols and compare each pair, or raise an `AstResourceLimit` past
     `deadline`, checked between two symbols."""
@@ -532,8 +526,8 @@ def analyze_ast(
     retained_source_bytes = 0
     extracted_symbols = 0
     allowed = effective_budget.analysis_timeout_seconds
-    started = time.monotonic()
-    reading = started + allowed * limits.AST_READING_SHARE
+    deadline = Deadline(allowed)
+    reading = Deadline(allowed * limits.AST_READING_SHARE)
     changed_symbol_keys: set[tuple[str, str]] = set()
     by_size = sorted(
         range(len(files)),
@@ -566,7 +560,7 @@ def analyze_ast(
             read[index] = (old_symbols, new_symbols)
     # A step under way when the time to read ends can outlast it, and takes none of the time to
     # compare: what was read has its share from here.
-    deadline = max(started + allowed, time.monotonic() + allowed * (1 - limits.AST_READING_SHARE))
+    deadline.leave(allowed * (1 - limits.AST_READING_SHARE))
     for index, resource_limited in sorted(unread.items()):
         failed_files += 1
         resource_limited_files += resource_limited

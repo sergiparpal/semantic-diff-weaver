@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from ..path_policy import redact_text
 from . import limits
-from .limits import AstBudget, AstResourceLimit, check_deadline
+from .limits import AstBudget, AstResourceLimit, Deadline, check_deadline
 from .types import (
     BARE_RAISE,
     CAUGHT_AGAIN,
@@ -2891,7 +2891,7 @@ def dispatch_table(value: ast.expr | None) -> DispatchTable | None:
 class FeatureVisitor(ast.NodeVisitor):
     """Collect bounded behavior-bearing syntax while avoiding nested symbol bodies."""
 
-    def __init__(self, root: ast.AST, deadline: float | None = None) -> None:
+    def __init__(self, root: ast.AST, deadline: Deadline | None = None) -> None:
         self.root = root
         self.deadline = deadline
         self.comparisons: list[tuple[str, int]] = []
@@ -3285,7 +3285,7 @@ def snapshot_symbol(
     type_checking: frozenset[str] = frozenset(),
     typing: TypingContext | None = None,
     makers: AbstractSet[str] | Callable[[], AbstractSet[str]] = frozenset(),
-    deadline: float | None = None,
+    deadline: Deadline | None = None,
 ) -> SymbolSnapshot:
     """A symbol as the comparison reads it. A module's or a class's own statements are taken as
     they run: the code of an `if TYPE_CHECKING:` block, spelled as one of `type_checking`, is no
@@ -3564,7 +3564,7 @@ def _method_owners(tree: ast.AST) -> dict[int, ast.ClassDef]:
 
 
 def extract_symbols(
-    source: str, budget: AstBudget | None = None, *, deadline: float | None = None
+    source: str, budget: AstBudget | None = None, *, deadline: Deadline | None = None
 ) -> list[SymbolSnapshot]:
     """Every symbol of a module, its own top-level code last, or an `AstResourceLimit` past one
     of the budgets or, between two symbols or two nodes of one, past `deadline`."""
@@ -3979,7 +3979,7 @@ def module_variables(tree: ast.Module, *, called: bool = True) -> dict[str, froz
 
 
 def module_references(
-    source: str, package: str, budget: AstBudget | None = None, *, deadline: float | None = None
+    source: str, package: str, budget: AstBudget | None = None, *, deadline: Deadline | None = None
 ) -> ModuleReferences:
     """What each symbol of a module uses and what its imports bind, for test reachability.
 

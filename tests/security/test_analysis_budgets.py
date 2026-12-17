@@ -7,27 +7,25 @@ hostile. 0.35.2 ran most of them for minutes, or until no memory was left.
 from __future__ import annotations
 
 import ast
-import itertools
 import time
 import tracemalloc
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from semantic_diff_weaver import call_graph
 from semantic_diff_weaver.ast_diff import AstResourceLimit, analyze_ast, limits, module_references
-from semantic_diff_weaver.ast_diff import analyze as analyze_module
 from semantic_diff_weaver.ast_diff.analyze import attach_reached_steps
 from semantic_diff_weaver.ast_diff.extract import extract_symbols
-from semantic_diff_weaver.ast_diff.limits import AstBudget
+from semantic_diff_weaver.ast_diff.limits import CLOCK_PER_PROCESSOR_TIME, AstBudget, Deadline
 from semantic_diff_weaver.ast_diff.withheld import redacted_source, withhold
 from semantic_diff_weaver.call_graph import CUT_SHORT, CallGraph
 from semantic_diff_weaver.service import analyze
 from semantic_diff_weaver.source import SourceHunk, SourceRevisionPair
 from semantic_diff_weaver.source_layout import package_of
+from tests.conftest import PassingTime
 
 Factory = Callable[..., tuple[Path, str, str]]
 
@@ -50,7 +48,7 @@ def _pair(source: str, path: str = "mod.py") -> SourceRevisionPair:
     )
 
 
-def _graph(sources: dict[str, str], deadline: float | None = None) -> CallGraph:
+def _graph(sources: dict[str, str], deadline: Deadline | None = None) -> CallGraph:
     modules = {path: module_references(text, package_of(path)) for path, text in sources.items()}
     return CallGraph(modules, deadline=deadline)
 
@@ -168,22 +166,55 @@ def test_file_steps_reached_through_many_calls_are_counted_not_listed() -> None:
     assert peak < 5_000_000
 
 
+class TimeOfChecks(PassingTime):
+    """Each check of a deadline takes a thousandth of a second of work, and the machine then runs
+    other programs for `others` times as long: how much is read does not depend on the machine."""
+
+    def __init__(self, others: float = 0.0) -> None:
+        super().__init__()
+        self.others = others
+
+    def monotonic(self) -> float:
+        now = super().monotonic()
+        self.work(0.001)
+        self.wait(0.001 * self.others)
+        return now
+
+
+# Read and compared in 6,818 checks, so nearly seven seconds of work.
+LARGE = "marker = 1\n" + "".join(f"def f{index}(x): return x + {index}\n" for index in range(400))
+
+
+@pytest.mark.parametrize(
+    ("seconds", "others", "read"),
+    [(10.0, 0.0, 1), (10.0, 2.0, 1), (10.0, 9.0, 0), (5.0, 2.0, 0)],
+    ids=["quiet", "busy", "starved", "busy-and-too-large"],
+)
+def test_what_is_read_does_not_depend_on_what_else_the_machine_runs(
+    seconds: float, others: float, read: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The deadline counted the time other programs took: with three to a processor, it left
+    unread a module that takes two thirds of the time there is. A module that takes more than
+    there is gets no more on a busy machine, and where the analysis hardly runs, the clock ends
+    it."""
+    taken = TimeOfChecks(others)
+    monkeypatch.setattr(limits, "time", taken)
+    budget = replace(AstBudget.default(), analysis_timeout_seconds=seconds)
+    result = analyze_ast([_pair(LARGE)], budget)
+    assert (result.parsed_files, result.resource_limited_files) == (read, 1 - read)
+    assert taken.processor < seconds
+    assert taken.clock < seconds * CLOCK_PER_PROCESSOR_TIME
+
+
 def test_the_small_files_of_a_change_are_read_before_its_large_ones(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Four modules of 660 KB, changed beside ten short files, took all the time there was to
     read them, and none of the fourteen was compared."""
-    passed = itertools.count()
-    # A clock that ticks at every check: how much is read does not depend on the machine.
-    clock = SimpleNamespace(monotonic=lambda: next(passed) / 1_000)
-    monkeypatch.setattr(limits, "time", clock)
-    monkeypatch.setattr(analyze_module, "time", clock)
-    large = "marker = 1\n" + "".join(
-        f"def f{index}(x): return x + {index}\n" for index in range(400)
-    )
-    files = [_pair(large, f"large{index}.py") for index in range(4)]
+    monkeypatch.setattr(limits, "time", TimeOfChecks())
+    files = [_pair(LARGE, f"large{index}.py") for index in range(4)]
     files += [_pair("marker = 1\n", f"small{index}.py") for index in range(10)]
-    result = analyze_ast(files)
+    result = analyze_ast(files, replace(AstBudget.default(), analysis_timeout_seconds=10.0))
     unread = {item.path for item in result.deltas if item.symbol == "<unparsed>"}
     assert len(files) == result.parsed_files + result.resource_limited_files
     assert 1 <= len(unread) <= 3
@@ -276,7 +307,7 @@ def test_the_largest_modules_stay_within_the_link_budget() -> None:
 def test_linking_stops_at_its_deadline() -> None:
     sources = {"m.py": "def a():\n    return 1\n\n\ndef b():\n    return a()\n"}
     assert _graph(sources).users(("m.py", "a")) == {("m.py", "b")}
-    graph = _graph(sources, deadline=time.monotonic())
+    graph = _graph(sources, deadline=Deadline(0.0))
     assert (graph.incomplete, graph.warnings) == (True, [CUT_SHORT])
     assert graph.reaching(("m.py", "a")) == {("m.py", "a")}
 

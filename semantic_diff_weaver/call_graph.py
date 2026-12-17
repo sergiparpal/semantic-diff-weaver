@@ -17,7 +17,6 @@ budgets, never imported or executed, and bounded like the candidate-test index.
 
 from __future__ import annotations
 
-import time
 from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from collections.abc import Set as AbstractSet
@@ -25,7 +24,7 @@ from dataclasses import replace
 
 from .ast_diff import AstResourceLimit, ModuleReferences, SymbolReferences, module_references
 from .ast_diff.extract import MAX_IMPORTED_CHARS
-from .ast_diff.limits import check_deadline
+from .ast_diff.limits import Deadline, check_deadline
 from .errors import WeaverError
 from .git_diff import GitRepository
 from .models import WeaverConfig
@@ -40,8 +39,11 @@ from .source_layout import (
 
 MAX_CALL_GRAPH_FILES = 500
 MAX_CALL_GRAPH_BYTES = 8 * 1024 * 1024
-# How long the modules may take to read, and then, as long again, their symbols to link.
-CALL_GRAPH_TIMEOUT_SECONDS = 5.0
+# How long the modules may take to read, and then their symbols to link, in seconds of processor
+# time (see `ast_diff.limits.Deadline`). On a busy machine, the 448 modules of one repository took
+# ten to read and not one to link.
+CALL_GRAPH_READING_TIMEOUT_SECONDS = 20.0
+CALL_GRAPH_LINKING_TIMEOUT_SECONDS = 5.0
 # How many links the graph may hold: the symbols each symbol uses, and what each class, variable,
 # and symbol was found to lead to on the way there. Its memory goes to them, a hundred bytes each
 # or more, and they grow with the square of the symbols: eleven modules whose every function reads
@@ -125,7 +127,7 @@ class CallGraph:
         incomplete: bool = False,
         warnings: Iterable[str] = (),
         roots: frozenset[str] | None = None,
-        deadline: float | None = None,
+        deadline: Deadline | None = None,
     ) -> None:
         """Link the modules' symbols. Past `deadline` or `MAX_CALL_GRAPH_LINKS` the graph keeps
         the links it has by then and is incomplete."""
@@ -844,7 +846,7 @@ def build_call_graph(
     warnings: list[str] = []
     incomplete = False
     read_bytes = 0
-    deadline = time.monotonic() + CALL_GRAPH_TIMEOUT_SECONDS
+    deadline = Deadline(CALL_GRAPH_READING_TIMEOUT_SECONDS)
     while pending:
         room = MAX_CALL_GRAPH_FILES - len(modules)
         if len(pending) > room:
@@ -868,7 +870,7 @@ def build_call_graph(
         for path in pending:
             entry = eligible.get(path)
             source = texts.get(entry.object_id) if entry else None
-            if source is None or time.monotonic() > deadline:
+            if source is None or deadline.reached():
                 incomplete = True
                 continue
             read_bytes += len(source.encode("utf-8"))
@@ -898,12 +900,12 @@ def build_call_graph(
             "At least one module could not be read within bounds for following calls; tests "
             "and connected changes that reach a change through it may be missing."
         )
-    # As long again to link what was read: a repository whose modules take all the time there is to
-    # read would otherwise have none of them linked.
+    # Time of its own to link what was read: a repository whose modules take all the time there is
+    # to read would otherwise have none of them linked.
     return CallGraph(
         modules,
         incomplete=incomplete,
         warnings=warnings,
         roots=roots,
-        deadline=time.monotonic() + CALL_GRAPH_TIMEOUT_SECONDS,
+        deadline=Deadline(CALL_GRAPH_LINKING_TIMEOUT_SECONDS),
     )

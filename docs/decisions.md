@@ -666,6 +666,61 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## The time budgets count processor time (2026-12-17)
+
+The AST stage had 10 seconds, and the call graph 5 to read its modules, by the clock, which also
+counts what the machine gives to other programs. With the author's other work running, three busy
+programs to each of 16 processors, burgess's `server.py` went unread again in 22 of its 23 commits,
+although "A module of up to 100,000 nodes is read" (2026-12-17) admits it. Both now count the
+processor time of the thread that analyzes: 20 seconds for the AST stage, and for the graph 20 to
+read its modules and 5 to link them. By the clock each ends at three times as many.
+
+- **What it reads.** The same 23 commits, each analyzed in turn by the code before and after at a
+  load of 44 to 57, go from 22 with the module unread to none, from seven incomplete call graphs to
+  none, and from 91 findings to 267, as many as with no deadline at all. The median analysis took 31
+  seconds and not 30. In another repository, whose changes lead the graph to 448 modules, none of
+  the 83 obligations of three commits had a test found through calls, and 57 had any test. Now 80
+  have one found through calls, and all 83 have one. Those analyses took 54 seconds and not 27.
+- **Of two causes, this removes one.** The AST stage of those 23 commits took 8 to 24 seconds there,
+  and takes 1.5 on a quiet machine. It waited for a processor about as long as it ran, at times
+  twice as long, which processor time leaves out. And each piece of work cost three or four times as
+  much processor time, which no clock leaves out.
+- **So there are more seconds too.** The commits fit in the 8.5 there were to read, of processor
+  time, but the longest took 8.3, and `server.py` grows by 4,000 nodes a week. A module at the node
+  limit takes 8 for the whole stage at that load, and the graph of the 448 modules, 6.7 of the 8 MiB
+  it admits, 10. Each fits twice in 20. Linking keeps its 5: in 51 commits of seven repositories,
+  none took one.
+- **More seconds by the clock alone were the simpler change.** They would let one hostile module
+  hold a quiet machine for a minute.
+- **Making the stages quicker was no way out.** Walks of the syntax tree that give the same nodes
+  in two thirds of the time take at most 9% off either stage.
+- **The clock still ends a stage** that hardly runs, as when memory is short, or that waits for Git,
+  whose commands run in processes of their own. At that load the longest stage took 33 of its 60
+  seconds. A chain of 480 modules, each importing the next and costing two commands, was cut at 5
+  seconds with 83 read. It is read whole in 32, of which 3 are the thread's.
+- **The thread, not its process,** since a host runs threads of its own. A deadline is asked on the
+  thread it was made on.
+- **What asking costs.** Reading a thread's processor time takes about a microsecond, ten times as
+  long as reading the clock, and an analysis of `server.py` asks its deadline up to 150,000 times. A
+  thread uses no more than the clock counts, so the clock is read first, and processor time only
+  when the clock has counted what was left of it: on a quiet machine, at the end. An analysis of
+  `server.py` runs as many instructions as before.
+- **What it costs.** A hostile repository can hold an analysis for longer. The code before and after
+  was run in turn from the command line at that load. The 13 modules of "The time budgets hold
+  inside a file", grown to the node limit, take at most 87 seconds and 154 MB, not 22 and 152, and
+  its eight repositories of 10 to 400 modules at most 89 and 523 MB, not 32 and 385. Four changed
+  modules of a dense megabyte each, which the node limit refuses only once Python has parsed them,
+  take up to 138 seconds at a load of 75, not 46, and 920 MB as before. In processor time, which is
+  what a quiet machine can lose, the most is 30, 36, and 39 seconds, not 10, 17, and 13. The modules
+  of "A hostile file is bounded wherever it is read", changed or not, all end too.
+- **What does not change.** The benchmark's 180 development cases give the same analysis before and
+  after, with the deadlines lifted in both. The error codes, the schema, and the warnings stay.
+- **What stays on the clock:** Git's 15 seconds for a command, which wait for another process; a
+  coverage data file's 10; and the minute to read the test files, the minute to map changes to them,
+  and the 10 seconds of `select`. At that load, in those 51 commits, these three took at most 26, 5,
+  and 2.4. `select` has run out of its own on this machine before, in three of 465 analyses, and
+  then asks for the whole suite.
+
 ## A secret quoted apart from its name is withheld where the code is read (2026-12-17)
 
 Redaction tells a secret by the name beside it in the same text, as "A literal beside a sensitive
@@ -786,10 +841,10 @@ time budgets hold inside a file" (2026-12-16) came first, so this limit is not w
   own, was analyzed five times on a quiet machine. The medians are 4.5 seconds and 144 MB at 57,879
   nodes, 5.5 and 168 at 99,979, and 7.7 and 202 at 149,979. The AST stage takes 1.5, 2.4, and 4.1 of
   those seconds, and the call graph 0.6, 0.6, and 0.9.
-- **Why 100,000.** At 60,000 burgess would have been past it again in days. At 100,000 the AST stage
-  leaves room for a machine three times slower. At 150,000 it leaves room for one twice as slow and
-  gains nothing here: 100,000 nodes written as `server.py`'s are 1,009,302 bytes, and the analysis
-  reads 1,000,000 of a file.
+- **Why 100,000.** At 60,000 burgess would have been past it again in days. In the 10 seconds the
+  AST stage had then, 100,000 leaves room for a machine three times slower. 150,000 leaves room for
+  one twice as slow and gains nothing here: 100,000 nodes written as `server.py`'s are 1,009,302
+  bytes, and the analysis reads 1,000,000 of a file.
 - **Reading only the changed symbols of a larger module was rejected.** On the 23 commits it finds
   the same in 22 and saves about a second. But the call graph still lacks the module: 15 commits
   lose a group of connected findings, and 13 change obligations, most of which then name a private
@@ -1023,6 +1078,7 @@ hundred variables each copied from the one before ended the analysis at Python's
   read" (2026-12-17) gives both their own.
 - **The numbers stay.** 50,000 nodes, 2,000 symbols, 1,000,000 bytes, 10 seconds, and the graph's 5
   are as they were, and so are the schema, the error codes, and what an analysis within them finds.
+  Two entries of the day after, above, raise the nodes and the seconds.
 
 ## Whether a test pins a change, measured by putting the old code back (2026-12-16)
 

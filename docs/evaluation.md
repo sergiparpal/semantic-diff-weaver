@@ -163,9 +163,9 @@ the speed of its Intel runner varies too much for wall-clock ceilings: its slowe
 ceilings that every other leg met, in code the change being tested had not touched.
 
 Since 0.35.2's timing run the performance suite also reads a module at the AST node limit, both of
-its revisions and then its calls, under ceilings of eight and five seconds. The first is nearly the
-analysis's own deadline, three times what a quiet machine takes, and CI's slowest leg of 120 took
-the suite three times as long, so a reading past it gets a second.
+its revisions and then its calls, under ceilings of eight and five seconds. The first is three times
+what a quiet machine takes, and CI's slowest leg of 120 took the suite three times as long, so a
+reading past it gets a second.
 
 The deterministic performance suite covers a 100-symbol AST fixture, a 500-symbol mass-rename
 matching fixture, a warmed full-service fixture with 40 files, 3,000 changed lines, and 100 symbols,
