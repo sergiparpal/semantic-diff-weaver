@@ -109,6 +109,17 @@ def test_node_budget_rejects_an_oversized_tree() -> None:
         extract_symbols("x = 1\n" * 50, _budget(max_nodes_per_file=10))
 
 
+def test_a_module_as_large_as_real_ones_is_read_by_default() -> None:
+    """burgess keeps its engine in a module of 58,860 nodes, and redis-py its commands in one of
+    52,362: a limit of 50,000 left both unread."""
+    source = "".join(
+        f"def f{index}(a, b):\n    return [a + b, a - b, a * b, a / b, a < b]\n"
+        for index in range(1_600)
+    )
+    assert sum(1 for _ in ast.walk(ast.parse(source))) > 58_860
+    assert len(extract_symbols(source)) == 1_601
+
+
 def test_depth_budget_rejects_a_deeply_nested_expression() -> None:
     with pytest.raises(AstResourceLimit):
         extract_symbols("x = " + "[" * 30 + "]" * 30 + "\n", _budget(max_depth=5))
