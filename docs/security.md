@@ -28,10 +28,14 @@ import.
   checked so renaming a secret-looking path cannot expose its old committed content.
 - Binary, oversized, non-UTF-8, credential-named, cache, environment, and control files are omitted
   visibly.
-- Sensitive assignments, authorization values, credential-bearing URIs, common tokens, and private
-  keys are redacted before evidence, model input, generated prose, output, or errors. The search for
-  them takes time linear in the text, whatever the repository wrote there: no deadline can stop a
-  regular expression that has started. `tests/security/test_redaction_inputs.py` holds the
+- What a sensitive name is given, the strings it is compared with, authorization values,
+  credential-bearing URIs, common tokens, and private keys are redacted before evidence, model
+  input, generated prose, output, or errors. A string goes as far as its own closing quote. A secret
+  is told by the name beside it or by its own form, so a literal with neither is shown, such as that
+  of `os.getenv('PASSWORD', '…')` or a changed default that an obligation quotes; `docs/decisions.md`
+  lists the others. The search takes time and memory linear in the text, whatever the repository
+  wrote there: no deadline can stop a regular expression that has started.
+  `tests/security/test_redaction_inputs.py` and `tests/security/test_secret_literals.py` hold the
   adversarial regressions.
 - Decorator arguments are never retained as evidence; only bounded decorator names are recorded.
 - AST node count, depth, extracted symbols, similarity candidates, and a cooperative wall-clock

@@ -64,6 +64,21 @@
   to 3.14.6, and 60 commits of this repository analyze alike.
   `tests/security/test_redaction_inputs.py` holds the hostile texts and a smaller comparison. No
   schema change.
+- **Security:** a string that a sensitive name is compared with is redacted, and every string is
+  redacted as far as its own closing quote. A brief showed the secret in
+  `if password == 'purple-tiger-22':`, since redaction took the operator's first `=` for an
+  assignment's and the second for its value, and what follows the apostrophe in
+  `"purple'tiger-22"`. Now redacted: a string beside `==`, `!=`, or `:=`; what a key is given or
+  compared with, as in `config['password'] = '…'`; a string after an annotation or a second target,
+  as in `PASSWORD: str = '…'`; what a sensitive name within another's value is given, as in
+  `CREDENTIALS = {'password': '…'}`; and the whole of a private key beside a name, since
+  `private_key=-----BEGIN…` showed all but its first word. `token == expected` and `token == 0` read
+  as they are written, where the operator's second `=` was redacted. Nothing else that was redacted
+  is shown, one accident aside that `docs/decisions.md` records with what each rule redacts and the
+  forms still shown, such as `os.getenv('PASSWORD', '…')`. A parser's `token == 'with'` loses its
+  literal too, and a change of the compared literal alone is reported as an unknown change of the
+  body. On the last 60 commits here and the 210 benchmark cases, every finding and obligation is the
+  same, and the evidence of 3 analyses reads differently. No schema change.
 
 ## 0.35.2 - 2026-12-11
 

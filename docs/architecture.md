@@ -135,7 +135,7 @@ The comparison and condition rules' boundary check reads the same probe:
 whether a value the delta changed compares a boundary — an ordering (`<`, `<=`, `>`, `>=`), or an
 equality or inequality with a number or a `len()` on one side — taken from its operators and
 operands and never from characters in its text, where a literal's `'<'`, a shift, or a synthetic
-`<module>` name would count and an `==` consumed by redaction would not. An identity, membership,
+`<module>` name would count and an `==` past the text's cut would not. An identity, membership,
 or other equality test (`is None`, `in STARS`, `method == 'GET'`) has no below or above to test,
 so it is read as a condition comparing no boundary is: by its authorization, validation, and retry
 terms, or as an unknown change. `semantic_interpreter.py` sends bounded, delimited evidence through

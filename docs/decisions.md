@@ -800,6 +800,101 @@ outside the package, since it runs the repository's tests.
   the script lists each with the number of its obligations, nothing gates on it, and the nightly
   mutant job does not run it.
 
+## A literal beside a sensitive name is redacted whole (2026-12-16)
+
+`docs/security.md` says secrets are redacted before any output, and a brief showed the one in
+`if password == 'purple-tiger-22':`. The pattern read a label, one `:` or `=`, and a value, so it
+took the operator's first sign for the separator and its second for the value. It ended a string at
+a quote of either kind, so `"purple'tiger-22"` showed what follows the apostrophe. And it searched
+on from the end of a value, so it never read the label in `CREDENTIALS = {'password': '…'}`. Each
+was followed from a commit to the brief, the JSON, and what a model is sent.
+
+- **What is redacted now:**
+  - a string with a letter or a digit that a sensitive name is compared with, by `==` or `!=`, or
+    given by `:=`;
+  - every string as far as its own closing quote, past escaped quotes and those of the other kind,
+    and a triple-quoted one over its lines. One that nothing closes goes as far as its line, since a
+    line that no test ran is quoted on its own;
+  - the string after an annotation or a second target: `PASSWORD: str | None = '…'`,
+    `password = saved = '…'`;
+  - what a key is given or compared with: `config['password'] = '…'`, `form.get('password') != '…'`;
+  - a private key beside a name. The value of `private_key=-----BEGIN…` was the key's first word,
+    and the rest was shown, since nothing told it to be a key's any more;
+  - what a sensitive name is given within the value of another. The pattern takes the colon of
+    `if not token:` for a separator, so the statement under it counts as one too.
+- **What is shown again** is the second sign of an operator, which had passed for the value, and
+  nothing else, one accident below aside. `token == expected` read `token =[REDACTED] expected`. A
+  finding's evidence can rest on it, as on `token == 0` or `token == ')'`, and none of them tells a
+  secret. The unit test that pinned `token =[REDACTED] 0` is now
+  `test_a_comparison_of_a_sensitive_name_is_shown_and_counts`.
+- **What each rule redacts that nothing had**, each counted over those above it: distinct texts
+  redacted in the analyses of the last 60 commits here, of 25,211, and of the 180 development cases,
+  of 93,353; and statements of the 9,411 files of those cases' repositories, the standard library,
+  and the installed packages, of 733,508 in production code and 367,404 in tests. The counts came
+  first, on a prototype, and choose the rules; these are the final patterns'.
+
+  | Rule | 60 commits | 180 cases | Production | Tests |
+  | --- | --- | --- | --- | --- |
+  | A string as far as its own closing quote | 0 | 0 | 7 | 3 |
+  | The strings of a longer value, `Secret('…')` | 2 | 13 | 39 | 26 |
+  | After an annotation or a second target | 0 | 0 | 2 | 0 |
+  | Beside `==`, `!=`, or `:=` | 0 | 33 | 21 | 47 |
+  | What a key is given or compared with | 3 | 82 | 31 | 119 |
+  | Within the value of another name | 0 | 31 | 8 | 41 |
+  | Left out: `token_type == '…'` | 0 | 2 | 73 | 2 |
+  | Left out: `'…' == password` | 0 | 0 | 0 | 0 |
+
+  None of those texts holds a private key beside a name. All but 4 of the texts counted in the
+  analyses are the bodies of tests, which are read to find a change's candidate tests and shown
+  nowhere. The 4 are a regular expression here and one in werkzeug, assigned to `TOKEN_RE` and
+  `_parameter_token_value_re`, each half redacted already.
+- **What it costs.** A literal that is no secret goes too. None of the 21 in production code is one:
+  most are a parser's `token == 'with'`, the rest a kind or a mode, such as `user_pass == 'git'`,
+  and no text tells those from a password. Over those analyses and the 30 held-out cases', every
+  finding and obligation is the same. The evidence of 3 reads differently: those two regular
+  expressions, and oauthlib's `headers['Authorization'] = '<SANITIZED>'`. The analysis compares some
+  values as they are shown, so where the literal is all that changed, both sides read alike. A
+  comparison's finding is then an unknown change of the body, as that of `open({'password': '…'})`
+  already was. A default that changes alone gets no finding, as before, and now neither does one
+  with an apostrophe, whose end had told the two apart.
+- **What stays shown**, judged on the same files:
+  - `'…' == password`: none of 136,897 comparisons is written so, and it needs a pattern of its own,
+    which every text would pay for.
+  - `PASSWORDS = ['…']`: a plural is no label, no production statement has one, and an obligation
+    quotes the items a list gained one by one, in a sentence that no pattern reads.
+  - the literal that `def password()` returns: the text that quotes a `return` does not name its
+    function. The 7 in production code tell no secret.
+  - `token_type == 'bearer'`: the kind of a token, not a token.
+  - a private key right after `authorization:` or `bearer`, in text such as a README's. The
+    patterns for those two read first and take its first word, as they did, so its other lines
+    are shown. In Python code it is one string, redacted whole.
+  - a literal further from the name: `os.getenv('PASSWORD', '…')`, `password in ('…', '…')`,
+    `password.strip() == '…'`, `password = salt + '…'`, `user, password = 'admin', '…'`. So is the
+    piece that `password += '…'` adds, in one production statement, and the second of the two
+    strings in `password == '…' '…'`, which no file has on one line.
+  - a literal that the analysis quotes without the name. Evidence lists the call within
+    `open(password=SecretStr('…'))` by itself, and writes the targets of
+    `x.password = x.saved = '…'` as `x.password, x.saved`. An obligation may quote the lines that
+    changed one by one, with the name on another, and one on a default that changed says "`password`
+    is omitted, so its new default `'…'` applies". No pattern can tell what such a literal is. The
+    extraction that records it knows the name, so the fix belongs there.
+- **What holds it.** A value is also read as it was through 0.35.2, and what either reading takes is
+  redacted. So nothing that was redacted is shown but those signs, whatever the text holds: not in
+  the texts of those analyses, in the 34,211 statements of those files with a sensitive word, or in
+  6,400,000 texts of random pieces, with quotes that have no pair and private keys cut short. There
+  is one exception. Where a label within a private key's own lines had taken the key's last line,
+  the rest of the text was redacted with it, and now the key ends where it ends.
+  `tests/security/test_redaction_inputs.py` compares smaller samples with the patterns through
+  0.35.2. Breaking any one of 63 pieces of the new patterns and of the function that applies them
+  fails a test, but for one that only joins two marks that touch.
+- **Time and memory.** The time still doubles with the text, up to 1.2 million characters, and over
+  the texts of those analyses it is within 3% of what it was. None of 48,000 short texts of random
+  pieces, repeated, takes more than twice what a linear search would when there is four times as
+  much of it. A group that a pattern repeats takes memory each time, which a megabyte of brackets
+  turned into 250 MB, so a value repeats its groups 99 times at most, and the plainer reading goes
+  on to the next blank. No quantifier is possessive, and seven Python versions from 3.11.1 to 3.14.6
+  redact 267,920 texts alike.
+
 ## A value's exact type, judged out of sample and removed (2026-12-10)
 
 The judgment of 2026-12-08 left one criterion open, the exact type's (2026-12-07): no change in its
