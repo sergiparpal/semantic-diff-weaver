@@ -5,16 +5,16 @@ import pytest
 import semantic_diff_weaver.call_graph as call_graph
 from semantic_diff_weaver.ast_diff import AstResourceLimit, ModuleReferences, module_references
 from semantic_diff_weaver.ast_diff import limits as ast_limits
-from semantic_diff_weaver.call_graph import (
-    CallGraph,
-    build_call_graph,
+from semantic_diff_weaver.call_graph import CallGraph, build_call_graph
+from semantic_diff_weaver.errors import ErrorCode, WeaverError
+from semantic_diff_weaver.git_diff import GitTreeEntry
+from semantic_diff_weaver.models import WeaverConfig
+from semantic_diff_weaver.source_layout import (
+    SourceLayout,
     importable_name,
     package_of,
     source_roots,
 )
-from semantic_diff_weaver.errors import ErrorCode, WeaverError
-from semantic_diff_weaver.git_diff import GitTreeEntry
-from semantic_diff_weaver.models import WeaverConfig
 
 SHOP = {
     "src/shop/__init__.py": "from .pricing import discount\n",
@@ -580,6 +580,37 @@ def test_the_graph_reads_what_tests_import_and_follows_imports_from_there() -> N
     assert repository.read == set(SHOP)
     assert graph.incomplete is False
     assert graph.warnings == []
+
+
+def test_the_graph_follows_the_imports_of_a_package_its_layout_found() -> None:
+    """The modules of `scripts/kg_engine` import each other as `kg_engine`, as its tests do, and
+    without the layout `kg_engine.server` names no module of the repository's."""
+    files = {
+        "scripts/kg_engine/__init__.py": "",
+        "scripts/kg_engine/gate.py": "def check(request):\n    return bool(request)\n",
+        "scripts/kg_engine/server.py": (
+            "from kg_engine.gate import check\n\n\ndef answer(request):\n    return check(request)\n"
+        ),
+        "tests/test_server.py": "from kg_engine.server import answer\n",
+    }
+    imports = {"tests/test_server.py": {"kg_engine.server.answer"}}
+    layout = SourceLayout.of(files, imports, lambda path: path.startswith("scripts/"))
+    full = ["scripts.kg_engine.server.answer"]
+    graph = build_call_graph(
+        FakeRepository(files),
+        "a" * 40,
+        WeaverConfig(),
+        imports=full,
+        changed=[],
+        layout=layout,
+    )
+    server, gate = "scripts/kg_engine/server.py", "scripts/kg_engine/gate.py"
+    assert {server, gate} <= set(graph.modules)
+    assert (server, "answer") in graph.reaching((gate, "check"))
+    unaware = build_call_graph(
+        FakeRepository(files), "a" * 40, WeaverConfig(), imports=full, changed=[]
+    )
+    assert set(unaware.modules) == {server}
 
 
 def test_a_graph_past_its_file_bound_is_incomplete(monkeypatch: pytest.MonkeyPatch) -> None:

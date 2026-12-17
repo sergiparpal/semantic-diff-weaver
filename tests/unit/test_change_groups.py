@@ -9,7 +9,7 @@ import pytest
 
 from semantic_diff_weaver import call_graph, change_groups
 from semantic_diff_weaver.ast_diff import module_references
-from semantic_diff_weaver.call_graph import CallGraph, package_of, source_roots
+from semantic_diff_weaver.call_graph import CallGraph
 from semantic_diff_weaver.change_groups import group_changes
 from semantic_diff_weaver.models import (
     BehaviorCategory,
@@ -21,6 +21,7 @@ from semantic_diff_weaver.models import (
     RiskLabel,
     ScoreExplanation,
 )
+from semantic_diff_weaver.source_layout import package_of, source_roots
 
 MODULES = {
     "src/shop/__init__.py": "",

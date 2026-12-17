@@ -9,7 +9,7 @@ import hashlib
 import re
 import sys
 import warnings
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
@@ -3818,6 +3818,20 @@ def _state_arguments(call: ast.Call, callee: str, receiver: str) -> Iterator[tup
             yield callee, keyword.arg
 
 
+# Statements, and the parts of `try` and `match` that hold statements.
+_BLOCKS = (ast.stmt, ast.excepthandler, ast.match_case)
+
+
+def _statements(tree: ast.AST) -> Iterator[ast.AST]:
+    """A tree's statements, in the order `ast.walk` meets them. No expression holds one, and
+    most of a module's nodes are its expressions'."""
+    pending = deque([tree])
+    while pending:
+        node = pending.popleft()
+        yield node
+        pending.extend(child for child in ast.iter_child_nodes(node) if isinstance(child, _BLOCKS))
+
+
 # How many characters the names a module imports may take, spelled with the module each comes from:
 # a megabyte of `from a.b import c, d, ...` could take gigabytes. The most of 61,000 files is 47,000.
 MAX_IMPORTED_CHARS = 1_000_000
@@ -3835,7 +3849,7 @@ def import_bindings(tree: ast.AST, package: str) -> tuple[dict[str, str], frozen
     bindings: dict[str, str] = {}
     loads: set[str] = set()
     chars = 0
-    for node in ast.walk(tree):
+    for node in _statements(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 loads.add(alias.name)
@@ -3865,8 +3879,6 @@ def import_bindings(tree: ast.AST, package: str) -> tuple[dict[str, str], frozen
 
 # Scopes of their own, whose assignments bind no module-level variable.
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-# Statements, and the parts of `try` and `match` that hold statements.
-_BLOCKS = (ast.stmt, ast.excepthandler, ast.match_case)
 
 
 def _value_names(node: ast.expr, *, called: bool = True) -> frozenset[str]:

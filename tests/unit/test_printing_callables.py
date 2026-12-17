@@ -14,7 +14,7 @@ import pytest
 
 from semantic_diff_weaver.ast_diff import analyze_ast, limits, module_references
 from semantic_diff_weaver.ast_diff.extract import callable_exits, extract_symbols
-from semantic_diff_weaver.call_graph import CallGraph, package_of, source_roots
+from semantic_diff_weaver.call_graph import CallGraph
 from semantic_diff_weaver.config import WeaverConfig
 from semantic_diff_weaver.evidence_scenarios import (
     Change,
@@ -35,6 +35,7 @@ from semantic_diff_weaver.models import (
 from semantic_diff_weaver.obligations import generate_obligations
 from semantic_diff_weaver.semantic_candidates import build_candidates
 from semantic_diff_weaver.source import SourceHunk, SourceRevisionPair
+from semantic_diff_weaver.source_layout import package_of, source_roots
 
 WIDE_HUNK = SourceHunk(id="hunk-001", old_start=1, old_count=400, new_start=1, new_count=400)
 # The module the functions are added to: its own top-level code, a docstring, runs nothing.

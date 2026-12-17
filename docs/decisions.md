@@ -760,6 +760,105 @@ symbols.
   `max_file_bytes`, since each token is a node of hundreds of bytes. The analysis keeps one such
   tree at a time.
 
+## Where a repository keeps its packages, found from what its tests import (2026-12-16)
+
+A module was named by its path without a leading `src` or `lib`, so a package kept in any other
+directory had a name no code uses. burgess keeps its in `scripts/kg_engine`, and its tests import
+`kg_engine.server`: the analysis knew that file only as `scripts.kg_engine.server`, a module no test
+imported or reached through calls. "Whether a test pins a change", below, gives the cost: of the
+changed functions that some test catches, the candidate tests named a file that catches it for 37 of
+burgess's 131, and for all 208 of three other repositories. The analysis now finds such directories
+in the repository itself, in `source_layout.py`. On commits the fix had not seen, against a
+criterion written before anything ran, it holds.
+
+- **How one is found.** A name a test imports is looked for from the root, `src`, and `lib` first,
+  as before. One that names no file from there is looked for in the directories from the test's own
+  up: the first that has the module, or has a single directory below it with the module, holds the
+  package. So `kg_engine.server` finds `scripts`, and where several services have an `app`, each
+  service's tests find their own.
+- **What is never taken for one.** A directory with an `__init__.py`, which is a package itself, as
+  a `src` with one already was; the tests' own directories; and none at all for a name of the
+  standard library, one that several directories explain equally well, or one that the same file
+  also reaches by a longer name, as `redis` beside `opentelemetry.instrumentation.redis` is the
+  installed `redis`. A search that fills 200,000 places finds nothing, and the analysis warns.
+- **The module keeps its name.** `scripts/kg_engine/server.py` is still `scripts.kg_engine.server`,
+  and what imports `kg_engine.server` is read as importing that. Two services' `app` stay two
+  modules, and all that compares names, the candidates' signals, the calls followed, and the groups
+  of connected changes, works as it did. A changed call into the file's own package is the
+  project's own code there too, and no longer a dependency interaction.
+- **Why what tests import.** A longer list of names ends at the next repository. Each build back end
+  declares packages its own way, and none says what a test finds on its path. What a test imports,
+  set beside the repository's files, says it in all of them, with nothing more to read and nothing
+  to configure, and a package that no test imports has no test for this to match.
+- **The test selection does not change.** `selection.py` already finds such a module by the end of
+  its name, and takes every file that fits, since a test file too many costs a run less than one
+  too few. Here, the first of several would be a guess.
+- **The measure.** The label is that section's: each function a commit changes is put back to its
+  old code, or made to raise where it is new, and the test files that then fail are those the
+  candidates should name. *Shown* counts the functions whose obligations list a test of one, and
+  *matched* those that would with no cap of five tests each. The fix was designed on the 48 burgess
+  commits of that section. It was measured on 48 others, drawn with a fixed seed, and on 45 of two
+  more of the author's repositories, both private: one keeps its package three directories deep, and
+  the other keeps four, each in a `packages/*/src`. Five of them, one of burgess's and four of the
+  last's, are past the tool's limits for a diff, with the fix or without, and are in no count.
+
+| Functions caught, with an obligation | Number | Matched before | Matched after | Shown before | Shown after |
+| --- | --- | --- | --- | --- | --- |
+| burgess, not seen | 165 | 59 | 148 | 47 | 87 |
+| A package three directories deep | 60 | 22 | 58 | 21 | 47 |
+| Four packages in `packages/*/src` | 13 | 4 | 13 | 4 | 13 |
+| That repository's code elsewhere | 27 | 22 | 22 | 20 | 20 |
+
+- **As good as being told.** On all 93 burgess commits analyzed, seen or not, the report is the
+  same, obligation by obligation and test by test, as that of a copy with `scripts` written beside
+  `src` and `lib` by hand. With the cap lifted one commit differs: the copy also lists a test that
+  imports a variable named `bootstrap` from another test file, which holds `scripts/bootstrap.py`
+  loaded from its path.
+- **No other result is worse.** The 208 functions of claim-ledger, meal-manager, and distiller keep
+  a test that catches them. The 180 development cases of the benchmark give the same findings, and
+  one candidate list changes: for a new route decorator of flask, one test of the five reached only
+  through other modules' calls is now of `examples/tutorial`, whose `pyproject.toml` declares the
+  `flaskr` its tests import. That is the only directory found in the 30 repositories of those cases.
+  The test selection is the same in all 364 commits analyzed, and one finding changed category,
+  rightly, in a burgess commit the fix was designed on. The bounds of the entry above and the next,
+  and the redaction of "A literal beside a sensitive name is redacted whole", came in after the
+  measure. Merged with them, 360 of the 364 reports are the same, and 4 differ only in what is
+  redacted, as they do without this change.
+- **What it costs.** Little. The call graph reads the modules it now finds, and a module's imports
+  are looked for among its statements alone, not in every expression, which pays for part of them.
+  Beside the code it was merged into, the whole analysis runs 3.0% fewer instructions on this
+  repository's v0.35.1..v0.35.2, and 0.9, 1.4, and 3.1% more on three burgess commits, a count that
+  the machine's load does not move. The criterion allowed 5% more time, and the fix as measured took
+  less than the code before it, a median of 3.59 seconds against 4.07 on the first of those: it also
+  read each test's code once, which the entry above has since brought by itself.
+- **On a hostile repository.** A path can be as long as a file, so what a test file or a module
+  imports is spelled with its directory within the budgets those names already have, and the tests
+  of a file go on sharing what it imports. Five repositories built to fill the bounds take at most
+  17 seconds of processor time more than without this change, on a machine others were loading, and
+  50 MB more.
+- **What it does not find.** A package that no test imports by its name, as one loaded from a file
+  path with `spec_from_file_location`; the modules of a directory that has an `__init__.py` and is
+  put on the path all the same; and a module more than eight directories deep. Of the 17 burgess
+  functions left unmatched, the tests of 12 load the module from a file path, 3 changes are in
+  `server.py`, which was past the 50,000 AST nodes the analysis then read of a file, one test reads
+  the code as text, and one gets the engine it calls from a fixture of `conftest.py`.
+- **Where it can be wrong.** A file named like an installed package that a test imports, in a
+  directory of its own, can be taken for it: an `examples/flask/app.py`, for `flask.app`. On 20,000
+  random repositories whose packages' places are known, with imports Python can resolve, no name
+  was read as another module's. A quarter of those from outside the root, `src`, and `lib` were left
+  as they are, two in three of them where several packages share the name.
+- **What is left in burgess.** Its candidates are found now, and their order still hides some: for
+  61 of the 148 functions matched, the first test that catches the change is past the fifth place.
+  Three that were shown before are among them: the commit adds the file that catches each, and tests
+  of older files, matched now, rank above it. A test file the commit adds has no history, and older
+  ones score up to 0.45 for having changed with the module. That needs a measure of its own.
+- **With modules of up to 100,000 nodes read.** "A module of up to 100,000 nodes is read" was merged
+  after the measure as well, and with it burgess's `server.py` is read. Of the same 165 functions,
+  151 are matched and 83 shown, against 60 and 47 without this change. The four that leave the first
+  five places do so for the order too: tests of one or two older files, which now reach them through
+  `server.py`, take all five. On two later commits, where the call graph reads that file for the
+  tests' sake, the whole analysis runs 5.3 and 2.2% more instructions than without this change.
+
 ## The time budgets hold inside a file, and the call graph's links have a ceiling (2026-12-16)
 
 The AST stage checked its 10-second deadline between two files, and the call graph its 5 seconds

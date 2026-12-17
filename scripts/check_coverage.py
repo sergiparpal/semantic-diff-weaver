@@ -55,6 +55,8 @@ CRITICAL_MODULES = (
     # Parses an untrusted earlier analysis and writes code from it, so what it lets through
     # reaches a test file once the patch is applied.
     "skeletons.py",
+    # Decides from an untrusted repository's paths and imports which module a name means.
+    "source_layout.py",
     "test_mapper.py",
 )
 

@@ -20,12 +20,13 @@ import pytest
 from semantic_diff_weaver import call_graph, selection, service, test_mapper
 from semantic_diff_weaver.ast_diff import AstResourceLimit, extract, module_references
 from semantic_diff_weaver.ast_diff.extract import import_bindings, parse_python
-from semantic_diff_weaver.call_graph import CUT_SHORT, MAX_MODULE_PARTS, locate_module
+from semantic_diff_weaver.call_graph import CUT_SHORT
 from semantic_diff_weaver.change_groups import group_changes
 from semantic_diff_weaver.git_diff import GitRepository, changed_files
 from semantic_diff_weaver.models import TestSelection, WeaverConfig
 from semantic_diff_weaver.selection import SLOW, UNPARSED, select_tests
 from semantic_diff_weaver.service import analyze
+from semantic_diff_weaver.source_layout import MAX_MODULE_PARTS, locate_module
 from semantic_diff_weaver.test_mapper import (
     MAPPING_CUT_SHORT,
     MAX_CHAIN_PARTS,

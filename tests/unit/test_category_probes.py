@@ -780,6 +780,35 @@ def test_a_package_s_own_code_is_what_its_imports_bind_to_it(path: str, names: s
     assert first_party_names(path, extract_symbols(PACKAGE_CODE)) == names
 
 
+ENGINE_CODE = """
+import json
+from engine import ledger
+from engine.gate import check
+from engine.waves import run as run_waves
+from toolkit.gate import parse
+
+
+def answer(request):
+    return check(request)
+"""
+
+
+def test_a_package_kept_below_another_directory_is_its_modules_own() -> None:
+    """burgess keeps `kg_engine` in `scripts`, where a module's calls into the package's other
+    modules read as dependency interactions. A name of the package no file shows could be what a
+    directory named after an installed package imports from it."""
+    files = {
+        "scripts/engine/gate.py",
+        "scripts/engine/ledger/__init__.py",
+        "scripts/toolkit/gate.py",
+    }
+    symbols = extract_symbols(ENGINE_CODE)
+    path = "scripts/engine/server.py"
+    assert first_party_names(path, symbols, files=files) == {"check", "ledger"}
+    assert first_party_names(path, symbols, files={*files, "scripts/__init__.py"}) == set()
+    assert first_party_names(path, symbols) == set()
+
+
 @pytest.mark.parametrize(
     ("name", "internal"),
     [

@@ -9,7 +9,7 @@ import re
 import time
 from collections import ChainMap, Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cache, lru_cache
 from itertools import pairwise
 from pathlib import PurePosixPath
@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from .ast_diff import AstResourceLimit
 from .ast_diff.extract import parse_python
-from .call_graph import CallGraph, Node, bare_name, package_of
+from .call_graph import CallGraph, Node, bare_name, is_product_module
 from .errors import WeaverError
 from .git_diff import ChangedFile, ChangeHistory, GitRepository, GitTreeEntry
 from .models import WHOLE_TEST_FILE, BehaviorCategory, CandidateTest, WeaverConfig
@@ -30,6 +30,13 @@ from .path_policy import (
     redact_text,
 )
 from .semantic_candidates import SemanticCandidate
+from .source_layout import (
+    SOURCE_ROOTS,
+    TEST_DIRECTORIES,
+    SourceLayout,
+    importable_name,
+    package_of,
+)
 from .taxonomy import CATEGORY_PROFILES
 
 TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -112,6 +119,9 @@ TEST_INDEX_TIMEOUT_SECONDS = 60.0
 # into the modules it imports, with the tests it finds for each class; and how long it may take.
 MAX_TEST_ENTRIES = 4_000_000
 MAPPING_TIMEOUT_SECONDS = 60.0
+INDEX_CUT_SHORT = (
+    "Candidate test indexing reached its aggregate size or time limit; mapping is incomplete."
+)
 MAPPING_CUT_SHORT = (
     "Mapping changes to candidate tests stopped at its time or size limit; tests that reach a "
     "change may be missing."
@@ -192,6 +202,8 @@ class TestIndex:
     tests: list[IndexedTest]
     incomplete: bool
     warnings: list[str]
+    # The directories the tests import from that their modules' names do not leave out.
+    layout: SourceLayout = field(default_factory=SourceLayout)
 
 
 @dataclass(frozen=True)
@@ -1202,8 +1214,52 @@ def loads_at_run_time(
     return RunTimeLoads(modules=frozenset(modules), programs=_modules_run(walked), unnamed=unnamed)
 
 
+def _all_imported(tests: Iterable[IndexedTest]) -> frozenset[str]:
+    """What a file's tests import between them: most often one set, which they share."""
+    first, *others = {test.imports for test in tests} or {frozenset[str]()}
+    return first.union(*others) if others else first
+
+
+def _with_full_names(
+    path: str, tests: list[IndexedTest], layout: SourceLayout, budget: ReadingBudget
+) -> list[IndexedTest]:
+    """A file's tests with what it imports and runs named in full, as `layout` finds it, or an
+    `AstResourceLimit` when that would take more than `budget`."""
+
+    def named() -> Iterator[str]:
+        for names in {shared for test in tests for shared in (test.imports, test.modules_run)}:
+            yield from names
+        for bound in {test.bound for test in tests}:
+            yield from (target for _, target in bound)
+
+    homes = layout.homes(path, named())
+    if not homes:
+        return tests
+    budget.spend(len(homes), max(map(len, homes.values())))
+    full = {name: f"{home}.{name}" for name, home in homes.items()}
+
+    # Once for the tests that share a set, which they go on sharing.
+    @cache
+    def in_full(names: frozenset[str]) -> frozenset[str]:
+        return frozenset(full.get(name, name) for name in names)
+
+    @cache
+    def bound_in_full(bound: frozenset[tuple[str, str]]) -> frozenset[tuple[str, str]]:
+        return frozenset((name, full.get(target, target)) for name, target in bound)
+
+    return [
+        replace(
+            test,
+            imports=in_full(test.imports),
+            modules_run=in_full(test.modules_run),
+            bound=bound_in_full(test.bound),
+        )
+        for test in tests
+    ]
+
+
 def build_test_index(repo: GitRepository, head_commit: str, config: WeaverConfig) -> TestIndex:
-    tests: list[IndexedTest] = []
+    by_file: dict[str, list[IndexedTest]] = {}
     incomplete = False
     warnings: list[str] = []
     try:
@@ -1260,7 +1316,7 @@ def build_test_index(repo: GitRepository, head_commit: str, config: WeaverConfig
         budget = ReadingBudget(min(names, MAX_NAMES_PER_TEST_FILE), deadline)
         room = budget.names
         try:
-            tests.extend(_index_source(path, source, budget))
+            by_file[path] = _index_source(path, source, budget)
             names -= room - budget.names
         except READING_ERRORS as exc:
             incomplete = True
@@ -1268,10 +1324,7 @@ def build_test_index(repo: GitRepository, head_commit: str, config: WeaverConfig
                 budget.names < 0 and room < MAX_NAMES_PER_TEST_FILE
             ):
                 # What the files before it took, rather than the file, leaves it no room.
-                warnings.append(
-                    "Candidate test indexing reached its aggregate size or time limit; mapping is "
-                    "incomplete."
-                )
+                warnings.append(INDEX_CUT_SHORT)
                 break
             warnings.append(
                 f"Candidate test file {path!r} exceeded the bounds for reading it; mapping is "
@@ -1279,8 +1332,34 @@ def build_test_index(repo: GitRepository, head_commit: str, config: WeaverConfig
                 if isinstance(exc, (AstResourceLimit, MemoryError, RecursionError))
                 else f"Could not parse candidate test file {path!r}; mapping is incomplete."
             )
-    tests.sort(key=lambda item: (item.path, item.symbol))
-    return TestIndex(tests=tests, incomplete=incomplete, warnings=sorted(set(warnings)))
+    layout = SourceLayout.of(
+        repository_files,
+        {path: _all_imported(tests) for path, tests in by_file.items()},
+        lambda path: is_product_module(path, config),
+    )
+    if layout.incomplete:
+        incomplete = True
+        warnings.append(
+            "Finding the directories that tests import from exceeded its bound; mapping is "
+            "incomplete."
+        )
+    budget = ReadingBudget(names, deadline)
+    for path, tests in by_file.items() if layout.found else ():
+        try:
+            by_file[path] = _with_full_names(path, tests, layout, budget)
+        except AstResourceLimit:
+            incomplete = True
+            warnings.append(INDEX_CUT_SHORT)
+            break
+    return TestIndex(
+        tests=sorted(
+            (test for tests in by_file.values() for test in tests),
+            key=lambda item: (item.path, item.symbol),
+        ),
+        incomplete=incomplete,
+        warnings=sorted(set(warnings)),
+        layout=layout,
+    )
 
 
 def _as_module(path: str) -> str:
@@ -1291,16 +1370,6 @@ def _as_module(path: str) -> str:
     if pure.name != "__init__.py":
         return path
     return "" if pure.parent == PurePosixPath(".") else f"{pure.parent}.py"
-
-
-def _module_name(path: str) -> str:
-    named = _as_module(path)
-    if not named:
-        return ""
-    parts = list(PurePosixPath(named).with_suffix("").parts)
-    if parts and parts[0] in {"src", "lib"}:
-        parts = parts[1:]
-    return ".".join(parts)
 
 
 def _distinctive_stem(path: str) -> str | None:
@@ -1358,8 +1427,22 @@ def _name_words(name: str) -> str | None:
     return words if words.isidentifier() and not words.startswith("_") else None
 
 
+def _same_place(source_parts: Sequence[str], test_parts: Sequence[str]) -> bool:
+    """Whether a module's directories and a test's agree, as far as both name any."""
+    source = [item for item in source_parts if item not in SOURCE_ROOTS]
+    test = [item for item in test_parts if item not in TEST_DIRECTORIES]
+    return not source or not test or source[-2:] == test[-2:]
+
+
 @lru_cache(maxsize=16384)
-def _mirrored(source_path: str, test_path: str) -> bool:
+def _mirrored(source_path: str, test_path: str, home: str = "") -> bool:
+    """Whether a test file is named after a module and in its place among the tests.
+
+    `home` is the directory the tests import the module from, as `SourceLayout.home_of` gives it.
+    It is no part of the module's place, as `src` is none, and neither are the directories that
+    hold both it and the test: `packages/core/tests/test_gate.py` mirrors
+    `packages/core/src/core/gate.py`.
+    """
     source = PurePosixPath(_as_module(source_path))
     test = PurePosixPath(test_path)
     # A test file names a module without the underscores that make it private or special:
@@ -1368,9 +1451,14 @@ def _mirrored(source_path: str, test_path: str) -> bool:
     test_stem = test.stem.removeprefix("test_").removesuffix("_test")
     if source_stem != test_stem:
         return False
-    source_parts = [item for item in source.parent.parts if item not in {"src", "lib"}]
-    test_parts = [item for item in test.parent.parts if item not in {"tests", "test"}]
-    return not source_parts or not test_parts or source_parts[-2:] == test_parts[-2:]
+    source_parts, test_parts = source.parent.parts, test.parent.parts
+    if _same_place(source_parts, test_parts):
+        return True
+    above = PurePosixPath(home).parts
+    shared = 0
+    while shared < min(len(above), len(test_parts)) and above[shared] == test_parts[shared]:
+        shared += 1
+    return bool(above) and _same_place(source_parts[len(above) :], test_parts[shared:])
 
 
 def _is_private(name: str) -> bool:
@@ -1605,8 +1693,11 @@ def map_candidate_tests(
 
     @cache
     def mirrored_for(source_path: str) -> frozenset[int]:
+        home = index.layout.home_of(source_path)
         return frozenset(
-            position for position, test in enumerate(tests) if _mirrored(source_path, test.path)
+            position
+            for position, test in enumerate(tests)
+            if _mirrored(source_path, test.path, home)
         )
 
     @cache
@@ -1843,7 +1934,7 @@ def map_candidate_tests(
             continue
         name = candidate.symbol.rsplit(".", 1)[-1]
         symbol_token = name.casefold()
-        module = _module_name(candidate.path).casefold()
+        module = importable_name(candidate.path).casefold()
         mapped = mapped_for(candidate.path)
         mirrored = mirrored_for(candidate.path)
         co_changed = co_changed_for(candidate.path)

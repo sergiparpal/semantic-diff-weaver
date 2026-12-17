@@ -173,9 +173,12 @@ a chain of calls on instances across a call graph at its module limit, two test 
 each, one chaining 1,000 helpers and the other 1,000 test classes, a variable 4,990 functions read
 across a graph at its module limit, and a test selection following 999 test files through a chain
 of 999 modules at its file limit, with five-, two-, five-, five-, and five-second ceilings for the
-first five, a one-second ceiling on grouping the sixth, and a five-second ceiling on the last. They
-completed in approximately 0.04, 0.48, 0.74, 0.81, 0.87, 0.49, and 0.77 seconds in the 0.35.2 timing
-run, across six runs at a load average of 1.1 to 1.3. 0.35.1's code, timed beside it, took 0.04,
+first five, a one-second ceiling on grouping the sixth, and a five-second ceiling on the last. One
+more, added since 0.35.2, finds where packages are kept among 60,000 paths that cross the search's
+bound, and for eight test files that import 50,000 names each, in under five seconds. The first
+seven completed in approximately 0.04, 0.48, 0.74, 0.81, 0.87, 0.49, and 0.77 seconds in the
+0.35.2 timing run, across six runs at a load average of 1.1 to 1.3.
+0.35.1's code, timed beside it, took 0.04,
 0.48, 0.74, 0.80, 0.86, 0.50, and 0.79, and each test's range over the six runs overlaps the other
 tree's. Timed again with 0.35.1's code first, at a load average of 1.1, 0.35.2's took 0.04, 0.48,
 0.72, 0.78, 0.84, 0.49, and 0.75, and 0.35.1's 0.04, 0.47, 0.72, 0.78, 0.85, 0.51, and 0.75, each

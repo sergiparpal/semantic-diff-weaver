@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from semantic_diff_weaver.ast_diff import StructuralDelta
 from semantic_diff_weaver.git_diff import GitRepository, changed_files
 from semantic_diff_weaver.models import LineRange, WeaverConfig
@@ -864,3 +866,123 @@ def test_a_test_defined_twice_is_compared_by_the_definition_python_keeps(repo_fa
     index = build_test_index(git_repo, head, config)
     changed = changed_files(git_repo, base, head)
     assert changed_tests(git_repo, base, head, index, changed, config) == frozenset()
+
+
+def _matches(result: dict) -> dict[tuple[str, str], list[str]]:
+    return {
+        (test["path"], test["symbol"]): test["match_reasons"]
+        for obligation in result["test_obligations"]
+        for test in obligation["candidate_existing_tests"]
+    }
+
+
+def _request(repo: object, base: str, head: str) -> dict[str, str]:
+    return {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "json"}
+
+
+ENGINE = {
+    "__init__.py": "",
+    "gate.py": "def check(request):\n    return request{condition}\n",
+    "server.py": (
+        "from {package}.gate import check\n\n\n"
+        "def answer(request):\n    return 1 if check(request) else 0\n"
+    ),
+}
+ENGINE_TESTS = {
+    "test_gate.py": (
+        "from {package} import gate\n\n\n"
+        "def test_a_full_request_passes():\n    assert gate.check({{'id': 1}})\n"
+    ),
+    "test_server.py": (
+        "from {package}.server import answer\n\n\n"
+        "def test_an_empty_request_gets_nothing():\n    assert answer({{}}) == 0\n"
+    ),
+}
+
+
+def _engine(directory: str, tests: str, package: str, condition: str) -> dict[str, str]:
+    """A package kept in `directory`, with the tests that import it by its own name."""
+    return {
+        f"{folder}/{name}": text.format(package=package, condition=condition)
+        for folder, files in ((f"{directory}/{package}", ENGINE), (tests, ENGINE_TESTS))
+        for name, text in files.items()
+    }
+
+
+@pytest.mark.parametrize(
+    ("directory", "tests"),
+    [
+        pytest.param("src", "tests", id="src"),
+        pytest.param("scripts", "tests", id="another-directory"),
+        pytest.param("plugins/search/scripts", "tests", id="a-deeper-one"),
+        pytest.param("packages/engine/src", "packages/engine/tests", id="one-package-of-several"),
+    ],
+)
+def test_a_package_is_matched_to_its_tests_wherever_the_repository_keeps_it(
+    repo_factory, directory: str, tests: str
+) -> None:
+    """burgess keeps its package in `scripts/kg_engine`, and its tests import `kg_engine.server`.
+    Named only `scripts.kg_engine.server`, the module was one that no test imported or reached
+    through calls, the two signals that tie most changes to their tests."""
+    repo, base, head = repo_factory(
+        _engine(directory, tests, "engine", ""),
+        _engine(directory, tests, "engine", " is not None"),
+    )
+    result = analyze(_request(repo, base, head))
+    assert {item["evidence"][0]["symbol"] for item in result["behavior_changes"]} == {"check"}
+    assert _matches(result) == {
+        (f"{tests}/test_gate.py", "test_a_full_request_passes"): [
+            "mirrored source/test path",
+            "direct module or symbol import",
+            "changed symbol reached through calls",
+        ],
+        (f"{tests}/test_server.py", "test_an_empty_request_gets_nothing"): [
+            "changed symbol reached through another module's calls"
+        ],
+    }
+
+
+def test_each_service_s_tests_are_matched_to_their_own_service(repo_factory) -> None:
+    """Two services name their package `app`, and only billing's tests reach billing's `check`."""
+    before = {
+        path: text
+        for service in ("billing", "search")
+        for path, text in _engine(
+            f"services/{service}", f"services/{service}/tests", "app", ""
+        ).items()
+    }
+    changed = "services/billing/app/gate.py"
+    after = {**before, changed: before[changed].replace("request\n", "request is not None\n")}
+    repo, base, head = repo_factory(before, after)
+    matches = _matches(analyze(_request(repo, base, head)))
+    reaching = {path for (path, _), reasons in matches.items() if "reached" in " ".join(reasons)}
+    assert reaching == {
+        "services/billing/tests/test_gate.py",
+        "services/billing/tests/test_server.py",
+    }
+
+
+def test_a_call_into_a_package_kept_below_another_directory_is_its_own(repo_factory) -> None:
+    """A changed call to the package's other module is the package's own logic, as it is for one
+    in `src`, and not an interaction with a dependency."""
+    server = (
+        "from engine.gate import check\n\n\n"
+        "def answer(request):\n    ready = check(request{argument})\n    return 1 if ready else 0\n"
+    )
+    unchanged = {
+        "{directory}/engine/__init__.py": "",
+        "{directory}/engine/gate.py": "def check(request, strict=False):\n    return bool(request)\n",
+        "tests/test_server.py": ENGINE_TESTS["test_server.py"].format(package="engine"),
+    }
+    categories = []
+    for directory in ("src", "scripts"):
+        files = {path.format(directory=directory): text for path, text in unchanged.items()}
+        path = f"{directory}/engine/server.py"
+        repo, base, head = repo_factory(
+            {**files, path: server.format(argument="")},
+            {**files, path: server.format(argument=", strict=True")},
+        )
+        result = analyze(_request(repo, base, head))
+        categories.append([item["category"] for item in result["behavior_changes"]])
+    assert categories[0] == categories[1]
+    assert "dependency_interaction_change" not in categories[1]

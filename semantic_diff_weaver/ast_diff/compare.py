@@ -6,12 +6,14 @@ import builtins
 import re
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Sequence
+from collections.abc import Set as AbstractSet
 from pathlib import PurePosixPath
 from typing import Any, TypeVar
 
 from ..models import LineRange
 from ..path_policy import redact_text
 from ..source import SourceHunk
+from ..source_layout import SOURCE_ROOTS, in_own_package
 from .extract import CUT_DIGEST
 from .limits import (
     FEATURE_DELTA_KINDS,
@@ -410,17 +412,21 @@ def root_package(path: str) -> str | None:
     directory: `requests` for `src/requests/models.py`, and none for a file outside a directory.
     """
     parts = PurePosixPath(path).parts
-    if parts and parts[0] in {"src", "lib"}:
+    if parts and parts[0] in SOURCE_ROOTS:
         parts = parts[1:]
     return parts[0] if len(parts) > 1 else None
 
 
-def first_party_names(path: str, *revisions: Sequence[SymbolSnapshot]) -> frozenset[str]:
+def first_party_names(
+    path: str, *revisions: Sequence[SymbolSnapshot], files: AbstractSet[str] = frozenset()
+) -> frozenset[str]:
     """The names a module's imports bind to code of its own package, in either revision.
 
     An import is of the package's own code when it is relative, `from . import _types`, or names
     the top-level package the file belongs to, `from black.nodes import is_yield` in
-    `src/black/linegen.py`. A name some import binds to other code is not one of them.
+    `src/black/linegen.py`. Where the repository keeps that package deeper, `files`, its files,
+    show the module the import names beside this one: `from kg_engine.gate import check` in
+    `scripts/kg_engine/server.py`. A name some import binds to other code is not one of them.
     """
     root = root_package(path)
     targets: dict[str, set[str]] = {}
@@ -432,7 +438,9 @@ def first_party_names(path: str, *revisions: Sequence[SymbolSnapshot]) -> frozen
         name
         for name, imported in targets.items()
         if all(
-            target.startswith(".") or (root is not None and target.split(".", 1)[0] == root)
+            target.startswith(".")
+            or (root is not None and target.split(".", 1)[0] == root)
+            or in_own_package(path, target, files)
             for target in imported
         )
     )
