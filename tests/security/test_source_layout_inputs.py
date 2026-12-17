@@ -138,13 +138,16 @@ def test_the_tests_of_a_file_go_on_sharing_what_it_imports(repo_factory: Factory
         {
             "scripts/ledger/gate.py": "",
             "tests/test_gate.py": f"from ledger.gate import check\n{tests}",
+            "tests/test_other.py": "import json\n\n\ndef test_it():\n    assert json\n",
         },
     )
-    assert len(index.tests) == 9
-    assert index.tests[0].imports == {"scripts.ledger.gate", "scripts.ledger.gate.check"}
-    assert dict(index.tests[0].bound) == {"check": "scripts.ledger.gate.check"}
+    *own, other = index.tests
+    assert len(own) == 9
+    assert own[0].imports == {"scripts.ledger.gate", "scripts.ledger.gate.check"}
+    assert dict(own[0].bound) == {"check": "scripts.ledger.gate.check"}
     for shared in ("imports", "modules_run", "bound"):
-        assert len({id(getattr(test, shared)) for test in index.tests}) == 1
+        assert len({id(getattr(test, shared)) for test in own}) == 1
+    assert other.imports == {"json"}
 
 
 def test_a_module_s_names_take_their_directory_s_within_its_budget(

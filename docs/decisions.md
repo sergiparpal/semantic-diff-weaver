@@ -852,6 +852,12 @@ criterion written before anything ran, it holds.
   Three that were shown before are among them: the commit adds the file that catches each, and tests
   of older files, matched now, rank above it. A test file the commit adds has no history, and older
   ones score up to 0.45 for having changed with the module. That needs a measure of its own.
+- **With modules of up to 100,000 nodes read.** "A module of up to 100,000 nodes is read" was merged
+  after the measure as well, and with it burgess's `server.py` is read. Of the same 165 functions,
+  151 are matched and 83 shown, against 60 and 47 without this change. The four that leave the first
+  five places do so for the order too: tests of one or two older files, which now reach them through
+  `server.py`, take all five. On two later commits, where the call graph reads that file for the
+  tests' sake, the whole analysis runs 5.3 and 2.2% more instructions than without this change.
 
 ## The time budgets hold inside a file, and the call graph's links have a ceiling (2026-12-16)
 

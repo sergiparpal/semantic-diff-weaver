@@ -119,11 +119,11 @@
   package is in `scripts/kg_engine`, as burgess's is, no test imported or reached a changed module.
   The directories that hold packages are now found in what the tests import, set beside the
   repository's files, with nothing to configure. On 48 burgess commits the fix had not seen, the
-  candidates name a test file that fails when a change is undone for 87 of 165 changed
-  functions, against 47 before, and on 45 commits of two other repositories with packages
-  elsewhere, for 60 of 73 against 25. On the 180 development cases of the benchmark no finding
-  changes, and one candidate list does. A changed call into the file's own package is no longer
-  taken there for one to a dependency. No schema change.
+  candidates name a test file that fails when a change is undone for 87 of 165 changed functions,
+  against 47 before, or for 83 with the larger node limit above. On 45 commits of two other
+  repositories with packages elsewhere, they do for 60 of 73, against 25. On the 180 development
+  cases of the benchmark no finding changes, and one candidate list does. A changed call into the
+  file's own package is no longer taken there for one to a dependency. No schema change.
 
 ## 0.35.2 - 2026-12-11
 
