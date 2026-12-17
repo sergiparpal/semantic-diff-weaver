@@ -41,8 +41,10 @@ def _request(repo: Path, base: str, head: str) -> dict[str, Any]:
         "ledger.gate\x00.check",
         "ledger\ngate",
         "{home}.ledger",
-        "a" * 1_000_000,
-        ".".join("a" * 200_000),
+        # With names of their own: pytest keeps a test's in an environment variable, which Windows
+        # limits to 32,767 characters.
+        pytest.param("a" * 1_000_000, id="a-million-characters"),
+        pytest.param(".".join("a" * 200_000), id="two-hundred-thousand-parts"),
     ],
 )
 def test_a_name_that_is_no_module_s_finds_nothing_and_opens_nothing(
