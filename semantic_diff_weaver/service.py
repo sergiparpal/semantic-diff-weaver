@@ -1232,7 +1232,6 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
         if reportable and config.rules.max_candidate_tests_per_obligation
         else TestIndex(tests=[], incomplete=False, warnings=[])
     )
-    state.warnings.extend(test_index.warnings)
     # Tests are followed into the code they reach, and the findings of two Python symbols or more
     # are grouped by which reaches which, as are those of a symbol and of the top-level code
     # writing a variable it may read: either needs the graph. A synthetic symbol, `<module>` or
@@ -1280,9 +1279,8 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
             else frozenset()
         ),
     )
-    # Mapping asks the graph what the variables tests read hold, which its budget may cut short.
-    if call_graph is not None:
-        state.warnings.extend(call_graph.warnings)
+    # Mapping may reach a bound of its own, past those of reading the test files.
+    state.warnings.extend(test_index.warnings)
     reportable = [
         replace(item, tests=mapped_by_index.get(index, [])) for index, item in enumerate(reportable)
     ]
@@ -1333,6 +1331,19 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
         scope_truncated=state.scope_truncated,
         failed_files=ast_result.failed_files,
     )
+    change_groups = group_changes(
+        behaviors,
+        call_graph,
+        {
+            behavior.id: item.candidate.assigned_names
+            for behavior, item in zip(behaviors, reportable, strict=True)
+            # The names are of the module the finding's first evidence is about.
+            if evidence_identity(behavior.evidence) == (item.candidate.path, "<module>")
+        },
+    )
+    # The graph's budgets may cut short any question asked of it, down to the last one above.
+    if call_graph is not None:
+        state.warnings.extend(call_graph.warnings)
     limitations = _build_limitations(
         collection=collection,
         ast_result=ast_result,
@@ -1390,16 +1401,7 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
         limitations=limitations,
         coverage=coverage_summary,
         baseline=compare_with_baseline(baseline, behaviors) if baseline is not None else None,
-        change_groups=group_changes(
-            behaviors,
-            call_graph,
-            {
-                behavior.id: item.candidate.assigned_names
-                for behavior, item in zip(behaviors, reportable, strict=True)
-                # The names are of the module the finding's first evidence is about.
-                if evidence_identity(behavior.evidence) == (item.candidate.path, "<module>")
-            },
-        ),
+        change_groups=change_groups,
         llm=interpreted.status if deterministic else LlmStatus(),
         deterministic_mode=fallback_mode or partial_fallback,
         test_selection=selection,

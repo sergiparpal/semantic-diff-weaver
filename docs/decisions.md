@@ -666,6 +666,59 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A hostile file is bounded wherever it is read (2026-12-17)
+
+The AST stage reads the changed modules within budgets. The test files, a `conftest.py` beside them,
+and the modules that the call graph and the test selection follow are read elsewhere, and on 0.35.2
+one hostile file there could end an analysis, hold it, or take the machine's memory. A test of one
+deep expression, 10 KB, ended it with "failed unexpectedly". `importlib.import_module` of a name of
+50,000 parts, 100 KB, held it for up to 44 seconds, and the time grew with the square of the name.
+An `import` of 40,000 parts, 80 KB, took Python's own parser 1.7 GB. And what reaches each changed
+symbol was kept whole: 1,400 functions that one function calls, with 77,000 others calling that one,
+used up 3.3 GB and ended the analysis, in a repository whose own configuration admits 10,000 changed
+symbols.
+
+- **What the parser cannot afford is refused before it is parsed.** Nothing stops Python's parser
+  once it has started, so every source is read once before, in time linear in it. The pass refuses
+  an imported name over 500 characters, f-strings whose text the parser would read again for over
+  5,000,000,000 characters, and more than 1,000,000 tokens. It errs towards refusing, since telling
+  a comment from code is the parser's work, and only past bounds that none of 59,637 files of 17
+  large projects comes to a third of.
+- **Counts first, the clock last.** What can grow with the square of a file, or of the change, has a
+  count: the names held for the tests of one file and of the index, the symbols the tests start
+  from, the symbols walked to answer what reaches a change, and the characters the groups of
+  connected changes take. The same repository is then cut at the same place on any machine. A
+  deadline of 60 seconds for reading the test files, and one for mapping changes to them, is left
+  for work that only grows with the input.
+- **A search that is cut gives nothing, or what it was asked about alone.** A part of it would be
+  another part in the next run. A file is reported unread, a warning says that tests may be missing,
+  and no change is grouped from a part of the graph: of thousands that all reach each other, each
+  would lead a group of its own.
+- **What many share is read once.** A helper that every test calls, a base class of every test
+  class, and an expression each test repeats were read again for each, so a test file of 550 KB
+  could take more than 2 GB, and one of 750 KB held an analysis for 41 seconds. The tests are also
+  looked up by the symbols they start from, not searched for each class a change reaches. Mapping a
+  change of SQLAlchemy to its 8,849 tests takes 7 seconds of processor time, where it took 19, and
+  its analysis 580 MB rather than 870.
+- **The hostile files end.** 461 runs of the command line, over files of every shape tried, as a
+  test file, a `conftest.py`, and a module, changed or not, take at most 36 seconds and 921 MB on a
+  machine others were loading. Sixteen repositories built to grow what is asked of the graph, each
+  with the default hundred changed symbols and with a configuration that admits 10,000, take at most
+  66 seconds and 500 MB. The longest has 8,000 tests that each reach 1,990 changes, and is the one
+  that the mapping's deadline stops.
+- **The answers of the graph have a ceiling.** The oldest are forgotten and found again when asked
+  for, so a small one changes no result. Which changes reach which is held as the bits of a number:
+  as sets of symbols, 4,000 that all reach each other took a gigabyte.
+- **Real code reads the same.** The 307,380 tests in 27,288 files of the 17 projects are indexed as
+  0.35.2 indexes them. 51 changes made in those projects, of up to a hundred symbols, and 90 commits
+  of this repository were analyzed by the code before and after, with the deadlines lifted in both,
+  since the machine was loaded: all 141 analyses are the same. SQLAlchemy takes the most of the
+  graph's budget, 2,600,000 of 30,000,000 symbols walked, and of the mapping's, 2,200,000 of
+  4,000,000 that its tests start from; pandas's groups take 90,000 of 10,000,000 characters.
+- **What is left.** A megabyte of the densest code takes 920 MB to parse, within the default
+  `max_file_bytes`, since each token is a node of hundreds of bytes. The analysis keeps one such
+  tree at a time.
+
 ## The time budgets hold inside a file, and the call graph's links have a ceiling (2026-12-16)
 
 The AST stage checked its 10-second deadline between two files, and the call graph its 5 seconds
@@ -722,9 +775,10 @@ hundred variables each copied from the one before ended the analysis at Python's
 - **The hostile modules end.** The same 13 take at most 16 seconds and 116 MB from the command
   line, on a machine others were loading. Eight repositories of 10 to 400 modules, built to grow
   the graph, take at most 25 seconds and 600 MB, most of them in what the next point leaves.
-- **What is left.** Which tests reach a change, and which changes reach each other, is asked of the
-  graph once for each changed symbol, and reading the test files has only size budgets. Neither has
-  a clock: their cost is that of 100 changed symbols unless the configuration admits more.
+- **What was left.** Which tests reach a change, and which changes reach each other, was asked of
+  the graph once for each changed symbol, as many as the configuration admits, with no bound on the
+  whole, and reading the test files had only size budgets. "A hostile file is bounded wherever it is
+  read" (2026-12-17) gives both their own.
 - **The numbers stay.** 50,000 nodes, 2,000 symbols, 1,000,000 bytes, 10 seconds, and the graph's 5
   are as they were, and so are the schema, the error codes, and what an analysis within them finds.
 

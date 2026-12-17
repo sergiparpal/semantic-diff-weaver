@@ -21,6 +21,20 @@ from .models import BehaviorChange, ChangedVariables, ChangeGroup
 Variable = tuple[str, str]
 """A module-level variable: its module's path and its name."""
 
+# How many characters the groups may take between them in the result and the report, each finding
+# and each variable counted with its path and `ENTRY_CHARS` for what is written around them. A group
+# names what its entry points reach, so one finding is written again for each: sixty functions that
+# reach ten variables, with names of 400,000 characters, made a result of 240 megabytes. The largest
+# groups of 141 real changes take 90,000.
+MAX_GROUPED_CHARS = 10_000_000
+ENTRY_CHARS = 20
+
+
+def _chars(named: Node | Variable) -> int:
+    """How many characters a group takes to name a symbol or a variable."""
+    path, name = named
+    return len(path) + len(name) + ENTRY_CHARS
+
 
 def group_changes(
     behaviors: Sequence[BehaviorChange],
@@ -35,6 +49,10 @@ def group_changes(
     grouped through the variables `assigned` says its changed assignments write, by finding ID: it
     joins the group of each entry point that reaches code reading one of them, and leads none,
     since nothing calls top-level code.
+
+    There is no group when the graph leaves a question unanswered, since changes that all reach
+    each other would read as a group each, nor when the groups take more than `MAX_GROUPED_CHARS`.
+    The graph's warnings then say that connected changes are missing.
     """
     if graph is None:
         return []
@@ -52,33 +70,50 @@ def group_changes(
         elif not node[1].startswith("<") and graph.defines(node):
             findings.setdefault(node, []).append(behavior.id)
     nodes = list(findings)
-    reaches = {
-        node: {other for other in nodes if other != node and node in graph.callers(other)}
-        for node in nodes
-    }
-    reached_by = {node: {other for other in nodes if node in reaches[other]} for node in nodes}
+    changed = frozenset(nodes)
+    # Which other changed symbols each reaches and is reached by, every one as the bit of its
+    # place: as sets, four thousand that all reach each other would take a gigabyte.
+    bit = {node: 1 << place for place, node in enumerate(nodes)}
+    reaches = dict.fromkeys(nodes, 0)
+    reached_by = dict.fromkeys(nodes, 0)
+    for node in nodes:
+        for other in (graph.callers(node) & changed) - {node}:
+            reaches[other] |= bit[node]
+            reached_by[node] |= bit[other]
     # The variables each changed symbol reaches code reading, its own code among it.
     reads: dict[Node, set[Variable]] = {node: set() for node in nodes}
-    for variable in writers:
-        for node in graph.reading(*variable) & findings.keys():
+    room = MAX_GROUPED_CHARS
+    for variable, writing in writers.items():
+        reading = graph.reading(*variable) & changed
+        room -= len(reading) * len(writing) * _chars(variable)
+        if room < 0:
+            graph.cut_short()
+            return []
+        for node in reading:
             reads[node].add(variable)
+    if graph.unanswered:
+        return []
     # An entry point reaches another finding's code, and reaches back whatever reaches it.
     entries = [
         node
         for node in nodes
-        if (reaches[node] or reads[node]) and reached_by[node] <= reaches[node]
+        if (reaches[node] or reads[node]) and not reached_by[node] & ~reaches[node]
     ]
     groups: list[ChangeGroup] = []
     placed: set[Node] = set()
     for node in entries:
         if node in placed:
             continue
-        # Entry points that reach each other lead one group together.
-        leading = [other for other in entries if other == node or other in reached_by[node]]
+        # Entry points that reach each other lead one group together, and reach the same code.
+        leading = [other for other in entries if other == node or reached_by[node] & bit[other]]
         placed.update(leading)
-        members = {*leading}.union(*(reaches[entry] for entry in leading))
+        members = [other for other in nodes if other == node or reaches[node] & bit[other]]
+        room -= sum(len(findings[member]) * _chars(member) for member in members)
+        if room < 0:
+            graph.cut_short()
+            return []
         written: dict[str, set[str]] = defaultdict(set)
-        for variable in set().union(*(reads[entry] for entry in leading)):
+        for variable in reads[node]:
             for item in writers[variable]:
                 written[item].add(variable[1])
         groups.append(

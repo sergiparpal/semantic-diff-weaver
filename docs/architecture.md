@@ -228,7 +228,8 @@ variable or of its module, unless that code binds the name itself — and by wha
 code through calls: it joins the groups of the entry points that reach it, leads none, and its group
 names the variables it is reached through. The graph is built for this whenever one Python symbol
 has findings and a second symbol, or a module's changed assignments, has some too, with tests to
-follow or without. Grouping changes no finding, score, or obligation. The summary's advisory verdict
+follow or without. No change is grouped from a part of what the graph was asked, which a budget may
+leave. Grouping changes no finding, score, or obligation. The summary's advisory verdict
 reads the overall risk against the `verdict` thresholds, and an analysis that left scope unread or
 compared a commit with itself never passes.
 `baseline.py` compares the findings with those of an earlier analysis, read as untrusted JSON, by

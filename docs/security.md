@@ -46,10 +46,15 @@ import.
   checked between two symbols and at each node read of one, or at each set of links found. Between
   two checks the work grows with the file, not with the square of it, and the graph's links, where
   the memory of building it goes, have a ceiling. A check cannot interrupt one step that has
-  started, such as Python's parser, which the byte ceiling bounds, and mapping tests to the changed
-  symbols has size budgets but no deadline. `tests/security/test_analysis_budgets.py` holds the
-  adversarial regressions: modules of 600 bytes to 800 KB that took minutes or all the memory there
-  was.
+  started, such as Python's parser, which the byte ceiling bounds, and a pass over the source
+  before it. `tests/security/test_analysis_budgets.py` holds the adversarial regressions: modules
+  of 600 bytes to 800 KB that took minutes or all the memory there was.
+- What reaches a change is asked of the linked graph once for each changed symbol, and a
+  repository's own configuration may admit thousands. The questions share a budget of symbols
+  walked, the answers kept for the next one have a ceiling, and so have the characters that the
+  groups of connected changes take, since a group names all that its entry points reach. A question
+  past the budget is answered with the symbol alone, changes are never grouped from a part of the
+  graph, and a warning says that tests and connected changes may be missing.
 - Code is read as changing no behavior only where nothing in its file can run it differently. An
   `if TYPE_CHECKING:` block is set aside only in a file that imports `TYPE_CHECKING` from `typing`
   or `typing_extensions`, or assigns it `False`, and never rebinds it, sets an attribute of that
@@ -73,6 +78,17 @@ import.
   another module. `tests/security/test_hidden_changes.py` holds the adversarial regressions.
 - Candidate-test indexing is bounded by per-file size and aggregate file/byte ceilings; reaching an
   aggregate ceiling marks mapping incomplete instead of silently claiming a complete index.
+- No Python file read outside the AST stage, as a test file, a `conftest.py`, or a module the change
+  leaves alone, can end an analysis, hang it, or exhaust memory. Before any parse, one linear pass
+  refuses a source Python's own parser could not afford, which no deadline interrupts: an import
+  naming more than 500 characters, f-strings it would read again for minutes, or more than 1,000,000
+  tokens. Reading the test files has a budget of names held for each file and for the index, and
+  following the tests into what they import has one of symbols; each has a deadline of 60 seconds
+  besides. Names joined from parts stay under 1,000 characters, and a module is looked up by
+  at most 64 parts of its name. A file past a bound is reported unread and the rest is kept; a
+  search that reaches one gives nothing rather than a part, with a warning. One dense file of a
+  megabyte still takes about 900 MB to parse. `tests/security/test_hostile_sources.py` holds the
+  adversarial regressions.
 - Model input separates trusted instructions from delimited untrusted evidence. Output may reference
   only deterministic evidence IDs and cannot trigger reads, tools, subprocesses, network access, or
   configuration changes.
@@ -111,7 +127,8 @@ import.
   import as untrusted source: parsed with `ast` under 2,000 files, 32 MiB, ten seconds, and
   `rules.max_file_bytes` each, never imported or run, with a symbolic link never followed and a file
   never read by policy never named. Code a test runs in another Python, given as `-c` text, is
-  parsed one level deep. A file it cannot read whole, or a bound reached, runs the whole suite. A
+  parsed one level deep. The ten seconds hold inside a file too. A file it cannot read whole, or a
+  bound reached, runs the whole suite. A
   selected path goes into a shell and to pytest, so one holding anything but letters, digits, and
   `_./-`, or starting with `-`, makes the whole suite run instead; the Action reads the outputs
   through the environment, never into its script.

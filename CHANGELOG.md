@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- **Security:** one hostile Python file read outside the AST stage, as a test file, a `conftest.py`,
+  or a module the change leaves alone, can no longer end an analysis, hang it, or exhaust memory. On
+  0.35.2, a 10 KB test with one deep expression ended it with "failed unexpectedly", `import_module`
+  of a name of 50,000 parts, 100 KB, held it for up to 44 seconds, and an 80 KB import of 40,000
+  parts took Python's parser 1.7 GB. A source the parser could not afford is now refused in one
+  linear pass before it is parsed; reading the test files and mapping changes to them have budgets
+  of names and a deadline of 60 seconds each; and what many tests share is read once. Such a file is
+  reported unread and the rest of the analysis is kept, and the test selection runs the whole suite.
+  Over the hostile files tried, an analysis took at most 36 seconds and 921 MB on a loaded machine,
+  the memory being one dense megabyte's parse. `docs/decisions.md` records what is bounded, and
+  `tests/security/test_hostile_sources.py` holds the hostile files. No error code or schema changes.
+- **Security:** a change to code that everything calls can no longer take all the memory there is.
+  All that reaches each changed symbol was kept for each: with 1,400 changed functions that one
+  function calls, and 77,000 calling that one, an analysis took 1 GB by default, and where the
+  repository's own configuration admits all 1,400 it used up the 3.3 GB it was allowed and "failed
+  unexpectedly". Sixty functions that reach ten variables with names of 400,000 characters wrote a
+  result of 240 MB. The questions asked of the call graph now walk at most 30,000,000 symbols
+  between them, eleven times what the largest of 17 projects takes for a hundred changes; the
+  answers kept have a ceiling; and the groups of connected changes take at most 10,000,000
+  characters. Past the first or the last, a warning says that tests and connected changes may be
+  missing, and no changes are grouped. The first two now take 360 MB, and the third 65 MB with a
+  result of 200 KB.
+- **Performance:** mapping changes to tests takes less than half the processor time on the largest
+  projects: 7 seconds rather than 19 for a change of 90 findings in SQLAlchemy, and 9 rather than
+  21 for one of 106 in pandas. SQLAlchemy's analysis takes 580 MB rather than 870. On 141 changes,
+  51 made in 17 large projects and 90 commits of this repository, every analysis is the same as
+  before, as are the 307,380 tests indexed in those projects.
 - **Security:** a hostile module can no longer hold an analysis for minutes, or take all the memory
   there is, while its code is read, compared, or linked into the call graph. The 10-second AST
   deadline was checked between two files alone, and the call graph's 5 seconds between two modules
