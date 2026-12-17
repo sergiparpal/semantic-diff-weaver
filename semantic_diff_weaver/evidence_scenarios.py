@@ -46,6 +46,7 @@ from .ast_diff.types import (
     LocalChange,
     LocalDefinition,
 )
+from .ast_diff.withheld import REDACTED
 from .models import (
     MAX_OBLIGATION_TEXT_CHARS,
     MAX_OBLIGATION_TITLE_CHARS,
@@ -303,6 +304,8 @@ class Change:
     added: tuple[str, ...] = ()
     removed_total: int = 0
     added_total: int = 0
+    # Whether the values of both sides read alike, and differ in what is redacted.
+    redacted_only: bool = False
     # Each parameter whose default changed: its name, and its default before and after, if any.
     defaults: tuple[tuple[str, str | None, str | None], ...] = ()
     # The parameters the signature gained, when a caller may omit each and no old default changed.
@@ -474,6 +477,7 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         kind=delta.kind,
         removed=removed,
         added=added,
+        redacted_only=bool(metadata.get("redacted_only")),
         removed_total=(gone := _count(metadata.get("removed_total"), len(removed))),
         added_total=(came := _count(metadata.get("added_total"), len(added))),
         defaults=_defaults(delta) if defaults_changed else (),
@@ -1115,6 +1119,13 @@ def _what_changed(subject: str, evidence: Evidence, change: Change) -> str:
         # One dict literal assigned anew: the keys say what changed in it, where a quote of the
         # value as far as recorded need not reach that.
         return _rekeyed_text(subject, change.rekeyed[0])
+    if change.redacted_only:
+        now = named(change.added, change.added_total)
+        differs = "it differs" if change.added_total == 1 else "they differ"
+        return (
+            f"{subject} now {verb.now} {now} ({differs} from what it {verb.before} only in what "
+            "is redacted)"
+        )
     if (
         (change.removed_total, change.added_total) == (1, 1)
         and change.removed
@@ -1213,6 +1224,8 @@ class _Finding:
 def _default_scenarios(found: _Finding) -> tuple[Scenario, ...]:
     name, before, after = found.change.defaults[0]
     parameter, subject = quote(name), found.subject
+    # Two that read alike, as two secrets do, are told apart by nothing the scenario can quote.
+    redacted = before is not None and after is not None and str(before) == str(after)
     others = len(found.change.defaults) - 1
     also = f"; {others} more parameter default(s) changed too" if others else ""
     if name in found.change.optional_added:
@@ -1221,6 +1234,12 @@ def _default_scenarios(found: _Finding) -> tuple[Scenario, ...]:
         also = f"; {others} more optional parameter(s) added too" if others else ""
         given = f"{parameter} is omitted, as every call written before it was added does"
         then = f"The result is the one {subject} gave before {parameter} was added"
+    elif redacted:
+        given = (
+            f"{parameter} is omitted, so its new default {quote(after)} applies, which differs "
+            "from its former one only in what is redacted"
+        )
+        then = "The result is the one the new default gives, not the former one"
     elif before is not None and after is not None:
         old, new = quote_pair(before, after)
         given = f"{parameter} is omitted, so its new default {new} applies where {old} did"
@@ -1240,12 +1259,14 @@ def _default_scenarios(found: _Finding) -> tuple[Scenario, ...]:
     )
     if before is None:
         return (omitted,)
+    former = "its former default" if redacted else quote(before)
     explicit = found.scenario(
         ObligationType.POSITIVE,
-        f"Verify {subject} with {parameter} passed as the former default {quote(before)}",
-        f"{parameter} is passed explicitly as {quote(before)}, what callers got by omitting it",
+        f"Verify {subject} with {parameter} passed as "
+        f"{former if redacted else f'the former default {former}'}",
+        f"{parameter} is passed explicitly as {former}, what callers got by omitting it",
         found.called,
-        f"The result is the one {quote(before)} gave before the change",
+        f"The result is the one {'that default' if redacted else former} gave before the change",
         second=True,
     )
     return (omitted, explicit)
@@ -2259,7 +2280,12 @@ def _unnamed_scenario(found: _Finding) -> Scenario:
         added = quotes(change.added, change.added_total)
         removed = quotes(change.removed, change.removed_total)
     unnamed = f"{found.subject} changed in a way no rule names"
-    if change.added and change.removed:
+    if change.redacted_only:
+        given = (
+            f"{unnamed}: it now reads {quotes(change.added, change.added_total)}, which differs "
+            "from what it read only in what is redacted"
+        )
+    elif change.added and change.removed:
         given = f"{unnamed}: it now reads {added} where it read {removed}"
     elif change.added:
         given = f"{unnamed}: it now also reads {added}"
@@ -2803,12 +2829,12 @@ def _gained_phrases(change: Change) -> list[str]:
     for name, items, total, existed in change.gained_items:
         if name not in names:
             continue
-        shown = [quote(item) for item in items]
-        if more := total - len(shown):
+        # A secret is counted, and not named: its text tells it from no other.
+        shown = [quote(item) for item in items if item.strip("b'") != REDACTED]
+        if shown and (more := total - len(shown)):
             shown.append(f"{more} more")
-        phrases.append(
-            f"each value {quote(name)} {'gained' if existed else 'holds'}, {_series(shown)}"
-        )
+        phrase = f"each value {quote(name)} {'gained' if existed else 'holds'}"
+        phrases.append(f"{phrase}, {_series(shown)}" if shown else phrase)
     return phrases
 
 

@@ -19,6 +19,7 @@ from .extract import extract_symbols
 from .limits import AstBudget, AstResourceLimit, Deadline, check_deadline
 from .match import match_cross_file_symbols, match_symbols
 from .types import AstAnalysis, ReachedStep, StructuralDelta, SymbolSnapshot
+from .withheld import Span, Withheld, redacted_source
 
 CALLABLE_KINDS = frozenset({"function", "async_function", "method", "async_method"})
 
@@ -182,6 +183,11 @@ def _parse_changed_file(
     return old_symbols, new_symbols, source_bytes, len(old_symbols) + len(new_symbols)
 
 
+def _withheld_in(symbols: Iterable[SymbolSnapshot]) -> tuple[Span, ...]:
+    """Where the literals to withhold from a file's lines stand, as its module records them."""
+    return next((item.withheld for item in symbols if item.kind == "module"), ())
+
+
 class _ChangedLines:
     """One revision of a file, split into lines once, with its changed lines and its definitions
     in order, from which each of its symbols takes the changed lines of its own code (`own`).
@@ -196,6 +202,12 @@ class _ChangedLines:
         self, text: str | None, ranges: list[tuple[int, int]], symbols: list[SymbolSnapshot]
     ) -> None:
         self._lines = None if text is None else text.splitlines()
+        # The same lines as they are quoted, each by itself: a secret's name may be on another.
+        self._shown = (
+            redacted_source(text, withheld).splitlines()
+            if text and (withheld := _withheld_in(symbols))
+            else self._lines
+        )
         self._ranges = ranges
         # Each range that holds a line, as its first and last lines. A diff's hunks come in order
         # and apart, and then those around a symbol are found by a search; others are all read.
@@ -220,9 +232,9 @@ class _ChangedLines:
         obligation quoted the docstring as the code that changed: without it, the factory changed
         only as the nested function did.
         """
-        if self._lines is None:
+        if self._lines is None or self._shown is None:
             return []
-        lines = self._lines
+        lines, shown = self._lines, self._shown
         start, end = (1, len(lines)) if symbol.kind == "module" else (symbol.start, symbol.end)
         skipped = [
             (item.start, item.end)
@@ -256,7 +268,8 @@ class _ChangedLines:
                     continue
                 line = lines[number - 1].strip()
                 if line and not line.startswith("#"):
-                    found.append((number, line))
+                    text = shown[number - 1].strip()
+                    found.append((number, line if text == line else Withheld(text, line)))
                 number += 1
         return found
 
@@ -713,4 +726,9 @@ def analyze_ast(
         failed_files=failed_files,
         changed_symbols=len(changed_symbol_keys),
         resource_limited_files=resource_limited_files,
+        withheld={
+            changed.path: spans
+            for changed, _, new_symbols in parsed
+            if (spans := _withheld_in(new_symbols))
+        },
     )

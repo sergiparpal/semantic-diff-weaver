@@ -60,6 +60,14 @@ files are read and compared first, and reading leaves part of the time (`limits.
 to compare what it read. A file whose comparison the deadline stops is reported unread and keeps
 none of its findings, since those of its first symbols would read as all that changed.
 
+A literal that the code gives a sensitive name, or compares with one, is withheld from every text
+written from the tree, since the analysis quotes a call, a default, or a changed line by itself,
+where redaction finds no name beside it. `withheld.py` marks those literals in the tree before
+anything else reads it, and leaves them there, so fingerprints and probes are of the code as it is.
+A text written without one has `[REDACTED]` in its place and keeps the text it is compared as, which
+is never shown, so a comparison finds what it did. The module's symbol records where they stand, for
+the lines quoted from the source: those that changed, and those that no test ran.
+
 The `schema_diff/` package compares the changed YAML and JSON files that are API schemas, and
 consumes `SourceRevisionPair` too. Collection reads those files apart from Python source, under a
 file count, critical paths first, and a byte total of their own, and with no hunks: a schema's

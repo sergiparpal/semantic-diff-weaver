@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import builtins
 import re
+import sys
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from collections.abc import Set as AbstractSet
+from dataclasses import replace
 from pathlib import PurePosixPath
 from typing import Any, TypeVar
 
@@ -26,6 +28,7 @@ from .limits import (
 )
 from .match import symbol_similarity
 from .types import CategoryProbe, StructuralDelta, SymbolSnapshot, at_risk_midway
+from .withheld import REDACTED, Withheld, compared
 
 # What a module-level name shadows when the module binds it.
 BUILTIN_NAMES = frozenset(dir(builtins))
@@ -50,7 +53,7 @@ def is_reordering(old_order: Sequence[str], new_order: Sequence[str]) -> bool:
     same statements occur in a different sequence, which is exactly a permutation — the
     same test ``_append_call_delta`` already applies to call names.
     """
-    return old_order != new_order and sorted(old_order) == sorted(new_order)
+    return old_order != new_order and Counter(old_order) == Counter(new_order)
 
 
 def ranges_overlap(start: int, end: int, hunk_start: int, hunk_count: int) -> bool:
@@ -242,7 +245,8 @@ def _under_placeholders(snapshot: SymbolSnapshot, feature: str) -> list[str]:
         parts.append(renamed(text[read:]))
         return "".join(parts)
 
-    return [under(text) for text in feature_texts(snapshot, feature)]
+    # Compared, and never shown: two texts that differ in what was withheld from them differ.
+    return [under(compared(text)) for text in feature_texts(snapshot, feature)]
 
 
 def renamed_apart(old: SymbolSnapshot, new: SymbolSnapshot, feature: str) -> bool:
@@ -327,15 +331,60 @@ def _around_difference(removed: list[str], added: list[str]) -> tuple[list[str],
     return [f"…{before[start:]}"], [f"…{after[start:]}"]
 
 
+def _withheld_alike(
+    old: SymbolSnapshot, new: SymbolSnapshot
+) -> tuple[SymbolSnapshot, SymbolSnapshot]:
+    """Both sides, with what is withheld from one value withheld from every other that is the same
+    code: `self.key = Secret('…')` become `self.token = Secret('…')` makes the call it made, though
+    only the new name tells that the call is given a secret."""
+    withheld = [
+        text
+        for side in (old, new)
+        for values in side.features.values()
+        for text, _ in values
+        if isinstance(text, Withheld)
+    ]
+    if not withheld:
+        return old, new
+    # Of those that are the same code, the last shows the least of it.
+    withheld.sort(key=lambda text: text.count(REDACTED))
+    shown = {text.compared: text for text in withheld}
+
+    def alike(side: SymbolSnapshot) -> SymbolSnapshot:
+        features = {
+            feature: tuple((shown.get(compared(text), text), line) for text, line in values)
+            for feature, values in side.features.items()
+        }
+        return replace(side, features=features)
+
+    return alike(old), alike(new)
+
+
+def _differ_only_redacted(removed: Sequence[str], added: Sequence[str]) -> bool:
+    """Whether the values replaced others that read as they do once redacted: what differs is a
+    secret, or part of what was redacted with one."""
+    if Counter(map(compared, removed)) == Counter(map(compared, added)):
+        return False
+    before, after = (Counter(map(str, values)) for values in (removed, added))
+    if before != after and len(removed) == len(added) <= MAX_CHANGED_VALUES:
+        # A changed line is recorded with what only the patterns redact, so a few are redacted here.
+        before, after = (
+            Counter(redact_text(value, max_chars=sys.maxsize) for value in values)
+            for values in (removed, added)
+        )
+    return before == after
+
+
 def changed_value_metadata(removed: Sequence[str], added: Sequence[str]) -> dict[str, Any]:
     """Which of the values a delta shows it changed, for its metadata.
 
     The display texts join every value of each side, and stop at `MAX_DELTA_TEXT_CHARS`, so they
     cannot say which values differ. The obligations of the finding quote these instead: the
     condition a branch now tests, the call whose arguments changed. Each value is redacted again,
-    as the display text is.
+    as the display text is. Where both sides then read alike, it says so.
     """
     return {
+        **({"redacted_only": True} if _differ_only_redacted(removed, added) else {}),
         "removed": [
             redact_text(value, max_chars=MAX_CHANGED_VALUE_CHARS)
             for value in removed[:MAX_CHANGED_VALUES]
@@ -497,8 +546,8 @@ def _append_call_delta(
     if renamed_apart(old, new, "calls"):
         # The same calls, passing the same variables under new names.
         return
-    kind = "call_order_change" if sorted(old_names) == sorted(new_names) else "call_change"
     removed, added = _changed_sides(old_names, new_names)
+    kind = "call_change" if removed or added else "call_order_change"
     changed = sorted({item.split("(", 1)[0] for item in (*removed, *added)})
     flow = {"reaches_output": True} if changes_output(old, new, "calls") else {}
     internal = bool(changed) and all(
@@ -991,12 +1040,11 @@ def _append_feature_deltas(
         if renamed_apart(old, new, feature):
             # Only what the body calls its own variables differs here.
             continue
+        removed, added = _changed_sides(old_values, new_values)
         effective_kind = (
-            "condition_order_change"
-            if feature == "conditions" and sorted(old_values) == sorted(new_values)
-            else kind
+            "condition_order_change" if feature == "conditions" and not (removed or added) else kind
         )
-        metadata = changed_value_metadata(*_changed_sides(old_values, new_values))
+        metadata = changed_value_metadata(removed, added)
         if feature == "assignments":
             metadata.update(_assignment_metadata(old, new))
         if feature == "returns":
@@ -1049,6 +1097,7 @@ def only_locals_renamed(old: SymbolSnapshot, new: SymbolSnapshot) -> bool:
     return (
         old.fingerprint != new.fingerprint
         and old.signature == new.signature
+        and old.default_map == new.default_map
         and old.decorators == new.decorators
         and old.fingerprint_without_local_names is not None
         and old.fingerprint_without_local_names == new.fingerprint_without_local_names
@@ -1134,6 +1183,7 @@ def only_parameter_typing_changed(old: SymbolSnapshot, new: SymbolSnapshot) -> b
         old.qualified_name == new.qualified_name
         and old.parameters is not None
         and old.parameters == new.parameters
+        and old.default_map == new.default_map
         and old.signature != new.signature
         and old.fingerprint == new.fingerprint
         and old.decorators == new.decorators
@@ -1542,8 +1592,11 @@ def compare_symbol(
         if effective_old_path != effective_new_path:
             refactor.metadata.update(old_path=effective_old_path, new_path=effective_new_path)
         return [refactor]
+    old, new = _withheld_alike(old, new)
     result: list[StructuralDelta] = []
-    if old.signature != new.signature:
+    default_changed = old.default_map != new.default_map
+    # The signature shows no secret, so one that a default alone changed reads as it did.
+    if old.signature != new.signature or default_changed:
         result.append(
             make_structural_delta(
                 path,
@@ -1553,7 +1606,7 @@ def compare_symbol(
                 "signature_change",
                 old.signature,
                 new.signature,
-                default_changed=old.default_map != new.default_map,
+                default_changed=default_changed,
                 old_defaults=old.default_map,
                 new_defaults=new.default_map,
                 # A parameter a caller may omit, added beside the old ones, changes no default
@@ -1561,7 +1614,9 @@ def compare_symbol(
                 optional_added=list(optional_additions(old, new)),
                 # Only annotations, the return annotation, or type parameters differ: callers
                 # pass what they passed before.
-                annotations_only=old.parameters is not None and old.parameters == new.parameters,
+                annotations_only=old.parameters is not None
+                and old.parameters == new.parameters
+                and not default_changed,
             )
         )
     if old.decorators != new.decorators:

@@ -31,10 +31,14 @@ import.
 - What a sensitive name is given, the strings it is compared with, authorization values,
   credential-bearing URIs, common tokens, and private keys are redacted before evidence, model
   input, generated prose, output, or errors. A string goes as far as its own closing quote. A secret
-  is told by the name beside it or by its own form, so a literal with neither is shown, such as that
-  of `os.getenv('PASSWORD', '…')` or a changed default that an obligation quotes; `docs/decisions.md`
-  lists the others. The search takes time and memory linear in the text, whatever the repository
-  wrote there: no deadline can stop a regular expression that has started.
+  is told by the name beside it or by its own form. In Python code the syntax tree also tells it, so
+  it is withheld where the analysis quotes it apart from its name: a call within an argument, a
+  changed default, one line of several. A literal that none of these tells is shown, such as that of
+  `os.getenv('PASSWORD', '…')`; `docs/decisions.md` lists the others. Where two texts read alike
+  once redacted, an obligation says that they differ only in what is redacted, and gives no digest
+  of it, which a guess could be checked against. The search takes time and memory linear in the
+  text, whatever the repository wrote there: no deadline can stop a regular expression that has
+  started.
   `tests/security/test_redaction_inputs.py` and `tests/security/test_secret_literals.py` hold the
   adversarial regressions.
 - Decorator arguments are never retained as evidence; only bounded decorator names are recorded.
