@@ -8,9 +8,12 @@ from dataclasses import dataclass
 MAX_AST_NODES_PER_FILE = 50_000
 MAX_AST_DEPTH = 200
 MAX_SYMBOLS_PER_FILE = 2_000
-# How long a dotted name an import loads may be in a module the call graph reads. The graph spells
-# such a name whole for each attribute chain read through it: one of 100,000 characters under nine
-# thousand chains, a file of 180 KB, took 1.8 gigabytes. The longest in 5,900 real files has 100.
+# How long a dotted name an import holds may be in any file, and one it loads, package included, in
+# a module the call graph reads. Python's own parser keeps each prefix of such a name, in memory
+# that grows with its square: one of 40,000 parts, 80 KB, took 1.7 gigabytes. The graph spells it
+# whole for each attribute chain read through it: one of 100,000 characters under nine thousand
+# chains, a file of 180 KB, took 1.8. In 59,637 real files, the longest held has 155 and the
+# longest loaded 214.
 MAX_IMPORTED_NAME_CHARS = 500
 MAX_AST_SOURCE_BYTES_PER_VERSION = 1_000_000
 MAX_AST_SOURCE_BYTES_TOTAL = 16 * 1024 * 1024

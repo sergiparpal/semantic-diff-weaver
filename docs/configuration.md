@@ -125,11 +125,14 @@ Following calls across modules, which finds the tests that reach a change and th
 calls connect, has ceilings of its own: 500 modules and 8 MiB of source, each module within the AST
 ceilings above and importing no name longer than 500 characters, 5 seconds to read them, 5 more to
 link their symbols, and 2,000,000 links. Past one, the links found by then are kept and a warning
-says that some tests and connected changes may be missing.
+says that some tests and connected changes may be missing. Asking the graph what reaches each
+changed symbol walks at most 30,000,000 symbols, 50 links counting as one more, and the groups of
+connected changes take at most 10,000,000 characters between them. Past the first, a change keeps
+the tests that start from it; past either, no changes are grouped, and the same warning says so.
 
 Candidate-test indexing also has non-configurable safety ceilings of 500 test files and 8 MiB of
 aggregate UTF-8 test source, 2,000,000 names held for the tests of one file and 8,000,000 for all of
-them, and 60 seconds. Mapping changes to those tests has 30 seconds and 4,000,000 symbols for the
+them, and 60 seconds. Mapping changes to those tests has 60 seconds and 4,000,000 symbols for the
 tests to start from. These ceilings cannot be expanded by repository configuration. Reaching one
 emits a warning and uses `mapping_incomplete` when no candidate is found.
 

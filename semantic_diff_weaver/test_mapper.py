@@ -111,7 +111,7 @@ TEST_INDEX_TIMEOUT_SECONDS = 60.0
 # How many symbols the tests may start from between them, as `map_candidate_tests` follows each
 # into the modules it imports, with the tests it finds for each class; and how long it may take.
 MAX_TEST_ENTRIES = 4_000_000
-MAPPING_TIMEOUT_SECONDS = 30.0
+MAPPING_TIMEOUT_SECONDS = 60.0
 MAPPING_CUT_SHORT = (
     "Mapping changes to candidate tests stopped at its time or size limit; tests that reach a "
     "change may be missing."
@@ -176,11 +176,12 @@ class ReadingBudget:
     def spend(self, names: int, chars: int = 0) -> None:
         """Count `names` more, each of `chars` characters, and stop past either bound."""
         self.names -= names * (1 + chars // CHARS_PER_NAME)
-        if self.names < 0:
-            raise AstResourceLimit("test file name budget exceeded")
         self.check()
 
     def check(self) -> None:
+        """Stop past either bound, which a budget already spent is."""
+        if self.names < 0:
+            raise AstResourceLimit("test file name budget exceeded")
         if time.monotonic() >= self.deadline:
             raise AstResourceLimit("test file deadline exceeded")
 
@@ -1747,25 +1748,44 @@ def map_candidate_tests(
         return in_bounds(holding(position))
 
     @cache
+    def tests_at(of: Callable[[int], frozenset[Node]]) -> dict[Node, list[int]]:
+        """The tests by each symbol that `entries_of` or `held_of` gives them, so that what
+        thousands of classes lead to is not looked for in every test."""
+        found: dict[Node, list[int]] = defaultdict(list)
+        for position in range(len(tests)):
+            for node in of(position):
+                found[node].append(position)
+        return found
+
+    @cache
+    def started() -> frozenset[Node]:
+        """The symbols that some test starts from."""
+        return frozenset(tests_at(entries_of))
+
+    def starting_from(symbols: frozenset[Node]) -> set[int]:
+        """The tests that start from any of some symbols."""
+        by_symbol = tests_at(entries_of)
+        return set[int]().union(*(by_symbol[node] for node in symbols & started()))
+
+    @cache
     def class_reachers(cls: Node) -> frozenset[int]:
         """The tests that may hold an instance of a class: they reach it through calls, which
         make or return one, or read a module-level variable holding one. Loading the module
         that makes one at import hands the test none."""
         callers = graph.callers(cls) if graph is not None else frozenset()
-        return in_bounds(
-            position
-            for position in range(len(tests))
-            if entries_of(position) & callers or cls in held_of(position)
-        )
+        return in_bounds(starting_from(callers).union(tests_at(held_of).get(cls, ())))
 
-    def reaches(position: int, path: str, ancestors: frozenset[Node], local: bool) -> bool:
-        if entries_of(position) & ancestors:
-            return True
-        # A test related to the module by its file, not its imports, starts from what it names.
-        return local and any(
-            (path, symbol) in ancestors
-            for name in tests[position].reach_names
-            for symbol in (graph.named(path, name) if graph else ())
+    def reaching_through(symbols: frozenset[Node], path: str, local: frozenset[int]) -> set[int]:
+        """The tests that start from any of some symbols. One related to a module by its file,
+        not its imports, starts from what it names there."""
+        return starting_from(symbols).union(
+            position
+            for position in local
+            if any(
+                (path, symbol) in symbols
+                for name in tests[position].reach_names
+                for symbol in (graph.named(path, name) if graph else ())
+            )
         )
 
     @cache
@@ -1877,17 +1897,8 @@ def map_candidate_tests(
             node = (candidate.path, candidate.symbol)
             ancestors = graph.reaching(node)
             local = mapped | mirrored
-            reaching = {
-                position
-                for position in range(len(tests))
-                if reaches(position, candidate.path, ancestors, position in local)
-            }
-            through_calls = graph.callers(node)
-            called = {
-                position
-                for position in reaching
-                if reaches(position, candidate.path, through_calls, position in local)
-            }
+            reaching = reaching_through(ancestors, candidate.path, local)
+            called = reaching & reaching_through(graph.callers(node), candidate.path, local)
             # They start from it, naming it in a module they import, through a helper too, or
             # call it on an instance of a class they make or name themselves or read from a
             # module-level variable: `repo = JsonFridgeRepository(path); repo.load_entries()`.
@@ -1901,13 +1912,13 @@ def map_candidate_tests(
                 or (position in local and body_key in tests[position].reach_names)
             }
             if node in graph.methods:
-                callers = attribute_positions.get(body_key, empty)
-                for receiver in in_time(graph.receivers(node)) if callers else ():
-                    direct.update(
-                        position
-                        for position in callers
-                        if receiver in entries_of(position) or receiver in held_of(position)
-                    )
+                receivers = graph.receivers(node)
+                direct.update(
+                    position
+                    for position in attribute_positions.get(body_key, empty)
+                    if not receivers.isdisjoint(entries_of(position))
+                    or not receivers.isdisjoint(held_of(position))
+                )
             # `cart = make_cart(); cart.total()`: a test that reaches a class through its calls
             # and uses a method's name as an attribute reaches the method. Only the classes its
             # own entries reach count, not those of the methods it reaches this way.
@@ -1974,13 +1985,7 @@ def map_candidate_tests(
             and _is_private(name)
             and not graph.modules[candidate.path].symbols[candidate.symbol].decorated
             and not (reaching or bodied or named)
-            and (
-                related
-                or any(
-                    entries_of(position) & graph.reaching((candidate.path, "<module>"))
-                    for position in range(len(tests))
-                )
-            )
+            and (related or starting_from(graph.reaching((candidate.path, "<module>"))))
         ):
             # A private helper is called only through its own module. When tests load the
             # module and none reaches or names the helper, neither their file nor a test named

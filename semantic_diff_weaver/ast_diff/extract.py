@@ -266,26 +266,26 @@ def _writes_on_instance(*targets: ast.expr) -> bool:
     return False
 
 
-# What a source may ask of Python's own parser, which no deadline stops once it has started. Of
-# 59,637 files of 17 large projects, none comes to a third of the first bound or an eighth of the
-# second, and the third refuses nothing of a million characters, the default `max_file_bytes`.
+# What a source may ask of Python's own parser, which no deadline stops once it has started, beside
+# the names its imports hold (`limits.MAX_IMPORTED_NAME_CHARS`). Of 59,637 files of 17 large
+# projects, none comes to an eighth of the first bound, and the second refuses nothing of a million
+# characters, the default `max_file_bytes`.
 #
-# The longest dotted name an import may hold. The parser keeps each of its prefixes, in memory that
-# grows with the square of the name: one of 40,000 parts, 80 KB, took 1.7 gigabytes.
-MAX_IMPORT_CHARS = 500
 # How many characters it may read again for f-strings, at most the whole source at each `{` and
-# each `!`: a megabyte of `f'{a}{a}...'` took 16 seconds, and minutes on Python 3.11.
+# each `!`: a megabyte of `f'{a}{a}...'` took 6 seconds, or 49 on Python 3.11, and two take four
+# times that.
 MAX_FSTRING_READS = 5_000_000_000
 # How many tokens: a node of the tree takes hundreds of bytes, and the densest code has one node a
-# token, so the eight megabytes a repository's own `max_file_bytes` can allow would take seven
-# gigabytes.
+# token, so each megabyte that a repository's own `max_file_bytes` allows past the default would
+# take another gigabyte.
 MAX_SOURCE_TOKENS = 1_000_000
 # What a name is made of, as Python's tokenizer reads it: every character past ASCII is part of
 # one, whether or not the name turns out valid.
 _NAME_CHARS = rf"\w{chr(0x80)}-{chr(0x10FFFF)}"
 _CONTINUATION = re.compile(r"\\(?:\r\n?|\n)")
 _LONG_IMPORT = re.compile(
-    rf"(?:import|from)(?![{_NAME_CHARS}])[{_NAME_CHARS} \t\f.,]{{{MAX_IMPORT_CHARS + 1},}}",
+    rf"(?:import|from)(?![{_NAME_CHARS}])"
+    rf"[{_NAME_CHARS} \t\f.,]{{{limits.MAX_IMPORTED_NAME_CHARS + 1},}}",
     re.ASCII,
 )
 _DOTTED_NAME = re.compile(rf"[{_NAME_CHARS}]+(?:[ \t\f]*\.[ \t\f]*[{_NAME_CHARS}]+)*", re.ASCII)
@@ -301,7 +301,8 @@ def _check_parsable(source: str) -> None:
     """
     for match in _LONG_IMPORT.finditer(_CONTINUATION.sub(" ", source)):
         for name in _DOTTED_NAME.finditer(match[0]):
-            if len(name[0]) - sum(map(name[0].count, " \t\f")) > MAX_IMPORT_CHARS:
+            blanks = sum(map(name[0].count, " \t\f"))
+            if len(name[0]) - blanks > limits.MAX_IMPORTED_NAME_CHARS:
                 raise AstResourceLimit("imported name budget exceeded")
     reads = (source.count("{") + source.count("!")) * len(source)
     if reads > MAX_FSTRING_READS and _FSTRING.search(source):

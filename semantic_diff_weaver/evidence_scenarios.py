@@ -3065,7 +3065,8 @@ def _followed(
         if calling and all(name in called_anew.get(node, ()) for node in calling):
             followed.append(item.id)
             callers.extend(calling)
-    return tuple(followed), callers
+    # The questions just asked may have been the ones that spent its budget.
+    return ((), []) if graph.incomplete else (tuple(followed), callers)
 
 
 def contexts_of(

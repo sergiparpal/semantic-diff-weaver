@@ -801,3 +801,63 @@ def test_code_that_only_hands_a_symbol_on_does_not_call_it() -> None:
     assert graph.calling(function) == {("tools.py", "show")}
     assert ("tools.py", "Box.hook") in graph.users(method)
     assert graph.calling(method) == {("tools.py", "Box.name")}
+
+
+ANSWERED = {
+    "base.py": (
+        "class Base:\n    def run(self):\n        return self._step()\n\n"
+        "    def _step(self):\n        return LIMIT\n\n\nLIMIT = 1\n"
+    ),
+    "mid.py": (
+        "import base\n\n\nclass Mid(base.Base):\n    def _step(self):\n"
+        "        return super()._step()\n\n\ndef make() -> Mid:\n    return Mid()\n"
+    ),
+    "top.py": "from mid import make\n\n\ndef main():\n    return make().run()\n",
+}
+
+
+def _answers(graph: CallGraph) -> dict[str, dict[tuple[str, str], frozenset[tuple[str, str]]]]:
+    """What the graph says of every symbol, asked in an order that has each answer wait."""
+    nodes = [(path, symbol) for path, module in graph.modules.items() for symbol in module.symbols]
+    asked = (graph.reaching, graph.callers, graph.receivers, graph.calling, graph.naming)
+    found = {question.__name__: {node: question(node) for node in nodes} for question in asked}
+    found["reading"] = {("base.py", "LIMIT"): graph.reading("base.py", "LIMIT")}
+    return found
+
+
+def test_answers_forgotten_for_room_are_found_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each symbol asked about has its own answer, and a function that everything calls is in the
+    answers of all it calls: 1,400 such took all the memory there was."""
+    whole = _answers(graph_of(ANSWERED))
+    assert ("top.py", "main") in whole["reaching"][("base.py", "Base._step")]
+    monkeypatch.setattr(call_graph, "MAX_KEPT_ANSWERS", 6)
+    graph = graph_of(ANSWERED)
+    assert _answers(graph) == _answers(graph) == whole
+    assert graph._answered == sum(map(len, graph._answers.values())) <= 6
+    assert (graph.incomplete, graph.warnings) == (False, [])
+    # The last answer is kept whatever room it takes, since the next question is often the same.
+    monkeypatch.setattr(call_graph, "MAX_KEPT_ANSWERS", 0)
+    assert _answers(graph) == whole
+    assert len(graph._answers) == 1
+
+
+def test_a_question_past_the_budget_is_answered_with_what_it_asks_about(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A part of what leads to a symbol would be another part on the next run."""
+    step, run = ("base.py", "Base._step"), ("base.py", "Base.run")
+    graph = graph_of(ANSWERED)
+    whole = graph.reaching(step)
+    assert run in whole
+    monkeypatch.setattr(call_graph, "MAX_WALKED_SYMBOLS", graph._walked)
+    # What was answered before stays so.
+    assert graph.reaching(step) == whole
+    assert (graph.incomplete, graph.unanswered) == (False, False)
+    assert graph.callers(step) == {step}
+    assert (graph.incomplete, graph.unanswered) == (True, True)
+    assert graph.warnings == [call_graph.CUT_SHORT]
+    assert graph.receivers(step) == {("base.py", "Base")}
+    assert graph.reading("base.py", "LIMIT") == graph.readers("base.py", "LIMIT") == {step}
+    # The caller in a deriving class is known by its class's bases alone.
+    assert graph.calling(step) == {run}
+    assert graph.warnings == [call_graph.CUT_SHORT]

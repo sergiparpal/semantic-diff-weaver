@@ -13,6 +13,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
+from semantic_diff_weaver import call_graph
 from semantic_diff_weaver.ast_diff import analyze_ast, module_references
 from semantic_diff_weaver.ast_diff.compare import compare_symbol, own_call_names
 from semantic_diff_weaver.ast_diff.extract import extract_symbols
@@ -96,14 +99,14 @@ def _analysis(
         for index, candidate in enumerate(build_candidates(deltas), start=1)
     ]
     changes = changes_by_evidence(deltas)
-    call_graph = _graph({PATH: new}, incomplete=incomplete) if graph else None
+    calls = _graph({PATH: new}, incomplete=incomplete) if graph else None
     obligations, _ = generate_obligations(
         behaviors,
         {},
         False,
         WeaverConfig().rules,
         changes=changes,
-        contexts=contexts_of(behaviors, changes, call_graph),
+        contexts=contexts_of(behaviors, changes, calls),
     )
     return behaviors, obligations
 
@@ -148,6 +151,29 @@ def test_without_a_whole_call_graph_no_caller_is_ruled_out() -> None:
         _analysis(old, new, incomplete=True),
     ):
         assert f"{FORMER} `_scale`" in _of("_scale", behaviors, obligations)
+
+
+def test_a_graph_whose_budget_ends_while_it_is_asked_rules_no_caller_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Which class a method's caller is in is asked of the graph, whose answers may end there: the
+    caller of `_scale` in a class deriving from its own is then not among those it names."""
+    old = (
+        "class Report:\n"
+        "    def _scale(self, value, factor):\n        return value * factor\n\n"
+        "    def total(self, item):\n        return self._scale(item, 2)\n\n\n"
+        "class Other(Report):\n"
+        "    def triple(self, item):\n        return self._scale(item, 3)\n"
+    )
+    new = old.replace("factor):", "factor, *, unit):").replace(
+        "self._scale(item, 2)", "self._scale(item, 2, unit='kg')"
+    )
+    everywhere = new.replace("self._scale(item, 3)", "self._scale(item, 3, unit='kg')")
+    former = f"{FORMER} `Report._scale`"
+    for budget in (call_graph.MAX_WALKED_SYMBOLS, 0):
+        monkeypatch.setattr(call_graph, "MAX_WALKED_SYMBOLS", budget)
+        assert former in _of("Report._scale", *_analysis(old, new))
+        assert (former in _of("Report._scale", *_analysis(old, everywhere))) is (budget == 0)
 
 
 def test_a_followed_signature_beside_another_change_is_written_from_that_change() -> None:

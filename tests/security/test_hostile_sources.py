@@ -8,6 +8,7 @@ Every source here is Python that parses, within `max_file_bytes`. On most of the
 from __future__ import annotations
 
 import ast
+import json
 import math
 import time
 from collections.abc import Callable
@@ -16,10 +17,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from semantic_diff_weaver import selection, test_mapper
+from semantic_diff_weaver import call_graph, selection, service, test_mapper
 from semantic_diff_weaver.ast_diff import AstResourceLimit, extract, module_references
 from semantic_diff_weaver.ast_diff.extract import import_bindings, parse_python
-from semantic_diff_weaver.call_graph import MAX_MODULE_PARTS, locate_module
+from semantic_diff_weaver.call_graph import CUT_SHORT, MAX_MODULE_PARTS, locate_module
+from semantic_diff_weaver.change_groups import group_changes
 from semantic_diff_weaver.git_diff import GitRepository, changed_files
 from semantic_diff_weaver.models import TestSelection, WeaverConfig
 from semantic_diff_weaver.selection import SLOW, UNPARSED, select_tests
@@ -217,8 +219,8 @@ def test_imports_no_longer_than_real_ones_are_parsed(source: str) -> None:
 
 @pytest.mark.parametrize("prefix", ["f", "F", "rf", "Rf", "fr", "fR"])
 def test_an_fstring_the_parser_reads_for_minutes_is_refused(prefix: str) -> None:
-    """The parser may read the rest of the source again at each field: a megabyte of them took it 16
-    seconds, and minutes on Python 3.11."""
+    """The parser may read the rest of the source again at each field: a megabyte of them took it 6
+    seconds, or 49 on Python 3.11, and more take time with their square."""
     fields = "{a}" * 45_000
     with pytest.raises(AstResourceLimit, match="f-string budget exceeded"):
         parse_python(f"x = {prefix}'{fields}'\n")
@@ -296,8 +298,8 @@ LOADS = {
 def test_a_module_loaded_by_a_name_without_end_hangs_nothing(
     repo_factory: Factory, load: tuple[str, str], path: str
 ) -> None:
-    """One name of a hundred kilobytes kept the analysis past a minute; these are three times that,
-    so that each place alone would take as long."""
+    """One name of a hundred kilobytes kept the analysis up to 44 seconds; these are three times as
+    long, for nine times that."""
     form = HOSTILE_MODULE if path == "other.py" else HOSTILE_TEST
     top, body = (text.format(name=_dotted(150_000)) for text in load)
     analysis = _analyzed(repo_factory, {path: form.format(top=top, body=body)})
@@ -331,7 +333,7 @@ def test_names_bound_one_to_another_stay_short() -> None:
 
 def test_an_attribute_chain_is_read_once_and_followed_so_far() -> None:
     """Each link of a chain starts one of its own, and was read and spelled whole."""
-    nodes = list(ast.walk(parse_python("x = a" + ".b" * 3000 + "\ny = c.d.e\nz = f().g.h\n")))
+    nodes = list(ast.walk(parse_python("x = a" + ".b" * 1000 + "\ny = c.d.e\nz = f().g.h\n")))
     chains = test_mapper._chains(nodes)
     followed = {"a" + ".b" * size for size in range(1, MAX_CHAIN_PARTS + 1)}
     assert chains == followed | {"c.d", "c.d.e"}
@@ -422,6 +424,75 @@ def test_mapping_cut_short_rules_no_test_out(
     assert _candidates(analyze(request)["analysis"]) == {"tests/test_mod.py::test_it"}
 
 
+def test_tests_left_when_the_budget_is_spent_are_not_followed(
+    repo_factory: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Eight thousand tests used a name that 24,000 methods have, and the methods were gathered for
+    each test before the spent budget refused them."""
+    followed: list[str] = []
+    named = call_graph.CallGraph.named
+
+    def counting(graph: call_graph.CallGraph, path: str, name: str) -> frozenset[str]:
+        followed.append(name)
+        return named(graph, path, name)
+
+    monkeypatch.setattr(call_graph.CallGraph, "named", counting)
+    monkeypatch.setattr(test_mapper, "MAX_TEST_ENTRIES", 50)
+    tests = "".join(f"def test_{index}(): mod.f(1)\n" for index in range(300))
+    analysis = _analyzed(repo_factory, {"tests/test_many.py": f"import mod\n{tests}"})
+    assert MAPPING_CUT_SHORT in analysis["warnings"]
+    assert 0 < followed.count("f") < 60
+
+
+def test_what_is_asked_of_the_call_graph_past_its_budget_is_said(
+    repo_factory: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What reaches a symbol is asked for each changed one, as many as the repository's own
+    configuration admits: 1,400 that one function calls, with 77,000 others calling it, took all the
+    memory there was."""
+    module = "def f(x):\n    return x + {0}\n\n\ndef hub(x):\n    return f(x) + {0}\n"
+
+    def analyzed() -> dict:
+        return _analyzed(repo_factory, {"mod.py": module.format(1)}, {"mod.py": module.format(2)})
+
+    whole = analyzed()
+    [group] = whole["change_groups"]
+    assert len(group["behavior_change_ids"]) == 2
+    assert CUT_SHORT not in whole["warnings"]
+
+    # The last to ask is the grouping of the changes, after the tests are mapped.
+    monkeypatch.setattr(call_graph, "MAX_KEPT_ANSWERS", 0)
+
+    def grouped_past_it(*arguments: object) -> object:
+        with monkeypatch.context() as patch:
+            patch.setattr(call_graph, "MAX_WALKED_SYMBOLS", 0)
+            return group_changes(*arguments)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(service, "group_changes", grouped_past_it)
+    late = analyzed()
+    assert late["change_groups"] == []
+    assert CUT_SHORT in late["warnings"]
+    assert _candidates(late) == _candidates(whole)
+
+    monkeypatch.setattr(call_graph, "MAX_WALKED_SYMBOLS", 0)
+    none = analyzed()
+    assert CUT_SHORT in none["warnings"]
+    assert KEPT in _candidates(none)
+
+
+def test_what_many_functions_reach_is_not_written_without_end(repo_factory: Factory) -> None:
+    """A group of connected changes names what its entry point reaches, so ten variables with names
+    of 400,000 characters that sixty functions reach made a result of 240 megabytes."""
+    name = "V" * 300_000
+    entries = "".join(f"\n\ndef f{index}():\n    return read() + {{0}}\n" for index in range(60))
+    module = f"{name} = {{0}}\n\n\ndef read():\n    return {name}\n{entries}"
+    analysis = _analyzed(repo_factory, {"mod.py": module.format(1)}, {"mod.py": module.format(2)})
+    assert len(analysis["behavior_changes"]) == 61
+    assert analysis["change_groups"] == []
+    assert CUT_SHORT in analysis["warnings"]
+    assert len(json.dumps(analysis)) < 500_000
+
+
 def test_a_base_class_is_read_once_for_every_class_that_derives_from_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -480,7 +551,7 @@ def test_the_words_of_a_long_path_are_kept_once(
 )
 def test_a_name_every_test_repeats_is_refused_when_too_long(source: str) -> None:
     """Each test of a file spells its class's name and reads what the file imports: a name of most of
-    a megabyte, for each of thousands of tests, took gigabytes or minutes."""
+    a megabyte, for each of thousands of tests, took gigabytes."""
     with pytest.raises(AstResourceLimit, match="name budget exceeded"):
         test_mapper._index_source("tests/test_a.py", source)
 
