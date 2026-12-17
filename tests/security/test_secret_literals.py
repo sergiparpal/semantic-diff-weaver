@@ -2,7 +2,9 @@
 
 Redaction took the first `=` of `password == 'x'` for an assignment's and the second for its value,
 and it ended a string at a quote of either kind. So the brief showed the literal whole, or what came
-after an apostrophe in it. Each form here is a commit, and the literal is looked for in all that an
+after an apostrophe in it. And the analysis quoted some literals without the name beside which
+redaction finds them: a call within the argument it is passed as, a default, the value of two
+targets, a line of several. Each form here is a commit, and the literal is looked for in all that an
 analysis gives: the JSON, the Markdown, and what a model is sent.
 """
 
@@ -20,12 +22,22 @@ from semantic_diff_weaver.service import analyze
 # Each holds a quote of the other kind and a blank, and words that nothing else here holds.
 OLD, NEW = '"purple\'tiger twentytwo"', '"orange\'falcon thirtyseven"'
 WORDS = re.findall(r"\w+", OLD + NEW)
+# Two others, of other lengths, which sort the other way.
+OTHERS = '"amber\'owl one"', '"scarlet\'salamander seventyseven"'
+# A string that a text is cut within, and a text cut short ends with a digest of all of it.
+LONG = f"'{'a' * 300}'"
 # Those that no changed symbol holds whole: an added module, a line no test ran, and a README.
 STATEMENTS = (
     "PASSWORD: str = SECRET",
     "CREDENTIALS = {'password': SECRET}",
     "VALID = PASSWORD == SECRET",
     "os.environ['PASSWORD'] = SECRET",
+)
+# Those whose literal only the syntax tree gives its name: a README's lines are read without one.
+PARTED = (
+    "TOKEN = Secret(SECRET)",
+    "USER, PASSWORD = 'admin', SECRET",
+    "VALID = PASSWORD == (\n        SECRET\n    )",
 )
 
 
@@ -56,9 +68,8 @@ def _function(statement: str) -> str:
     return f"def run(password, config, client):\n    {statement}\n    return client\n"
 
 
-# Each changes the literal, or something beside it that a finding quotes the literal's place for. A
-# default keeps its literal: one that changes is quoted in its obligations without the parameter's
-# name, and no pattern can tell what such a literal is.
+# Each changes the literal, or something beside it that a finding quotes the literal's place for:
+# SECRET is another on each side, and KEPT the same on both.
 FORMS = {
     "comparison": (
         _function("client.valid = password == SECRET"),
@@ -90,8 +101,24 @@ FORMS = {
         _function("config['password'] = SECRET"),
     ),
     "default": (
-        "def run(password=KEPT, tries=1):\n    return password\n",
-        "def run(password=KEPT, tries=2):\n    return password\n",
+        "def run(password=SECRET, tries=1):\n    return password\n",
+        "def run(password=SECRET, tries=2):\n    return password\n",
+    ),
+    "default alone": (
+        "def run(password=SECRET):\n    return password\n",
+        "def run(password=SECRET):\n    return password\n",
+    ),
+    "keyword-only default": (
+        "def run(*, password=Secret(SECRET), tries=1):\n    return password\n",
+        "def run(*, password=Secret(SECRET), tries=2):\n    return password\n",
+    ),
+    "default gained": (
+        "def run(password, tries=1):\n    return password\n",
+        "def run(password=SECRET, tries=2):\n    return password\n",
+    ),
+    "default lost": (
+        "def run(password=SECRET, tries=1):\n    return password\n",
+        "def run(password, tries=2):\n    return password\n",
     ),
     "annotated default": (
         "def run(password: str | None = KEPT, tries: int = 1):\n    return password\n",
@@ -109,31 +136,102 @@ FORMS = {
         _function("credentials = {'password': SECRET, 'tries': 1}"),
         _function("credentials = {'password': SECRET, 'tries': 2}"),
     ),
+    **{
+        name: (_function(statement), _function(statement))
+        for name, statement in {
+            "call within an argument": "client.open(password=Secret(SECRET))",
+            "call within an entry": "client.open({'password': Secret(SECRET)})",
+            "call given to a name": "client.password = Secret(SECRET)",
+            "call compared": "client.valid = password == Secret(SECRET)",
+            "call raised": "raise Denied(password=Secret(SECRET))",
+            "call returned": "return Login(password=Secret(SECRET))",
+            "call entered": "with Login(password=Secret(SECRET)) as client:\n        client.open()",
+            "concatenation": "client.password = config.salt + SECRET",
+            "chained targets": "client.password = client.saved = SECRET",
+            "chained targets, the name last": "client.saved = client.password = SECRET",
+            "pair of targets": "client.user, client.password = 'admin', SECRET",
+            "loop": "for password in ('admin', SECRET):\n        client.open(password)",
+            "membership": "if password in ('admin', SECRET):\n        client.open()",
+            "case": "match password:\n        case SECRET:\n            return 1",
+            "name on another line": "if password == (\n        SECRET\n    ):\n        client.open()",
+            "call cut short": f"client.open(password=Secret(SECRET, {LONG}), name={LONG})",
+            "value cut short": f"client.login = User(password=config.salt + SECRET, name={LONG})",
+        }.items()
+    },
 }
 
 
 @pytest.mark.parametrize(("before", "after"), FORMS.values(), ids=FORMS)
 def test_a_changed_literal_is_shown_nowhere(repo_factory, before: str, after: str) -> None:
-    left = _leaves(
-        repo_factory,
-        {"app.py": before.replace("SECRET", OLD).replace("KEPT", NEW)},
-        {"app.py": after.replace("SECRET", NEW).replace("KEPT", NEW)},
+    """Nor does what is shown depend on it. The same change of two other secrets gives the same but
+    for the ids of the analysis and the commits, so nothing tells a digest or a length, which a
+    guess could be checked against."""
+    first, second = (
+        _leaves(
+            repo_factory,
+            {"app.py": before.replace("SECRET", old).replace("KEPT", new)},
+            {"app.py": after.replace("SECRET", new).replace("KEPT", new)},
+        )
+        for old, new in ((OLD, NEW), OTHERS)
     )
-    assert "[REDACTED]" in left
-    assert not [word for word in WORDS if word in left]
+    assert "[REDACTED]" in first
+    assert not [word for word in WORDS if word in first]
+    first, second = (
+        re.sub(r"\bsdw_[0-9a-f]{32}\b|\b[0-9a-f]{40}\b", "", left) for left in (first, second)
+    )
+    assert first == second
 
 
 def test_an_added_module_shows_no_literal(repo_factory) -> None:
-    module = "\n".join(("import os", "", *STATEMENTS, "")).replace("SECRET", NEW)
+    module = "\n".join(("import os", "", *STATEMENTS, *PARTED, "")).replace("SECRET", NEW)
     left = _leaves(repo_factory, {"app.py": "TRIES = 1\n"}, {"settings.py": module})
     assert "settings" in left
     assert not [word for word in WORDS if word in left]
 
 
+def test_an_added_callable_shows_no_literal(repo_factory) -> None:
+    """Its obligations say what it returns, raises, prints, and leaves on its instance, and what
+    the local variables it returns are assigned."""
+    added = (
+        "\n\ndef login(client, password=SECRET):\n"
+        "    secret = Secret(SECRET)\n"
+        "    if password == Secret(SECRET):\n"
+        "        raise Denied(password=Secret(SECRET))\n"
+        "    print(Login(password=Secret(SECRET)))\n"
+        "    client.password = client.saved = SECRET\n"
+        "    return secret\n"
+    )
+    left = _leaves(
+        repo_factory,
+        {"app.py": "TRIES = 1\n"},
+        {"app.py": f"TRIES = 1\n{added}".replace("SECRET", NEW)},
+    )
+    assert "`secret`" in left and "[REDACTED]" in left
+    assert not [word for word in WORDS if word in left]
+
+
+def test_a_secret_default_that_changes_alone_is_a_finding_without_its_value(repo_factory) -> None:
+    """Both sides read alike, so nothing said that callers who omit it now get another."""
+    source = "def run(password=SECRET):\n    return password\n"
+    old, new = ({"app.py": source.replace("SECRET", secret)} for secret in (OLD, NEW))
+    repo, base, head = repo_factory(old, new)
+    analysis = analyze({"repo_path": str(repo), "base_ref": base, "head_ref": head})["analysis"]
+    (finding,) = analysis["behavior_changes"]
+    assert finding["category"] == "default_behavior_change"
+    assert [item["title"] for item in analysis["test_obligations"]] == [
+        "Verify omitted-input behavior of `run` without `password`",
+        "Verify `run` with `password` passed as its former default",
+    ]
+
+
 @pytest.mark.parametrize("secret", [NEW, f'""{NEW[:-1]}\n"""'], ids=["whole", "opened"])
-def test_a_line_no_test_ran_shows_no_literal(repo_factory, tmp_path: Path, secret: str) -> None:
+# An obligation quotes three lines at most.
+@pytest.mark.parametrize("statements", [STATEMENTS[:3], *((statement,) for statement in PARTED)])
+def test_a_line_no_test_ran_shows_no_literal(
+    repo_factory, tmp_path: Path, statements: tuple[str, ...], secret: str
+) -> None:
     """It is quoted as it was written, and on its own, without the line that closes its string."""
-    body = "".join(f"    {statement}\n" for statement in STATEMENTS[:3]).replace("SECRET", secret)
+    body = "".join(f"    {statement}\n" for statement in statements).replace("SECRET", secret)
     added = f"def run(client):\n{body}    return client\n"
     report = tmp_path / "coverage.json"
     first = [n for n, line in enumerate(added.split("\n"), start=1) if line.startswith("    ")]
@@ -147,7 +245,8 @@ def test_a_line_no_test_ran_shows_no_literal(repo_factory, tmp_path: Path, secre
         {"app.py": added},
         coverage_report=str(report),
     )
-    assert "no test ran the changed line" in left and "PASSWORD: [REDACTED]" in left
+    quoted = re.findall(r"no test ran the changed lines? [\d, -]+ of `app\.py`: ([^\"\n]*)", left)
+    assert quoted and all("[REDACTED]" in lines for lines in quoted)
     assert not [word for word in WORDS if word in left]
 
 

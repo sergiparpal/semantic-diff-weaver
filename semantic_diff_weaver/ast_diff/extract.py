@@ -35,13 +35,14 @@ from .types import (
     SymbolReferences,
     SymbolSnapshot,
 )
+from .withheld import REDACTED, Withheld, compared, composed, unparsed, withhold
 
 
 def unparse_redacted(node: ast.AST | None, limit: int = 500) -> str:
     if node is None:
         return "None"
     try:
-        return redact_text(ast.unparse(node), max_chars=limit)
+        return unparsed(node, lambda code: redact_text(code, max_chars=limit))
     except (AttributeError, RecursionError, ValueError):
         return type(node).__name__
 
@@ -60,14 +61,18 @@ def unparse_whole(node: ast.AST | None, limit: int) -> str:
     """
     if node is None:
         return "None"
+
+    def finish(code: str) -> str:
+        whole = redact_text(code, max_chars=sys.maxsize)
+        if len(whole) <= limit:
+            return whole
+        digest = hashlib.sha256(whole.encode("utf-8", "surrogatepass")).hexdigest()
+        return f"{whole[:limit]}…#{digest[:VALUE_DIGEST_CHARS]}"
+
     try:
-        whole = redact_text(ast.unparse(node), max_chars=sys.maxsize)
+        return unparsed(node, finish)
     except (AttributeError, RecursionError, ValueError):
         return type(node).__name__
-    if len(whole) <= limit:
-        return whole
-    digest = hashlib.sha256(whole.encode("utf-8", "surrogatepass")).hexdigest()
-    return f"{whole[:limit]}…#{digest[:VALUE_DIGEST_CHARS]}"
 
 
 # A cut value's digest where its text shows it: after the `…` that ends what was cut, or after the
@@ -86,29 +91,32 @@ def call_text(name: str, node: ast.Call) -> str:
     call without `clock`, and a call whose sixth argument alone changed read as the same call. A
     mapping unpacked into the keywords reads as Python writes it, `**options`, not `**=options`.
     """
-    labeled = [
-        *(("", item) for item in node.args),
-        *((f"{item.arg}=" if item.arg else "**", item.value) for item in node.keywords),
+    labels = [
+        *("" for _ in node.args),
+        *(f"{item.arg}=" if item.arg else "**" for item in node.keywords),
     ]
-    shown: list[str] = []
-    whole: list[str] = []
-    cut = False
-    for label, value in labeled:
-        text = unparse_redacted(value, sys.maxsize)
-        whole.append(f"{label}{text}")
-        if len(text) > limits.MAX_CALL_ARGUMENT_CHARS:
-            text = f"{text[: limits.MAX_CALL_ARGUMENT_CHARS]}…"
+    values = [*node.args, *(item.value for item in node.keywords)]
+
+    def call_of(texts: list[str]) -> str:
+        shown: list[str] = []
+        cut = False
+        for label, text in zip(labels, texts, strict=True):
+            if len(text) > limits.MAX_CALL_ARGUMENT_CHARS:
+                text = f"{text[: limits.MAX_CALL_ARGUMENT_CHARS]}…"
+                cut = True
+            shown.append(f"{label}{text}")
+        call = f"{name}({', '.join(shown)})"
+        if len(call) > limits.MAX_CALL_CHARS:
+            call = f"{call[: limits.MAX_CALL_CHARS]}…"
             cut = True
-        shown.append(f"{label}{text}")
-    call = f"{name}({', '.join(shown)})"
-    if len(call) > limits.MAX_CALL_CHARS:
-        call = f"{call[: limits.MAX_CALL_CHARS]}…"
-        cut = True
-    if not cut:
-        return call
-    every = f"{name}({', '.join(whole)})"
-    digest = hashlib.sha256(every.encode("utf-8", "surrogatepass")).hexdigest()
-    return f"{call}#{digest[:VALUE_DIGEST_CHARS]}"
+        if not cut:
+            return call
+        whole = (f"{label}{text}" for label, text in zip(labels, texts, strict=True))
+        every = f"{name}({', '.join(whole)})"
+        digest = hashlib.sha256(every.encode("utf-8", "surrogatepass")).hexdigest()
+        return f"{call}#{digest[:VALUE_DIGEST_CHARS]}"
+
+    return composed(call_of, (unparse_redacted(item, sys.maxsize) for item in values))
 
 
 # A boundary is what has a just-below, an exact, and a just-above case to test: an ordering, or an
@@ -395,12 +403,12 @@ def type_parameters(node: ast.AST) -> str:
 
 def function_signature(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     """Normalize the complete callable signature, including its return annotation."""
-    signature = f"{type_parameters(node)}({unparse_redacted(node.args, 900)})"
+    parts = [type_parameters(node), "(", unparse_redacted(node.args, 900), ")"]
     if node.returns is not None:
-        signature += f" -> {unparse_redacted(node.returns, 300)}"
+        parts += (" -> ", unparse_redacted(node.returns, 300))
     if node.type_comment:
-        signature += f" # type: {redact_text(node.type_comment, max_chars=300)}"
-    return signature
+        parts.append(f" # type: {redact_text(node.type_comment, max_chars=300)}")
+    return composed("".join, parts)
 
 
 def _bare(argument: ast.arg) -> ast.arg:
@@ -423,7 +431,7 @@ def function_parameters(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
         kwarg=_bare(arguments.kwarg) if arguments.kwarg else None,
         defaults=arguments.defaults,
     )
-    return f"({unparse_redacted(bare, 900)})"
+    return composed("".join, ("(", unparse_redacted(bare, 900), ")"))
 
 
 def _docstring_of(body: list[ast.stmt]) -> ast.Expr | None:
@@ -845,7 +853,7 @@ def dict_keys(value: ast.expr | None) -> tuple[tuple[tuple[str, ...], str], ...]
                 if not walk(item, here):
                     return False
                 continue
-            whole = unparse_redacted(item, sys.maxsize)
+            whole = compared(unparse_redacted(item, sys.maxsize))
             digest = hashlib.sha256(whole.encode("utf-8", "surrogatepass")).hexdigest()
             found.append((here, digest[:VALUE_DIGEST_CHARS]))
             if len(found) > limits.MAX_DICT_KEYS:
@@ -2876,7 +2884,7 @@ def dispatch_table(value: ast.expr | None) -> DispatchTable | None:
         _route_text(item): _route_text(target)
         for item, target in zip(keys, table.values, strict=True)
     }
-    arguments = ", ".join(_route_text(item) for item in (*call.args, *call.keywords))
+    arguments = composed(", ".join, map(_route_text, (*call.args, *call.keywords)))
     return (_route_text(key), arguments, fallback, awaited, tuple(routes.items()))
 
 
@@ -3047,9 +3055,13 @@ class FeatureVisitor(ast.NodeVisitor):
             elif isinstance(node.left, ast.Name):
                 self.hints.keyed_names.add(node.left.id)
         operators = ",".join(type(item).__name__ for item in node.ops)
-        self.comparisons.append((f"{unparse_redacted(node)} [{operators}]", node.lineno))
+        text = composed("".join, (unparse_redacted(node), f" [{operators}]"))
+        self.comparisons.append((text, node.lineno))
         self.probes["comparisons"].append(category_probe(node))
         self.generic_visit(node)
+
+    def _record_statement(self, kind: str, text: str) -> None:
+        self.statement_order.append(composed("".join, (f"{kind}:", text)))
 
     def _record_condition(self, test: ast.expr, lineno: int) -> None:
         text = unparse_redacted(test)
@@ -3060,7 +3072,7 @@ class FeatureVisitor(ast.NodeVisitor):
     def visit_If(self, node: ast.If) -> None:
         self.hints.tests.append(node.test)
         self._record_condition(node.test, node.lineno)
-        self.statement_order.append(f"if:{unparse_redacted(node.test, 120)}")
+        self._record_statement("if", unparse_redacted(node.test, 120))
         self.generic_visit(node)
 
     def visit_IfExp(self, node: ast.IfExp) -> None:
@@ -3074,13 +3086,13 @@ class FeatureVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Raise(self, node: ast.Raise) -> None:
-        text = BARE_RAISE if node.exc is None else unparse_redacted(node.exc)
-        if node.exc is not None:
-            self.texts[id(node.exc)] = text
+        if node.exc is None:
+            text = BARE_RAISE
+            self.statement_order.append(BARE_RAISE)
+        else:
+            text = self.texts[id(node.exc)] = unparse_redacted(node.exc)
+            self._record_statement("raise", unparse_redacted(node.exc, 120))
         self.raises.append((text, node.lineno))
-        self.statement_order.append(
-            BARE_RAISE if node.exc is None else f"raise:{unparse_redacted(node.exc, 120)}"
-        )
         self.generic_visit(node)
 
     def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
@@ -3118,7 +3130,7 @@ class FeatureVisitor(ast.NodeVisitor):
             if (table := dispatch_table(node.value)) is not None:
                 self.dispatches[text] = table
         self.returns.append((text, node.lineno))
-        self.statement_order.append(f"return:{unparse_redacted(node.value, 120)}")
+        self._record_statement("return", unparse_redacted(node.value, 120))
         self.generic_visit(node)
 
     def _record_assignment(
@@ -3142,29 +3154,28 @@ class FeatureVisitor(ast.NodeVisitor):
     def visit_Assign(self, node: ast.Assign) -> None:
         if isinstance(node.value, ast.Tuple):
             self.hints.assigned.append((node.targets, node.value))
-        targets = ", ".join(unparse_redacted(item, 100) for item in node.targets)
+        targets = composed(", ".join, (unparse_redacted(item, 100) for item in node.targets))
         value = unparse_whole(node.value, limits.MAX_ASSIGNED_VALUE_CHARS)
-        self._record_assignment(f"{targets} = {value}", node.lineno, node.value, *node.targets)
-        self.statement_order.append(f"assign:{targets}")
+        text = composed("".join, (targets, " = ", value))
+        self._record_assignment(text, node.lineno, node.value, *node.targets)
+        self._record_statement("assign", targets)
         self.generic_visit(node)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        value = (
-            f"{unparse_redacted(node.target, 100)} = "
-            f"{unparse_whole(node.value, limits.MAX_ASSIGNED_VALUE_CHARS)}"
-        )
-        self._record_assignment(value, node.lineno, node.value, node.target)
-        self.statement_order.append(f"assign:{unparse_redacted(node.target, 100)}")
+        target = unparse_redacted(node.target, 100)
+        value = unparse_whole(node.value, limits.MAX_ASSIGNED_VALUE_CHARS)
+        text = composed("".join, (target, " = ", value))
+        self._record_assignment(text, node.lineno, node.value, node.target)
+        self._record_statement("assign", target)
         self.generic_visit(node)
 
     def visit_AugAssign(self, node: ast.AugAssign) -> None:
-        value = (
-            f"{unparse_redacted(node.target, 100)} {type(node.op).__name__}= "
-            f"{unparse_whole(node.value, limits.MAX_ASSIGNED_VALUE_CHARS)}"
-        )
+        target = unparse_redacted(node.target, 100)
+        value = unparse_whole(node.value, limits.MAX_ASSIGNED_VALUE_CHARS)
+        text = composed("".join, (target, f" {type(node.op).__name__}= ", value))
         # An update in place is never read as a value redescribed: it adds to what was there.
-        self._record_assignment(value, node.lineno, None, node.target)
-        self.statement_order.append(f"assign:{unparse_redacted(node.target, 100)}")
+        self._record_assignment(text, node.lineno, None, node.target)
+        self._record_statement("assign", target)
         self.generic_visit(node)
 
     def _record_loop(self, label: str, lineno: int, *nodes: ast.expr) -> None:
@@ -3173,46 +3184,34 @@ class FeatureVisitor(ast.NodeVisitor):
         self.loops.append((label, lineno))
         self.probes["loops"].append(category_probe(*nodes))
 
-    def visit_For(self, node: ast.For) -> None:
-        self._record_loop(
-            f"for {unparse_redacted(node.target, 100)} in {unparse_redacted(node.iter, 250)}",
-            node.lineno,
-            node.target,
-            node.iter,
-        )
+    def _visit_for(self, node: ast.For | ast.AsyncFor, keyword: str) -> None:
+        target, iterated = unparse_redacted(node.target, 100), unparse_redacted(node.iter, 250)
+        label = composed("".join, (keyword, target, " in ", iterated))
+        self._record_loop(label, node.lineno, node.target, node.iter)
         self._bind(node.target)
         self.generic_visit(node)
 
+    def visit_For(self, node: ast.For) -> None:
+        self._visit_for(node, "for ")
+
     def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
-        self._record_loop(
-            f"async for {unparse_redacted(node.target, 100)} in {unparse_redacted(node.iter, 250)}",
-            node.lineno,
-            node.target,
-            node.iter,
-        )
-        self._bind(node.target)
-        self.generic_visit(node)
+        self._visit_for(node, "async for ")
 
     def visit_While(self, node: ast.While) -> None:
         self.hints.tests.append(node.test)
-        self._record_loop(f"while {unparse_redacted(node.test, 250)}", node.lineno, node.test)
+        label = composed("".join, ("while ", unparse_redacted(node.test, 250)))
+        self._record_loop(label, node.lineno, node.test)
         self._record_condition(node.test, node.lineno)
         self.generic_visit(node)
 
-    def _record_context(self, names: str, lineno: int) -> None:
-        self.contexts.append((names, lineno))
-
-    def visit_With(self, node: ast.With) -> None:
-        names = ", ".join(unparse_redacted(item.context_expr, 150) for item in node.items)
-        self._record_context(names, node.lineno)
+    def visit_With(self, node: ast.With | ast.AsyncWith) -> None:
+        entered = (unparse_redacted(item.context_expr, 150) for item in node.items)
+        self.contexts.append((composed(", ".join, entered), node.lineno))
         self._bind(*(item.optional_vars for item in node.items))
         self.generic_visit(node)
 
     def visit_AsyncWith(self, node: ast.AsyncWith) -> None:
-        names = ", ".join(unparse_redacted(item.context_expr, 150) for item in node.items)
-        self._record_context(names, node.lineno)
-        self._bind(*(item.optional_vars for item in node.items))
-        self.generic_visit(node)
+        self.visit_With(node)
 
 
 def parameter_kinds(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[tuple[str, str], ...]:
@@ -3228,6 +3227,13 @@ def parameter_kinds(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[tuple
     return tuple(kinds)
 
 
+def _default_text(default: ast.expr) -> str:
+    """A default as it is shown, compared as it is written where a part of it is redacted: one
+    secret reads as another does, and a caller that omits it gets the one the code now holds."""
+    shown = unparse_redacted(default, 200)
+    return Withheld(shown, ast.unparse(default)) if REDACTED in shown else shown
+
+
 def default_map(node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, str]:
     positional = [*node.args.posonlyargs, *node.args.args]
     result: dict[str, str] = {}
@@ -3235,10 +3241,10 @@ def default_map(node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, str]:
         for argument, default in zip(
             positional[-len(node.args.defaults) :], node.args.defaults, strict=True
         ):
-            result[argument.arg] = unparse_redacted(default, 200)
+            result[argument.arg] = _default_text(default)
     for argument, kw_default in zip(node.args.kwonlyargs, node.args.kw_defaults, strict=True):
         if kw_default is not None:
-            result[argument.arg] = unparse_redacted(kw_default, 200)
+            result[argument.arg] = _default_text(kw_default)
     return result
 
 
@@ -3357,8 +3363,8 @@ def snapshot_symbol(
             annotated = parameter_typing(node, typing)
             unread = annotations_unread(node, qualified_name, kind, typing)
     elif isinstance(node, ast.ClassDef):
-        bases = ", ".join(unparse_redacted(item, 120) for item in node.bases)
-        signature = f"{type_parameters(node)}bases({bases})"
+        bases = composed(", ".join, (unparse_redacted(item, 120) for item in node.bases))
+        signature = composed("".join, (type_parameters(node), "bases(", bases, ")"))
         defaults = {}
         decorators = tuple(decorator_name(item) for item in node.decorator_list)
         display = class_display(node, decorators)
@@ -3565,6 +3571,7 @@ def extract_symbols(
     effective_budget = budget or AstBudget.default()
     tree = parse_module(source)
     _validate_ast_budget(tree, effective_budget)
+    withheld = withhold(tree, source)
     symbols: list[SymbolSnapshot] = []
     # A file that never writes `TYPE_CHECKING` spells it no way, and is spared the walk.
     type_checking = type_checking_spellings(tree) if "TYPE_CHECKING" in source else frozenset()
@@ -3610,6 +3617,7 @@ def extract_symbols(
             snapshot.start = 1
             snapshot.end = max(1, len(source.splitlines()))
             snapshot.names, snapshot.reads, snapshot.imported = file_names(tree)
+            snapshot.withheld = withheld
         symbols.append(snapshot)
     # A class's shell leaves out its methods, which are symbols of their own, nested in it: one
     # with a method does something of its own.

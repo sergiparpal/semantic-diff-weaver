@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from .ast_diff import AstAnalysis, StructuralDelta, analyze_ast
 from .ast_diff.limits import MAX_CHANGED_VALUE_CHARS
+from .ast_diff.withheld import Span, redacted_source
 from .baseline import Baseline, compare_with_baseline, load_baseline
 from .call_graph import build_call_graph
 from .change_groups import group_changes
@@ -576,9 +577,11 @@ def _unrun_lines(
     behaviors: list[BehaviorChange],
     deltas: list[StructuralDelta],
     collection: DiffCollection,
+    withheld: Mapping[str, tuple[Span, ...]],
 ) -> dict[str, tuple[UnrunLine, ...]]:
     """Per behavior, the changed lines of its symbols' own code that the report says no test ran,
-    each with its file and its text, redacted as evidence is.
+    each with its file and its text, redacted as evidence is, without the literals `withheld`
+    places in the file: the name that tells one to be a secret may be on another line.
 
     A behavior's evidence span is its whole symbol, and a function's holds the functions nested
     in it, whose lines are theirs. So the lines are each delta's `own_lines`: inside the symbol,
@@ -595,6 +598,7 @@ def _unrun_lines(
         if delta.own_lines
     }
     texts = {item.path: item.new_text for item in collection.files if item.new_text is not None}
+    rows_of: dict[str, list[str]] = {}
     found: dict[str, tuple[UnrunLine, ...]] = {}
     for behavior in behaviors:
         by_path: dict[str, set[int]] = defaultdict(set)
@@ -602,7 +606,10 @@ def _unrun_lines(
             by_path[item.path].update(own.get(item.id, ()))
         lines: list[UnrunLine] = []
         for path in sorted(by_path):
-            rows = (texts.get(path) or "").splitlines()
+            if path not in rows_of:
+                source = redacted_source(texts.get(path) or "", withheld.get(path, ()))
+                rows_of[path] = source.splitlines()
+            rows = rows_of[path]
             # Own lines are read from this same text, so each is one of its rows.
             unrun = [n for n in sorted(coverage.unexecuted(path, by_path[path])) if n <= len(rows)]
             lines.extend(
@@ -1313,7 +1320,7 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
         coverage_states,
         changes,
         finding_contexts,
-        unrun_lines=_unrun_lines(coverage, behaviors, deltas, collection),
+        unrun_lines=_unrun_lines(coverage, behaviors, deltas, collection, ast_result.withheld),
         schema_changes=schema_changes_by_evidence(deltas),
     )
     coverage_summary = _coverage_summary(coverage, reportable, state, changed_lines)
