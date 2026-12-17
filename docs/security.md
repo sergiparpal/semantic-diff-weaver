@@ -28,10 +28,14 @@ import.
   checked so renaming a secret-looking path cannot expose its old committed content.
 - Binary, oversized, non-UTF-8, credential-named, cache, environment, and control files are omitted
   visibly.
-- Sensitive assignments, authorization values, credential-bearing URIs, common tokens, and private
-  keys are redacted before evidence, model input, generated prose, output, or errors. The search for
-  them takes time linear in the text, whatever the repository wrote there: no deadline can stop a
-  regular expression that has started. `tests/security/test_redaction_inputs.py` holds the
+- What a sensitive name is given, the strings it is compared with, authorization values,
+  credential-bearing URIs, common tokens, and private keys are redacted before evidence, model
+  input, generated prose, output, or errors. A string goes as far as its own closing quote. A secret
+  is told by the name beside it or by its own form, so a literal with neither is shown, such as that
+  of `os.getenv('PASSWORD', '…')` or a changed default that an obligation quotes; `docs/decisions.md`
+  lists the others. The search takes time and memory linear in the text, whatever the repository
+  wrote there: no deadline can stop a regular expression that has started.
+  `tests/security/test_redaction_inputs.py` and `tests/security/test_secret_literals.py` hold the
   adversarial regressions.
 - Decorator arguments are never retained as evidence; only bounded decorator names are recorded.
 - AST node count, depth, extracted symbols, similarity candidates, and a cooperative wall-clock
@@ -42,10 +46,15 @@ import.
   checked between two symbols and at each node read of one, or at each set of links found. Between
   two checks the work grows with the file, not with the square of it, and the graph's links, where
   the memory of building it goes, have a ceiling. A check cannot interrupt one step that has
-  started, such as Python's parser, which the byte ceiling bounds, and mapping tests to the changed
-  symbols has size budgets but no deadline. `tests/security/test_analysis_budgets.py` holds the
-  adversarial regressions: modules of 600 bytes to 800 KB that took minutes or all the memory there
-  was.
+  started, such as Python's parser, which the byte ceiling bounds, and a pass over the source
+  before it. `tests/security/test_analysis_budgets.py` holds the adversarial regressions: modules
+  of 600 bytes to 800 KB that took minutes or all the memory there was.
+- What reaches a change is asked of the linked graph once for each changed symbol, and a
+  repository's own configuration may admit thousands. The questions share a budget of symbols
+  walked, the answers kept for the next one have a ceiling, and so have the characters that the
+  groups of connected changes take, since a group names all that its entry points reach. A question
+  past the budget is answered with the symbol alone, changes are never grouped from a part of the
+  graph, and a warning says that tests and connected changes may be missing.
 - Code is read as changing no behavior only where nothing in its file can run it differently. An
   `if TYPE_CHECKING:` block is set aside only in a file that imports `TYPE_CHECKING` from `typing`
   or `typing_extensions`, or assigns it `False`, and never rebinds it, sets an attribute of that
@@ -69,6 +78,17 @@ import.
   another module. `tests/security/test_hidden_changes.py` holds the adversarial regressions.
 - Candidate-test indexing is bounded by per-file size and aggregate file/byte ceilings; reaching an
   aggregate ceiling marks mapping incomplete instead of silently claiming a complete index.
+- No Python file read outside the AST stage, as a test file, a `conftest.py`, or a module the change
+  leaves alone, can end an analysis, hang it, or exhaust memory. Before any parse, one linear pass
+  refuses a source Python's own parser could not afford, which no deadline interrupts: an import
+  naming more than 500 characters, f-strings it would read again for minutes, or more than 1,000,000
+  tokens. Reading the test files has a budget of names held for each file and for the index, and
+  following the tests into what they import has one of symbols; each has a deadline of 60 seconds
+  besides. Names joined from parts stay under 1,000 characters, and a module is looked up by
+  at most 64 parts of its name. A file past a bound is reported unread and the rest is kept; a
+  search that reaches one gives nothing rather than a part, with a warning. One dense file of a
+  megabyte still takes about 900 MB to parse. `tests/security/test_hostile_sources.py` holds the
+  adversarial regressions.
 - Model input separates trusted instructions from delimited untrusted evidence. Output may reference
   only deterministic evidence IDs and cannot trigger reads, tools, subprocesses, network access, or
   configuration changes.
@@ -83,7 +103,10 @@ import.
 - Where the repository keeps its packages is found by comparing the names its test files import with
   its paths, both untrusted. Neither is opened, resolved against the file system, or imported, no
   build configuration is read, and the search is bounded in depth, in the parts of a name, and in
-  the places it keeps; past its bound it finds nothing, and the report says so.
+  the places it keeps; past its bound it finds nothing, and the report says so. What a test file
+  or a module imports is then spelled with the directory before it, which can be as long as Git
+  holds a path, within the same budgets as the names themselves.
+  `tests/security/test_source_layout_inputs.py` holds the adversarial regressions.
 - Delimiter characters inside untrusted model data are JSON-escaped, and terminal/bidirectional
   controls are rendered visibly in Markdown. Repository text in a code span, a symbol or a path, is
   shown as it is between more backticks than it holds, so it can close neither the span nor its
@@ -111,7 +134,8 @@ import.
   import as untrusted source: parsed with `ast` under 2,000 files, 32 MiB, ten seconds, and
   `rules.max_file_bytes` each, never imported or run, with a symbolic link never followed and a file
   never read by policy never named. Code a test runs in another Python, given as `-c` text, is
-  parsed one level deep. A file it cannot read whole, or a bound reached, runs the whole suite. A
+  parsed one level deep. The ten seconds hold inside a file too. A file it cannot read whole, or a
+  bound reached, runs the whole suite. A
   selected path goes into a shell and to pytest, so one holding anything but letters, digits, and
   `_./-`, or starting with `-`, makes the whole suite run instead; the Action reads the outputs
   through the environment, never into its script.

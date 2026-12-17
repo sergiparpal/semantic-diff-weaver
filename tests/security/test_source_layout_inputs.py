@@ -12,7 +12,9 @@ from typing import Any
 
 import pytest
 
-import semantic_diff_weaver.source_layout as source_layout
+from semantic_diff_weaver import call_graph, source_layout, test_mapper
+from semantic_diff_weaver.git_diff import GitRepository
+from semantic_diff_weaver.models import WeaverConfig
 from semantic_diff_weaver.service import analyze
 from semantic_diff_weaver.source_layout import SourceLayout
 
@@ -57,10 +59,10 @@ def test_a_name_that_is_no_module_s_finds_nothing_and_opens_nothing(
         for function in ("open", "stat", "lstat", "scandir", "listdir"):
             patched.setattr(os, function, refuse)
         layout = SourceLayout.of(files, {"tests/test_gate.py": {name}}, lambda path: True)
-        full = layout.full_names("tests/test_gate.py", {name})
+        homes = layout.homes("tests/test_gate.py", {name})
     # `a.a.a...` starts with the module `scripts/a.py` is from `scripts`.
     assert layout.found == ({("scripts", "a")} if name.startswith("a.a") else frozenset())
-    assert set(full) == ({name} if layout.found else set())
+    assert set(homes) == ({name} if layout.found else set())
 
 
 def test_a_package_found_below_a_directory_is_parsed_and_never_run(
@@ -99,4 +101,77 @@ def test_a_repository_past_the_bound_is_analyzed_without_the_directories(
     assert result["behavior_changes"]
     assert result["warnings"] == [
         "Finding the directories that tests import from exceeded its bound; mapping is incomplete."
+    ]
+
+
+def _indexed(repo_factory: Factory, files: dict[str, str]) -> test_mapper.TestIndex:
+    path, _, head = repo_factory(files, {"README.md": "# Ledger\n"})
+    return test_mapper.build_test_index(GitRepository.open(str(path)), head, WeaverConfig())
+
+
+@pytest.mark.parametrize(("directory", "cost"), [("scripts", 2), ("d" * 40, 10)])
+def test_names_take_their_directory_s_within_the_index_s_budget(
+    repo_factory: Factory, monkeypatch: pytest.MonkeyPatch, directory: str, cost: int
+) -> None:
+    """Git holds a path as long as a file, and one test file can import a hundred thousand names:
+    one written before each of the other would take gigabytes."""
+    budget = test_mapper.ReadingBudget()
+    test_mapper._index_source("tests/test_gate.py", TEST, budget)
+    read = test_mapper.MAX_NAMES_PER_TEST_FILE - budget.names
+    files = {f"{directory}/ledger/gate.py": "def check(value):\n    return value\n"}
+    for left, full in ((cost - 1, False), (cost, True)):
+        monkeypatch.setattr(test_mapper, "MAX_NAMES_PER_TEST_INDEX", read + left)
+        index = _indexed(repo_factory, {**files, "tests/test_gate.py": TEST})
+        above = f"{directory}." if full else ""
+        assert index.tests[0].imports == {f"{above}ledger.gate", f"{above}ledger.gate.check"}
+        assert index.incomplete is not full
+        assert index.warnings == ([] if full else [test_mapper.INDEX_CUT_SHORT])
+
+
+def test_the_tests_of_a_file_go_on_sharing_what_it_imports(repo_factory: Factory) -> None:
+    """A set for each test would hold the twenty thousand names of a file ten thousand times."""
+    tests = "".join(f"\n\ndef test_{index}():\n    assert check({index})\n" for index in range(9))
+    index = _indexed(
+        repo_factory,
+        {
+            "scripts/ledger/gate.py": "",
+            "tests/test_gate.py": f"from ledger.gate import check\n{tests}",
+        },
+    )
+    assert len(index.tests) == 9
+    assert index.tests[0].imports == {"scripts.ledger.gate", "scripts.ledger.gate.check"}
+    assert dict(index.tests[0].bound) == {"check": "scripts.ledger.gate.check"}
+    for shared in ("imports", "modules_run", "bound"):
+        assert len({id(getattr(test, shared)) for test in index.tests}) == 1
+
+
+def test_a_module_s_names_take_their_directory_s_within_its_budget(
+    repo_factory: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {
+        "scripts/ledger/gate.py": "from ledger.rules import allow\n\n\ndef check(value):\n"
+        "    return allow(value)\n",
+        "scripts/ledger/rules.py": "def allow(value):\n    return value\n",
+        "tests/test_gate.py": TEST,
+    }
+    path, _, head = repo_factory(files, {"README.md": "# Ledger\n"})
+    repo = GitRepository.open(str(path))
+    index = test_mapper.build_test_index(repo, head, WeaverConfig())
+
+    def graph() -> call_graph.CallGraph:
+        imports = [name for test in index.tests for name in test.imports]
+        return call_graph.build_call_graph(
+            repo, head, WeaverConfig(), imports=imports, changed=[], layout=index.layout
+        )
+
+    # `ledger.rules` and `ledger.rules.allow`, each with `scripts` before it.
+    characters = sum(map(len, ("scripts", "ledger.rules", "scripts", "ledger.rules.allow")))
+    monkeypatch.setattr(call_graph, "MAX_IMPORTED_CHARS", characters)
+    assert set(graph().modules) == {"scripts/ledger/gate.py", "scripts/ledger/rules.py"}
+    monkeypatch.setattr(call_graph, "MAX_IMPORTED_CHARS", characters - 1)
+    unread = graph()
+    assert set(unread.modules) == set()
+    assert unread.incomplete
+    assert [warning.partition(" within ")[0] for warning in unread.warnings] == [
+        "At least one module could not be read"
     ]

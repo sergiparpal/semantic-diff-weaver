@@ -94,7 +94,7 @@ def test_a_missing_node_contributes_nothing() -> None:
         pytest.param("count == 0", True, id="equality-with-a-number"),
         pytest.param("offset != -1", True, id="inequality-with-a-signed-number"),
         pytest.param("index == len(items)", True, id="equality-with-a-length"),
-        pytest.param("token == 0", True, id="equality-redaction-would-erase"),
+        pytest.param("token == 0", True, id="equality-of-a-sensitive-name"),
         pytest.param("first == second == 0", True, id="chained-equality-with-a-number"),
         pytest.param("check(size > 3)", True, id="nested-comparison"),
         pytest.param("state == expected", False, id="equality-between-values"),
@@ -438,13 +438,13 @@ def test_the_condition_rule_reads_comparisons_from_operators(
     assert category == expected
 
 
-def test_a_comparison_redaction_erased_from_the_text_still_counts(repo_factory) -> None:
-    """`token == 0` is displayed as `token =[REDACTED] 0`: no `==` left to find."""
+def test_a_comparison_of_a_sensitive_name_is_shown_and_counts(repo_factory) -> None:
+    """`token == 0` was displayed as `token =[REDACTED] 0`, with no `==` left to find."""
     template = "def check(token):\n    if {}:\n        return 1\n    return 0\n"
     category, evidence = _condition_evidence(
         repo_factory, template.format("token == 0"), template.format("token == 1")
     )
-    assert "==" not in evidence["old"]
+    assert (evidence["old"], evidence["new"]) == ("token == 0", "token == 1")
     assert category == "boundary_change"
 
 

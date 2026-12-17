@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -125,12 +126,144 @@ def test_inline_secrets_are_redacted_and_bounded() -> None:
     assert len(redact_text("x" * 100, max_chars=12)) == 12
 
 
+# A secret as code can write it. Each ends where its own closing quote does.
+SECRETS = {
+    "plain": "'purple-tiger-22'",
+    "blanks": "'purple tiger 22'",
+    "apostrophe": '"purple\'tiger 22"',
+    "double-quote": "'purple\"tiger 22'",
+    "both-quotes": "\"'purple' tiger 22\"",
+    "escaped-quote": r"'purple\'tiger 22'",
+    "escaped-double-quote": r'"purple\"tiger 22"',
+    "escaped-backslash-last": r"'purple tiger 22\\'",
+    "label-within": '"it\'s token=purple tiger 22"',
+    "bytes": "rb'purple tiger 22'",
+    "f-string": "f'purple {tiger} 22'",
+    "triple-quoted": '"""purple \\"""tiger\n"22" """',
+    "triple-quoted-single": "'''purple \\'''tiger\n'22'\\\\'''",
+}
+
+
+@pytest.mark.parametrize("secret", SECRETS.values(), ids=SECRETS)
+@pytest.mark.parametrize(
+    ("code", "redacted"),
+    [
+        # What a label is given.
+        ("PASSWORD = SECRET", "PASSWORD = [REDACTED]"),
+        ("PASSWORD: str = SECRET", "PASSWORD: [REDACTED]"),
+        ("PASSWORD: str | None = SECRET", "PASSWORD: [REDACTED]"),
+        ("PASSWORD: Final[Optional[str]] = SECRET", "PASSWORD: [REDACTED]"),
+        ("self.password = self.saved = SECRET", "self.password = [REDACTED]"),
+        ("(password=SECRET, tries=3)", "(password=[REDACTED], tries=3)"),
+        ("(password: str=SECRET, tries=3)", "(password: [REDACTED], tries=3)"),
+        ("(password:str = SECRET, tries=3)", "(password:[REDACTED], tries=3)"),
+        ("(password: str | None=SECRET, tries=3)", "(password: [REDACTED], tries=3)"),
+        ("{'password': SECRET, 'tries': 3}", "{'password': [REDACTED], 'tries': 3}"),
+        ("password = SecretStr(SECRET) or ask()", "password = [REDACTED] or ask()"),
+        ("password = SecretStr(value=SECRET) or ask()", "password = [REDACTED] or ask()"),
+        ("password = [SECRET] or ask()", "password = [REDACTED]] or ask()"),
+        ("password = {SECRET} or ask()", "password = [REDACTED]} or ask()"),
+        ("{'password':{'old':SECRET}}", "{'password':[REDACTED]}}"),
+        ("config['password'] = SECRET", "config['password'] = [REDACTED]"),
+        ("print(password := SECRET, end='')", "print(password := [REDACTED], end='')"),
+        ("authorization: str | None = SECRET", "authorization: [REDACTED]"),
+        # What it is compared with.
+        ("if password == SECRET or debug", "if password == [REDACTED] or debug"),
+        ("return self.password != SECRET", "return self.password != [REDACTED]"),
+        ("form['password'] == SECRET or debug", "form['password'] == [REDACTED] or debug"),
+        ("form.get('password') != SECRET", "form.get('password') != [REDACTED]"),
+        ("authorization == SECRET", "authorization == [REDACTED]"),
+        # As JavaScript compares it, which a README can quote.
+        ("if (password === SECRET || debug", "if (password === [REDACTED] || debug"),
+        # What a label is given or compared with within the value of another.
+        ("CREDENTIALS = {'password': SECRET}", "CREDENTIALS = [REDACTED] [REDACTED]}"),
+        ("valid_token = password == SECRET", "valid_token = [REDACTED] == [REDACTED]"),
+        ("if not token:\n    token = SECRET", "if not token:\n    [REDACTED] = [REDACTED]"),
+    ],
+)
+def test_a_literal_beside_a_sensitive_label_is_redacted_whole(
+    code: str, redacted: str, secret: str
+) -> None:
+    assert redact_text(code.replace("SECRET", secret)) == redacted
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "token == expected",
+        "self.token != expected",
+        "if (token := next(tokens)) is None",
+        "token == 0",
+        "token != -1",
+        "token == ')'",
+        "token != '\\n'",
+        "password == ''",
+        "config['password'] = ask()",
+        "config['password'] == password",
+        "token ==",
+        "authorization ==",
+        "token_type == 'bearer'",
+        "token_type_hint != 'access_token'",
+        "kind == 'password'",
+        "tokens == 'a b'",
+    ],
+)
+def test_a_comparison_that_tells_no_secret_stays(text: str) -> None:
+    """A finding's evidence can rest on one, and `token == expected` used to read
+    `token =[REDACTED] expected`."""
+    assert redact_text(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "redacted"),
+    [
+        # Without the line that closes it, as a line no test ran is quoted: the rest of its line is
+        # its own.
+        ("password = 'purple tiger", "password = [REDACTED]"),
+        ("password = 'purple tiger\ntries = '3'", "password = [REDACTED]\ntries = '3'"),
+        ("password = '\\tpurple tiger", "password = [REDACTED]"),
+        ("password == 'purple tiger", "password == [REDACTED]"),
+        ("password: str = 'purple tiger", "password: [REDACTED]"),
+        ('password = """purple tiger', "password = [REDACTED]"),
+        ("password: str = '''purple tiger", "password: [REDACTED]"),
+        ('password: str = """purple tiger', "password: [REDACTED]"),
+        # The quote after the label closes a string, so nothing after it is the label's.
+        ("assert 'token=' in url", "assert 'token=[REDACTED] in url"),
+        # An apostrophe opens no string.
+        ("password: don't share it, it's mine", "password: [REDACTED] share it, it's mine"),
+        ("credentials:\n  password: purple\n", "credentials:\n  [REDACTED] [REDACTED]\n"),
+        ("password==purple", "password=[REDACTED]"),
+    ],
+)
+def test_a_value_is_redacted_in_text_that_is_not_whole_code(text: str, redacted: str) -> None:
+    assert redact_text(text) == redacted
+
+
 def test_incomplete_private_key_is_redacted_before_truncation() -> None:
     text = "prefix -----BEGIN PRIVATE KEY-----\nsecret-material-without-end-marker"
     redacted = redact_text(text, max_chars=50)
     assert "secret-material" not in redacted
     assert "PRIVATE KEY" not in redacted
     assert "[REDACTED]" in redacted
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "private_key=KEY",
+        'private_key = "KEY"',
+        "config['private_key'] = \"KEY\"",
+        "config['password'] = \"x KEY\"",
+        'if private_key == "KEY":',
+        "{'secret': \"KEY\"}",
+    ],
+)
+def test_a_private_key_beside_a_sensitive_label_is_redacted_whole(form: str) -> None:
+    """The value of a label took the key's first word, and the rest no longer told what it was."""
+    key = "-----BEGIN PRIVATE KEY-----\nfirst-line\nsecond-line\n-----END PRIVATE KEY-----"
+    for text in (form.replace("KEY", key), form.replace("KEY", key[:50])):
+        shown = redact_text(text)
+        assert not {"BEGIN", "first", "second", "END"} & set(re.findall(r"\w+", shown)), shown
 
 
 def test_resolved_containment_accepts_inside_and_rejects_outside(tmp_path: Path) -> None:

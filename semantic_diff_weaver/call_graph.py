@@ -18,11 +18,13 @@ budgets, never imported or executed, and bounded like the candidate-test index.
 from __future__ import annotations
 
 import time
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import replace
 
 from .ast_diff import AstResourceLimit, ModuleReferences, SymbolReferences, module_references
+from .ast_diff.extract import MAX_IMPORTED_CHARS
 from .ast_diff.limits import check_deadline
 from .errors import WeaverError
 from .git_diff import GitRepository
@@ -46,6 +48,16 @@ CALL_GRAPH_TIMEOUT_SECONDS = 5.0
 # one table of functions, 300 KB, took more than three gigabytes. SQLAlchemy, the most of thirteen
 # large projects, takes 670,000.
 MAX_CALL_GRAPH_LINKS = 2_000_000
+# How many symbols the questions asked of the linked graph may walk between them, and how many
+# links take as long as one. Each question walks all that leads to a symbol, and a repository's
+# configuration may have thousands of changed symbols asked about. Of 17 large projects,
+# SQLAlchemy takes the most, 2,600,000 for a change of a hundred.
+MAX_WALKED_SYMBOLS = 30_000_000
+LINKS_PER_SYMBOL = 50
+# How many symbols the answers kept for the next time may name, the oldest forgotten first. One
+# about a function that 77,000 symbols reach takes four megabytes, and 1,400 such took all the
+# memory there was.
+MAX_KEPT_ANSWERS = 2_000_000
 # How many re-exporting imports a name is followed through, as `pkg/__init__.py` does with
 # `from .analyze import analyze_ast`.
 MAX_REEXPORT_HOPS = 5
@@ -81,21 +93,26 @@ def bare_name(identifier: str) -> str:
     return folded.strip("_")
 
 
-def _closure(node: Node, edges: Mapping[Node, Iterable[Node]]) -> frozenset[Node]:
+def _closure(node: Node, edges: Mapping[Node, AbstractSet[Node]]) -> frozenset[Node]:
     """`node` and everything its edges lead to, transitively."""
-    return _closure_of((node,), edges)
+    return _walk((node,), edges)[0]
 
 
-def _closure_of(nodes: Iterable[Node], edges: Mapping[Node, Iterable[Node]]) -> frozenset[Node]:
-    """`nodes` and everything their edges lead to, transitively, in one walk."""
+def _walk(
+    nodes: Iterable[Node], edges: Mapping[Node, AbstractSet[Node]]
+) -> tuple[frozenset[Node], int]:
+    """`nodes` and everything their edges lead to, transitively, in one walk, and what it took, as
+    `MAX_WALKED_SYMBOLS` counts it."""
     seen = set(nodes)
     pending = list(seen)
+    links = 0
     while pending:
-        for following in edges.get(pending.pop(), ()):
-            if following not in seen:
-                seen.add(following)
-                pending.append(following)
-    return frozenset(seen)
+        if following := edges.get(pending.pop()):
+            links += len(following)
+            new = following - seen
+            seen |= new
+            pending.extend(new)
+    return frozenset(seen), len(seen) + links // LINKS_PER_SYMBOL
 
 
 class CallGraph:
@@ -183,7 +200,6 @@ class CallGraph:
                 )
                 if returned:
                     self._returns[(path, qualified)] = returned
-        self._heirs: dict[Node, frozenset[Node]] = {}
         # What each module-level variable holds, and each dotted name that names one.
         self._holdings: dict[Variable, frozenset[Node]] = {}
         self._instances: dict[str, frozenset[Node]] = {}
@@ -200,16 +216,20 @@ class CallGraph:
                     self._spend(len(found))
             self._call_methods(uses)
         except AstResourceLimit:
-            self._cut_short()
-        # The time was for linking: a question asked of the graph later has only its size to keep.
+            self.cut_short()
+        # The time was for linking: the questions asked of the graph later have a size to keep.
         self._deadline = None
         self._users: dict[Node, set[Node]] = defaultdict(set)
         for node, targets in uses.items():
             targets.discard(node)
             for target in targets:
                 self._users[target].add(node)
-        self._reaching: dict[Node, frozenset[Node]] = {}
-        self._callers: dict[Node, frozenset[Node]] = {}
+        # The answers to those questions, by what was asked of which symbol, the latest last.
+        self._answers: OrderedDict[tuple[str, Node], frozenset[Node]] = OrderedDict()
+        self._answered = 0
+        self._walked = 0
+        # Whether a question came past their budget, and was answered with what it asked about.
+        self.unanswered = False
         self._calling: dict[Node, set[Node]] | None = None
         self._variables: dict[str, tuple[str, str] | None] = {}
         self._readers: dict[tuple[str, str], set[Node]] | None = None
@@ -221,8 +241,35 @@ class CallGraph:
             raise AstResourceLimit("call graph link budget exceeded")
         check_deadline(self._deadline)
 
-    def _cut_short(self) -> None:
-        """Mark the graph as missing links that a budget kept it from finding."""
+    def _leading(
+        self, nodes: Iterable[Node], edges: Mapping[Node, AbstractSet[Node]]
+    ) -> frozenset[Node]:
+        """`nodes` and everything their edges lead to, or `nodes` alone once the questions asked of
+        the graph have walked `MAX_WALKED_SYMBOLS`."""
+        if self._walked >= MAX_WALKED_SYMBOLS:
+            self.unanswered = True
+            self.cut_short()
+            return frozenset(nodes)
+        found, walked = _walk(nodes, edges)
+        self._walked += walked
+        return found
+
+    def _answer(
+        self, question: str, node: Node, edges: Mapping[Node, AbstractSet[Node]]
+    ) -> frozenset[Node]:
+        """What `_leading` finds from `node`, kept while `MAX_KEPT_ANSWERS` has room for it."""
+        key = (question, node)
+        if key in self._answers:
+            self._answers.move_to_end(key)
+            return self._answers[key]
+        found = self._answers[key] = self._leading((node,), edges)
+        self._answered += len(found)
+        while self._answered > MAX_KEPT_ANSWERS and len(self._answers) > 1:
+            self._answered -= len(self._answers.popitem(last=False)[1])
+        return found
+
+    def cut_short(self) -> None:
+        """Mark what the graph says as a part, since a budget kept it from the rest."""
         self.incomplete = True
         if CUT_SHORT not in self.warnings:
             self.warnings.append(CUT_SHORT)
@@ -326,7 +373,7 @@ class CallGraph:
                         self._holdings.get(variable, frozenset()), attributes
                     )
                 except AstResourceLimit:
-                    self._cut_short()
+                    self.cut_short()
         return self._instances[dotted]
 
     def _find_instances(self, dotted: str, hops: int) -> tuple[Variable, list[str]] | None:
@@ -635,16 +682,11 @@ class CallGraph:
         item = module.symbols.get(qualified) if module else None
         if item is None or item.kind not in METHOD_KINDS:
             return frozenset()
-        owner = (path, qualified.rpartition(".")[0])
-        if owner not in self._heirs:
-            self._heirs[owner] = _closure(owner, self._derived)
-        return self._heirs[owner]
+        return self._answer("heirs", (path, qualified.rpartition(".")[0]), self._derived)
 
     def reaching(self, node: Node) -> frozenset[Node]:
         """Every symbol from which `node` is reached, itself included."""
-        if node not in self._reaching:
-            self._reaching[node] = _closure(node, self._users)
-        return self._reaching[node]
+        return self._answer("reaching", node, self._users)
 
     def callers(self, node: Node) -> frozenset[Node]:
         """Every symbol from which `node` is reached through calls, without loading a module.
@@ -652,9 +694,7 @@ class CallGraph:
         Loading `dii/__init__.py` makes its `_store`, which hands no one an instance: code
         holds one only through a call that makes or returns it, or by reading the variable.
         """
-        if node not in self._callers:
-            self._callers[node] = _closure(node, self._calls())
-        return self._callers[node]
+        return self._answer("callers", node, self._calls())
 
     def users(self, node: Node) -> frozenset[Node]:
         """The symbols whose own code calls or names `node`, top-level code left out."""
@@ -718,7 +758,7 @@ class CallGraph:
                 family = self._family(user)
                 if family is None:
                     continue
-                ancestors = _closure(family, self._bases)
+                ancestors = self._answer("ancestors", family, self._bases)
                 # `self._clean` is a member of the method's own class or of one it inherits
                 # from, and `super()._clean` of one it inherits from alone.
                 if (name in own and cls in ancestors) or (
@@ -730,7 +770,7 @@ class CallGraph:
     def reading(self, path: str, variable: str) -> frozenset[Node]:
         """Every symbol from which code reading a module-level variable is reached through calls,
         that code included, in one walk however many symbols read it."""
-        return _closure_of(self.readers(path, variable), self._calls())
+        return self._leading(self.readers(path, variable), self._calls())
 
     def _calls(self) -> dict[Node, set[Node]]:
         """Each symbol, to the symbols whose code calls or names it, top-level code left out."""
@@ -753,10 +793,14 @@ def is_product_module(path: str, config: WeaverConfig) -> bool:
 
 
 def _with_full_names(path: str, module: ModuleReferences, layout: SourceLayout) -> ModuleReferences:
-    """A module's references with what it imports named in full, as `layout` finds it."""
-    full = layout.full_names(path, {*module.imports.values(), *module.loads})
-    if not full:
+    """A module's references with what it imports named in full, as `layout` finds it. They may
+    take as many characters as what any module imports."""
+    homes = layout.homes(path, {*module.imports.values(), *module.loads})
+    if not homes:
         return module
+    if sum(len(home) + len(name) for name, home in homes.items()) > MAX_IMPORTED_CHARS:
+        raise AstResourceLimit("imported name budget exceeded")
+    full = {name: f"{home}.{name}" for name, home in homes.items()}
     return replace(
         module,
         imports={name: full.get(target, target) for name, target in module.imports.items()},
@@ -792,7 +836,8 @@ def build_call_graph(
     located = module_locator(product, roots)
     known = set(product)
     seeds = {path for path in changed if path in known}
-    seeds.update(found[0] for name in imports if (found := locate_module(located, name)))
+    # Once each: a file imports for all of its tests, and each of them names its imports.
+    seeds.update(found[0] for name in set(imports) if (found := locate_module(located, name)))
     pending = sorted(seeds)
     seen = set(pending)
     modules: dict[str, ModuleReferences] = {}
@@ -829,6 +874,8 @@ def build_call_graph(
             read_bytes += len(source.encode("utf-8"))
             try:
                 module = module_references(source, package_of(path, roots), deadline=deadline)
+                if layout is not None:
+                    module = _with_full_names(path, module, layout)
             except (
                 AstResourceLimit,
                 MemoryError,
@@ -839,8 +886,6 @@ def build_call_graph(
             ):
                 incomplete = True
                 continue
-            if layout is not None:
-                module = _with_full_names(path, module, layout)
             modules[path] = module
             for name in (*module.imports.values(), *module.loads):
                 found = locate_module(located, name)

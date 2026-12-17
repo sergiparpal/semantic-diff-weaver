@@ -35,6 +35,7 @@ import time
 from collections import defaultdict, deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import PurePosixPath
 
 from .ast_diff.extract import import_bindings, parse_python
@@ -43,17 +44,20 @@ from .git_diff import ChangedFile, GitRepository
 from .models import SelectedTest, TestSelection, WeaverConfig
 from .path_policy import exclusion_reason, glob_matches, is_test_support_path
 from .source_layout import (
+    MAX_MODULE_PARTS,
     importable_name,
     locate_module,
     module_locator,
     package_of,
     source_roots,
 )
-from .test_mapper import has_tests, loads_at_run_time
+from .test_mapper import READING_ERRORS, ReadingBudget, has_tests, loads_at_run_time
 
 MAX_SELECTION_FILES = 2000
 MAX_SELECTION_BYTES = 32 * 1024 * 1024
 SELECTION_TIMEOUT_SECONDS = 10.0
+# How many names keep what they were resolved to, for the files that import them too.
+MAX_RESOLVED_NAMES = 65536
 # How many changed files a reason for the whole suite names before it counts the rest.
 MAX_NAMED_PATHS = 3
 # Python files that set up how a repository builds, installs, or starts Python: a change to one
@@ -128,12 +132,11 @@ class _Reading:
     programs: set[str] = field(default_factory=set)
     # Whether it may load a module it does not name.
     opaque: bool = False
+    budget: ReadingBudget = field(default_factory=ReadingBudget)
 
 
 @dataclass(frozen=True)
 class _Module:
-    names: frozenset[str]
-    programs: frozenset[str]
     opaque: bool
     tests: bool
 
@@ -193,9 +196,10 @@ def _run_code(code: str | None, reading: _Reading, depth: int) -> None:
     if code is None or depth:
         reading.opaque = True
         return
+    reading.budget.check()
     try:
         tree = parse_python(code)
-    except (MemoryError, RecursionError, SyntaxError, TypeError, ValueError):
+    except READING_ERRORS:
         reading.opaque = True
         return
     _read(tree, "", reading, depth + 1)
@@ -248,7 +252,7 @@ def _read(tree: ast.Module, package: str, reading: _Reading, depth: int = 0) -> 
     """Add what a module imports, loads, and runs to `reading`."""
     reading.names |= import_bindings(tree, package)[1]
     nodes = list(ast.walk(tree))
-    run = loads_at_run_time(tree, package, nodes)
+    run = loads_at_run_time(tree, package, nodes, reading.budget)
     reading.names |= run.modules
     reading.programs |= run.programs
     reading.opaque |= run.unnamed
@@ -342,21 +346,15 @@ def _follow(
         if parts:
             tails[parts[-1]].append((parts, path))
 
-    resolved: dict[str, frozenset[str]] = {}
-
+    @lru_cache(maxsize=MAX_RESOLVED_NAMES)
     def resolve(name: str) -> frozenset[str]:
-        if name not in resolved:
-            resolved[name] = _resolve(name)
-        return resolved[name]
-
-    def _resolve(name: str) -> frozenset[str]:
         found = locate_module(located, name)
         if found is not None:
             return frozenset({found[0]})
         parts = name.split(".")
         if not all(parts) or parts[0] in sys.stdlib_module_names:
             return frozenset()
-        for size in range(len(parts), 0, -1):
+        for size in range(min(len(parts), MAX_MODULE_PARTS), 0, -1):
             wanted = tuple(parts[:size])
             matched = frozenset(
                 path for tail, path in tails.get(parts[size - 1], ()) if tail[-size:] == wanted
@@ -414,24 +412,23 @@ def _follow(
             if source is None:
                 return UNREADABLE.format(path=path)
             read_bytes += len(source.encode("utf-8"))
-            reading = _Reading()
+            reading = _Reading(budget=ReadingBudget(deadline=deadline))
+            targets: set[str] = set()
             try:
                 tree = parse_python(source)
                 _read(tree, package_of(path, roots), reading)
-            except (MemoryError, RecursionError, SyntaxError, TypeError, ValueError):
-                return UNPARSED.format(path=path)
-            module = _Module(
-                names=frozenset(reading.names),
-                programs=frozenset(reading.programs),
-                opaque=reading.opaque,
-                tests=_collected(path) and has_tests(tree),
-            )
+                module = _Module(opaque=reading.opaque, tests=_collected(path) and has_tests(tree))
+                for name in reading.names:
+                    reading.budget.check()
+                    targets |= resolve(name)
+                for program in reading.programs:
+                    reading.budget.check()
+                    targets |= resolve(program) | resolve(f"{program}.__main__")
+            except READING_ERRORS:
+                return SLOW if time.monotonic() >= deadline else UNPARSED.format(path=path)
+            # A tree takes hundreds of times its source's memory, so it goes before the next one.
+            del tree
             modules[path] = module
-            targets: set[str] = set()
-            for name in module.names:
-                targets |= resolve(name)
-            for program in module.programs:
-                targets |= resolve(program) | resolve(f"{program}.__main__")
             if (init := package_init(path)) is not None:
                 targets.add(init)
             if module.tests:

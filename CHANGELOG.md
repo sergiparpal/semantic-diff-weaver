@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- **Security:** one hostile Python file read outside the AST stage, as a test file, a `conftest.py`,
+  or a module the change leaves alone, can no longer end an analysis, hang it, or exhaust memory. On
+  0.35.2, a 10 KB test with one deep expression ended it with "failed unexpectedly", `import_module`
+  of a name of 50,000 parts, 100 KB, held it for up to 44 seconds, and an 80 KB import of 40,000
+  parts took Python's parser 1.7 GB. A source the parser could not afford is now refused in one
+  linear pass before it is parsed; reading the test files and mapping changes to them have budgets
+  of names and a deadline of 60 seconds each; and what many tests share is read once. Such a file is
+  reported unread and the rest of the analysis is kept, and the test selection runs the whole suite.
+  Over the hostile files tried, an analysis took at most 36 seconds and 921 MB on a loaded machine,
+  the memory being one dense megabyte's parse. `docs/decisions.md` records what is bounded, and
+  `tests/security/test_hostile_sources.py` holds the hostile files. No error code or schema changes.
+- **Security:** a change to code that everything calls can no longer take all the memory there is.
+  All that reaches each changed symbol was kept for each: with 1,400 changed functions that one
+  function calls, and 77,000 calling that one, an analysis took 1 GB by default, and where the
+  repository's own configuration admits all 1,400 it used up the 3.3 GB it was allowed and "failed
+  unexpectedly". Sixty functions that reach ten variables with names of 400,000 characters wrote a
+  result of 240 MB. The questions asked of the call graph now walk at most 30,000,000 symbols
+  between them, eleven times what the largest of 17 projects takes for a hundred changes; the
+  answers kept have a ceiling; and the groups of connected changes take at most 10,000,000
+  characters. Past the first or the last, a warning says that tests and connected changes may be
+  missing, and no changes are grouped. The first two now take 360 MB, and the third 65 MB with a
+  result of 200 KB.
+- **Performance:** mapping changes to tests takes less than half the processor time on the largest
+  projects: 7 seconds rather than 19 for a change of 90 findings in SQLAlchemy, and 9 rather than
+  21 for one of 106 in pandas. SQLAlchemy's analysis takes 580 MB rather than 870. On 141 changes,
+  51 made in 17 large projects and 90 commits of this repository, every analysis is the same as
+  before, as are the 307,380 tests indexed in those projects.
 - **Security:** a hostile module can no longer hold an analysis for minutes, or take all the memory
   there is, while its code is read, compared, or linked into the call graph. The 10-second AST
   deadline was checked between two files alone, and the call graph's 5 seconds between two modules
@@ -64,6 +91,21 @@
   to 3.14.6, and 60 commits of this repository analyze alike.
   `tests/security/test_redaction_inputs.py` holds the hostile texts and a smaller comparison. No
   schema change.
+- **Security:** a string that a sensitive name is compared with is redacted, and every string is
+  redacted as far as its own closing quote. A brief showed the secret in
+  `if password == 'purple-tiger-22':`, since redaction took the operator's first `=` for an
+  assignment's and the second for its value, and what follows the apostrophe in
+  `"purple'tiger-22"`. Now redacted: a string beside `==`, `!=`, or `:=`; what a key is given or
+  compared with, as in `config['password'] = '…'`; a string after an annotation or a second target,
+  as in `PASSWORD: str = '…'`; what a sensitive name within another's value is given, as in
+  `CREDENTIALS = {'password': '…'}`; and the whole of a private key beside a name, since
+  `private_key=-----BEGIN…` showed all but its first word. `token == expected` and `token == 0` read
+  as they are written, where the operator's second `=` was redacted. Nothing else that was redacted
+  is shown, one accident aside that `docs/decisions.md` records with what each rule redacts and the
+  forms still shown, such as `os.getenv('PASSWORD', '…')`. A parser's `token == 'with'` loses its
+  literal too, and a change of the compared literal alone is reported as an unknown change of the
+  body. On the last 60 commits here and the 210 benchmark cases, every finding and obligation is the
+  same, and the evidence of 3 analyses reads differently. No schema change.
 - **Candidate tests:** a change is matched to its tests wherever the repository keeps its package.
   A module was named by its path without a leading `src` or `lib` and no other directory, so where a
   package is in `scripts/kg_engine`, as burgess's is, no test imported or reached a changed module.

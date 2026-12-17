@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import random
+import tracemalloc
+
 import pytest
 
+from semantic_diff_weaver import call_graph, change_groups
 from semantic_diff_weaver.ast_diff import module_references
 from semantic_diff_weaver.call_graph import CallGraph
 from semantic_diff_weaver.change_groups import group_changes
@@ -257,3 +261,135 @@ def test_top_level_code_whose_variables_no_changed_code_reads_is_never_grouped(
     changed: tuple[tuple[str, str | None], ...], variables: frozenset[str]
 ) -> None:
     assert written(*changed, variables=variables) == []
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_groups_are_what_the_code_between_the_changes_leads_to(seed: int) -> None:
+    """Each entry point leads all it reaches, whatever the calls: found here again, as sets."""
+    choose = random.Random(seed)  # noqa: S311 - draws calls, not secrets
+    names, limits = [f"f{index}" for index in range(12)], ["A", "B", "C"]
+    uses = {
+        name: choose.sample([*names, *limits], choose.choice([0, 1, 1, 2, 3])) for name in names
+    }
+    source = "A = B = C = 0\n" + "".join(
+        f"def {name}(): return [{', '.join(f'{used}()' if used in uses else used for used in items)}]\n"
+        for name, items in uses.items()
+    )
+    changed, assigned = choose.sample(names, 8), {"A", "B"}
+    leads = {}
+    for name in changed:
+        seen = {name}
+        while new := {used for item in seen for used in uses.get(item, ())} - seen:
+            seen |= new
+        leads[name] = seen
+    reaches = {name: (leads[name] & set(changed)) - {name} for name in changed}
+    reached_by = {name: {other for other in changed if name in reaches[other]} for name in changed}
+    entries = [
+        name
+        for name in changed
+        if (reaches[name] or leads[name] & assigned) and reached_by[name] <= reaches[name]
+    ]
+    expected = []
+    for name in entries:
+        leading = {name, *(other for other in entries if other in reached_by[name])}
+        members = leading.union(*(reaches[entry] for entry in leading))
+        read = sorted(leads[name] & assigned)
+        group = (
+            [other for other in changed if other in members],
+            [other for other in changed if other in leading],
+            read,
+        )
+        if group not in expected:
+            expected.append(group)
+
+    top, *behaviors = [
+        behavior(index, "m.py", name) for index, name in enumerate(["<module>", *changed])
+    ]
+    at = dict(zip([item.id for item in behaviors], changed, strict=True))
+    found = group_changes(
+        [top, *behaviors],
+        CallGraph({"m.py": module_references(source, "")}),
+        {top.id: frozenset(assigned)},
+    )
+    assert [
+        (
+            [at[item] for item in group.behavior_change_ids if item != top.id],
+            [at[item] for item in group.entry_points],
+            [name for item in group.variables for name in item.names],
+        )
+        for group in found
+    ] == expected
+    assert all((top.id in group.behavior_change_ids) is bool(group.variables) for group in found)
+
+
+def test_a_graph_that_leaves_a_question_unanswered_gives_no_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """From the calls found by then, changes that all reach each other would be a group each."""
+    source = "".join(f"def f{index}(): f{(index + 1) % 9}()\n" for index in range(9))
+    modules = {"m.py": module_references(source, "")}
+    behaviors = [behavior(index, "m.py", f"f{index}") for index in range(9)]
+    for room, expected in ((9, [9]), (4, [])):
+        made = CallGraph(modules)
+        # Each question walks the nine functions.
+        monkeypatch.setattr(call_graph, "MAX_WALKED_SYMBOLS", room * 9)
+        found = group_changes(behaviors, made)
+        assert [len(group.entry_points) for group in found] == expected
+        assert made.unanswered is (not expected)
+        assert made.warnings == ([] if expected else [call_graph.CUT_SHORT])
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        # Two entry points, each with its own name and that of the function both reach.
+        ((BILLING, "bill"), (CART, "main"), (CART, "checkout")),
+        # One, with the variable it reads.
+        ((LIMITS, "<module>"), (BILLING, "cap")),
+    ],
+    ids=["symbols", "variables"],
+)
+def test_groups_that_would_take_too_much_are_left_out(
+    changed: tuple[tuple[str, str | None], ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What an entry point reaches is written again in the group of each: names of 400,000
+    characters, reached by sixty functions, made a result of 240 megabytes."""
+    behaviors = [behavior(index, *node) for index, node in enumerate(changed, 1)]
+    assigned = {item.id: TOTAL for item in behaviors if item.evidence[0].path == LIMITS}
+    whole = group_changes(behaviors, graph(), assigned)
+    assert whole
+    named = [
+        (path, name)
+        for group in whole
+        for path, symbol in (changed[int(item[3:]) - 1] for item in group.behavior_change_ids)
+        for name in (TOTAL if path == LIMITS else [symbol or ""])
+    ]
+    taken = sum(len(path) + len(name) + change_groups.ENTRY_CHARS for path, name in named)
+    for room, expected in ((taken, whole), (taken - 1, [])):
+        monkeypatch.setattr(change_groups, "MAX_GROUPED_CHARS", room)
+        made = graph()
+        assert group_changes(behaviors, made, assigned) == expected
+        assert made.warnings == ([] if expected else [call_graph.CUT_SHORT])
+    # Not even room for the first name.
+    monkeypatch.setattr(change_groups, "MAX_GROUPED_CHARS", 0)
+    assert group_changes(behaviors, graph(), assigned) == []
+
+
+def test_changes_that_all_reach_each_other_are_grouped_in_little_memory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As sets of symbols, what each of them reaches takes memory that grows with their square:
+    four thousand took a gigabyte, and these took 33 megabytes."""
+    count = 400
+    # What the graph keeps of its answers has a bound of its own.
+    monkeypatch.setattr(call_graph, "MAX_KEPT_ANSWERS", 0)
+    source = "".join(f"def f{index}(): f{(index + 1) % count}()\n" for index in range(count))
+    made = CallGraph({"m.py": module_references(source, "")})
+    behaviors = [behavior(index, "m.py", f"f{index}") for index in range(count)]
+    assert len(made.callers(("m.py", "f0"))) == count
+    tracemalloc.start()
+    [group] = group_changes(behaviors, made)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert len(group.behavior_change_ids) == len(group.entry_points) == count
+    assert peak < 5_000_000

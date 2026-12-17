@@ -18,14 +18,15 @@ from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Se
 from collections.abc import Set as AbstractSet
 from pathlib import PurePosixPath
 
-# How many directories deep one that holds packages is looked for, and how many parts of an
-# imported name are read: `packages/core/src` is three deep.
+# How deep in packages a module is looked up by its name. Each prefix of a name is a lookup of its
+# own, so that the time for all of them grew with the square of the name: a test that passes
+# `import_module` one of 50,000 parts, 100 KB, took up to 44 seconds.
+MAX_MODULE_PARTS = 64
+# How many directories deep one that holds packages is looked for: `packages/core/src` is three.
 MAX_HOME_DEPTH = 8
-MAX_NAME_PARTS = 32
 # How many pairs of a module's name and a directory are kept in looking for them. A hostile
 # repository can repeat one name at every depth of every path; past this, nothing is found.
 MAX_PLACES = 200_000
-
 
 # Directories that hold a repository's packages rather than being one.
 SOURCE_ROOTS = frozenset({"src", "lib"})
@@ -93,7 +94,7 @@ def locate_module(located: Mapping[str, str], dotted: str) -> tuple[str, list[st
     else:
         starts = [parts]
     for candidate in starts:
-        for size in range(len(candidate), 0, -1):
+        for size in range(min(len(candidate), MAX_MODULE_PARTS), 0, -1):
             path = located.get(".".join(candidate[:size]))
             if path is not None:
                 return path, candidate[size:]
@@ -109,7 +110,7 @@ def _splits(parts: Sequence[str]) -> Iterator[tuple[str, str]]:
 
 def _prefixes(name: str) -> list[str]:
     """The names a dotted name starts with, longest first: any of them may be the module."""
-    parts = name.split(".", MAX_NAME_PARTS)[:MAX_NAME_PARTS]
+    parts = name.split(".", MAX_MODULE_PARTS)[:MAX_MODULE_PARTS]
     return [".".join(parts[:size]) for size in range(len(parts), 0, -1)]
 
 
@@ -306,24 +307,29 @@ class SourceLayout:
                     break
         return None
 
-    def full_names(self, importer: str, names: Iterable[str]) -> dict[str, str]:
-        """Those of the names a file imports that a found directory explains, each with the name
-        the analysis gives it: `kg_engine.server` is `scripts.kg_engine.server`."""
-        full: dict[str, str] = {}
-        packages: dict[str, str | None] = {}
+    def homes(self, importer: str, names: Iterable[str]) -> dict[str, str]:
+        """Those of the names a file imports that a found directory explains, each with that
+        directory's own: `scripts` for `kg_engine.server`, which the analysis names
+        `scripts.kg_engine.server`.
+
+        A path can be as long as a file, and one file can import a hundred thousand names, so what
+        writes the names in full counts the characters first.
+        """
+        homes: dict[str, str] = {}
+        by_module: dict[str, str | None] = {}
         for name in names if self.found else ():
             if (module := self._module(name)) is None:
                 continue
-            if module not in packages:
+            if module not in by_module:
                 home, top = self._home(importer, module), module.partition(".")[0]
-                packages[module] = (
+                by_module[module] = (
                     package_of(f"{home}/{top}.py", self._roots)
                     if home is not None and (home, top) in self.found
                     else None
                 )
-            if (package := packages[module]) is not None:
-                full[name] = f"{package}.{name}"
-        return full
+            if (above := by_module[module]) is not None:
+                homes[name] = above
+        return homes
 
     def home_of(self, path: str) -> str:
         """The found directory a file is imported from, or `""` for a file in none."""

@@ -321,9 +321,9 @@ def test_finding_where_packages_are_is_bounded_in_time() -> None:
     started = time.perf_counter()
     crowded = SourceLayout.of(crowded_paths, {"tests/test_it.py": set(names)}, lambda path: True)
     layout = SourceLayout.of([f"scripts/{'/'.join(names)}.py"], imports, lambda path: True)
-    full = {path: layout.full_names(path, imported) for path, imported in imports.items()}
+    homes = {path: layout.homes(path, imported) for path, imported in imports.items()}
     elapsed = time.perf_counter() - started
     assert crowded.incomplete and not crowded.found
     assert layout.found == {("scripts", "a")}
-    assert all(len(full[path]) == 50_000 for path in imports)
+    assert all(len(homes[path]) == 50_000 for path in imports)
     assert elapsed < 5.0

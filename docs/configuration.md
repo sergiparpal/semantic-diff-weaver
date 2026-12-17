@@ -125,11 +125,16 @@ Following calls across modules, which finds the tests that reach a change and th
 calls connect, has ceilings of its own: 500 modules and 8 MiB of source, each module within the AST
 ceilings above and importing no name longer than 500 characters, 5 seconds to read them, 5 more to
 link their symbols, and 2,000,000 links. Past one, the links found by then are kept and a warning
-says that some tests and connected changes may be missing.
+says that some tests and connected changes may be missing. Asking the graph what reaches each
+changed symbol walks at most 30,000,000 symbols, 50 links counting as one more, and the groups of
+connected changes take at most 10,000,000 characters between them. Past the first, a change keeps
+the tests that start from it; past either, no changes are grouped, and the same warning says so.
 
 Candidate-test indexing also has non-configurable safety ceilings of 500 test files and 8 MiB of
-aggregate UTF-8 test source. These ceilings cannot be expanded by repository configuration. Reaching
-either one emits a warning and uses `mapping_incomplete` when no candidate is found.
+aggregate UTF-8 test source, 2,000,000 names held for the tests of one file and 8,000,000 for all of
+them, and 60 seconds. Mapping changes to those tests has 60 seconds and 4,000,000 symbols for the
+tests to start from. These ceilings cannot be expanded by repository configuration. Reaching one
+emits a warning and uses `mapping_incomplete` when no candidate is found.
 
 No setting says where the repository keeps its packages. `src` and `lib` are known, unless they have
 an `__init__.py` and are packages themselves. Any other directory, such as `scripts` or
@@ -138,8 +143,10 @@ repository with `scripts/kg_engine/server.py`, shows that `scripts` holds the pa
 directories have such a module, the one nearest to the test is meant, and where none is nearer, none
 is found. Nor is a package that no test imports by its name, one in a directory with an
 `__init__.py`, or one more than eight directories deep: their tests are matched by the other signals
-alone. The search keeps at most 200,000 places, a bound no setting changes. Past it, nothing is
-found, and the analysis warns and uses `mapping_incomplete` as above.
+alone. The search keeps at most 200,000 places, a bound no setting changes, and past it nothing is
+found. The names it then spells with the directory before them count among those held for all the
+tests, each with one more for every ten characters of the directory. Past either bound the analysis
+warns and uses `mapping_incomplete` as above.
 
 Path-pattern strings are limited to 512 characters. Include, exclude, test-root, critical-path, and
 mapping collections have immutable item-count limits so repository configuration cannot create an
@@ -411,7 +418,8 @@ and `**/*.md` every one.
 The head revision is read from its test files and each `conftest.py` through what they import, at
 most 2,000 Python files, 32 MiB, and ten seconds, as untrusted source parsed and never imported or
 run. A file it cannot read whole — past `rules.max_file_bytes`, a symbolic link, or one that does
-not parse — and a bound reached run the whole suite, and the reason names the file. A module
+not parse or costs too much to — and a bound reached run the whole suite, and the reason names the
+file. A module
 imported by a shorter name than its path's, as a test that puts `scripts` on `sys.path` imports
 `scripts/pr_comment.py` as `pr_comment`, is found by its name's tail, unless the name is the
 standard library's. A test file that loads modules by a name it does not write out, from a file

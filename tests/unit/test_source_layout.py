@@ -35,11 +35,11 @@ def test_the_directory_tests_import_a_package_from_is_found() -> None:
     )
     assert layout.found == {("scripts", "kg_engine")}
     assert not layout.incomplete
-    assert layout.full_names(
+    assert layout.homes(
         "tests/test_server.py", {"json", "kg_engine", "kg_engine.server.KGEngine", "pytest.raises"}
     ) == {
-        "kg_engine": "scripts.kg_engine",
-        "kg_engine.server.KGEngine": "scripts.kg_engine.server.KGEngine",
+        "kg_engine": "scripts",
+        "kg_engine.server.KGEngine": "scripts",
     }
 
 
@@ -47,11 +47,11 @@ def test_a_module_naming_the_found_package_is_read_as_the_tests_are() -> None:
     """The package's own modules and the repository's other programs import it by the same name."""
     layout = layout_of(BURGESS, {"tests/test_server.py": {"kg_engine.server"}})
     for importer in ("scripts/kg_engine/server.py", "scripts/bootstrap.py", "hooks/precontext.py"):
-        assert layout.full_names(importer, {"kg_engine.gate.check"}) == {
-            "kg_engine.gate.check": "scripts.kg_engine.gate.check"
+        assert layout.homes(importer, {"kg_engine.gate.check"}) == {
+            "kg_engine.gate.check": "scripts"
         }
     # Only what some test imports is found: no test shows how `bootstrap` is imported.
-    assert layout.full_names("scripts/kg_engine/server.py", {"bootstrap.main"}) == {}
+    assert layout.homes("scripts/kg_engine/server.py", {"bootstrap.main"}) == {}
 
 
 def test_a_file_s_home_is_the_directory_it_is_imported_from() -> None:
@@ -77,7 +77,7 @@ def test_a_name_the_root_src_or_lib_explains_is_looked_for_no_further(path: str)
         {path, "examples/shop/cart.py"}, {"examples/tests/test_cart.py": {"shop.cart.total"}}
     )
     assert layout.found == frozenset()
-    assert layout.full_names("examples/tests/test_cart.py", {"shop.cart.total"}) == {}
+    assert layout.homes("examples/tests/test_cart.py", {"shop.cart.total"}) == {}
 
 
 @pytest.mark.parametrize("package", ["src", "shop"])
@@ -87,7 +87,7 @@ def test_a_directory_that_is_a_package_holds_none(package: str) -> None:
     files = {f"{package}/__init__.py", f"{package}/dish.py", f"{package}/repos/json_dish.py"}
     layout = layout_of(files, {"tests/test_dish.py": {"dish.Dish", "repos.json_dish"}})
     assert layout.found == frozenset()
-    assert layout.full_names("tests/test_dish.py", {"dish.Dish"}) == {}
+    assert layout.homes("tests/test_dish.py", {"dish.Dish"}) == {}
 
 
 def test_a_package_below_a_directory_of_its_own_is_found() -> None:
@@ -106,8 +106,8 @@ def test_a_package_below_a_directory_of_its_own_is_found() -> None:
         },
     )
     assert layout.found == {("packages/core/src", "core"), ("packages/web/src", "web")}
-    assert layout.full_names("packages/web/src/web/routes.py", {"core.gate.check"}) == {
-        "core.gate.check": "packages.core.src.core.gate.check"
+    assert layout.homes("packages/web/src/web/routes.py", {"core.gate.check"}) == {
+        "core.gate.check": "packages.core.src"
     }
     assert layout.home_of("packages/core/src/core/gate.py") == "packages/core/src"
 
@@ -133,8 +133,8 @@ def test_a_service_s_tests_import_their_own_service() -> None:
     assert layout.found == {("services/billing", "app"), ("services/search", "app")}
     for service in ("billing", "search"):
         for importer in ("tests/test_main.py", "app/main.py"):
-            assert layout.full_names(f"services/{service}/{importer}", {"app.main.run"}) == {
-                "app.main.run": f"services.{service}.app.main.run"
+            assert layout.homes(f"services/{service}/{importer}", {"app.main.run"}) == {
+                "app.main.run": f"services.{service}"
             }
 
 
@@ -144,8 +144,8 @@ def test_a_name_several_directories_explain_is_left_alone() -> None:
     importer = "tests/test_services.py"
     layout = layout_of(SERVICES, {importer: {"app.main.run", "app.db.connect"}})
     assert layout.found == {("services/search", "app")}
-    assert layout.full_names(importer, {"app.main.run", "app.db.connect"}) == {
-        "app.db.connect": "services.search.app.db.connect"
+    assert layout.homes(importer, {"app.main.run", "app.db.connect"}) == {
+        "app.db.connect": "services.search"
     }
 
 
@@ -154,7 +154,7 @@ def test_a_name_a_service_s_own_package_binds_is_no_other_service_s_module() -> 
     importer = "services/billing/tests/test_db.py"
     layout = layout_of(SERVICES, {importer: {"app.db"}})
     assert layout.found == {("services/billing", "app")}
-    assert layout.full_names(importer, {"app.db"}) == {"app.db": "services.billing.app.db"}
+    assert layout.homes(importer, {"app.db"}) == {"app.db": "services.billing"}
 
 
 @pytest.mark.parametrize("tests", ["tests", "packages/core/tests"])
@@ -172,8 +172,8 @@ def test_tests_laid_out_as_the_package_do_not_hide_it(marker: set[str]) -> None:
     files = {*BURGESS, *marker, "tests/kg_engine/__init__.py", "tests/kg_engine/helpers.py"}
     layout = layout_of(files, {importer: {"kg_engine.server.KGEngine", "kg_engine.helpers"}})
     assert layout.found == {("scripts", "kg_engine")}
-    assert layout.full_names(importer, {"kg_engine.server", "kg_engine.helpers.make"}) == {
-        "kg_engine.server": "scripts.kg_engine.server"
+    assert layout.homes(importer, {"kg_engine.server", "kg_engine.helpers.make"}) == {
+        "kg_engine.server": "scripts"
     }
 
 
@@ -224,7 +224,7 @@ def test_a_search_past_its_bound_finds_nothing(monkeypatch: pytest.MonkeyPatch) 
     layout = layout_of(BURGESS, {"tests/test_server.py": {"kg_engine.server"}})
     assert layout.incomplete
     assert layout.found == frozenset()
-    assert layout.full_names("tests/test_server.py", {"kg_engine.server"}) == {}
+    assert layout.homes("tests/test_server.py", {"kg_engine.server"}) == {}
 
 
 def test_directories_and_names_are_read_down_to_a_depth() -> None:

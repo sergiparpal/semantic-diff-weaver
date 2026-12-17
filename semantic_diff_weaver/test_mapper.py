@@ -6,15 +6,17 @@ import ast
 import hashlib
 import math
 import re
-from collections import Counter, defaultdict, deque
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+import time
+from collections import ChainMap, Counter, defaultdict, deque
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cache, lru_cache
 from itertools import pairwise
 from pathlib import PurePosixPath
-from typing import ClassVar, NamedTuple, TypeGuard
+from typing import ClassVar, NamedTuple, TypeGuard, TypeVar
 from urllib.parse import urlsplit
 
+from .ast_diff import AstResourceLimit
 from .ast_diff.extract import parse_python
 from .call_graph import CallGraph, Node, bare_name, is_product_module
 from .errors import WeaverError
@@ -79,6 +81,13 @@ MODULE_NAME_RE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 RUN_FLAG_RE = re.compile(r"(?<!\S)-m\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)")
 # How deeply a module name built from literals is followed: `"pkg." + name`, an f-string.
 MAX_NAME_EXPRESSION_DEPTH = 16
+# How long a name joined from parts may be: a module's that a string or an assignment makes, an
+# attribute chain, a test's with those of the classes around it. Joined to one another, names grow
+# without end: forty lines of `b = a + a` made one of a terabyte. Of 61,000 files of 17 large
+# projects, the longest has 212 characters.
+MAX_NAME_CHARS = 1_000
+# How many parts an attribute chain may have. Those files have chains of up to 12.
+MAX_CHAIN_PARTS = 64
 MAX_TEST_INDEX_FILES = 500
 # The routes a test requests: string literals that are a path or a URL. Bounded per test.
 MAX_ROUTES_PER_TEST = 20
@@ -92,6 +101,35 @@ MAX_TEST_CLASS_BASES = 16
 OPERATION_SYMBOL_RE = re.compile(r"(GET|PUT|POST|DELETE|OPTIONS|HEAD|PATCH|TRACE) (/\S*)")
 HTTP_METHOD_NAMES = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
 MAX_TEST_INDEX_BYTES = 8 * 1024 * 1024
+# How many names the tests of one file may hold between them, and those of the index: what each
+# imports, binds, and uses, with what the helpers and methods it runs use, counted for each test.
+# A file imports for all of its tests, so a megabyte could hold 20,000 names for each of 10,000
+# tests and end the analysis out of memory. Of those projects, the most is 400,000 in a file and
+# 2,000,000 in an index.
+MAX_NAMES_PER_TEST_FILE = 2_000_000
+MAX_NAMES_PER_TEST_INDEX = 8_000_000
+# What counts for as many names as take its memory or its time: a test itself, an expression read
+# again, and every so many characters of a name.
+NAMES_PER_TEST = 50
+NAMES_PER_EXPRESSION = 10
+CHARS_PER_NAME = 10
+# How long reading the test files may take: several times what the largest of those projects does.
+TEST_INDEX_TIMEOUT_SECONDS = 60.0
+# How many symbols the tests may start from between them, as `map_candidate_tests` follows each
+# into the modules it imports, with the tests it finds for each class; and how long it may take.
+MAX_TEST_ENTRIES = 4_000_000
+MAPPING_TIMEOUT_SECONDS = 60.0
+INDEX_CUT_SHORT = (
+    "Candidate test indexing reached its aggregate size or time limit; mapping is incomplete."
+)
+MAPPING_CUT_SHORT = (
+    "Mapping changes to candidate tests stopped at its time or size limit; tests that reach a "
+    "change may be missing."
+)
+# The symbol that stands for a module's own top-level code.
+TOP_LEVEL_CODE = frozenset({"<module>"})
+_Item = TypeVar("_Item")
+_FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 # A test file that changed with a module in this many of the commits up to the base is about
 # it; one commit they share is a coincidence.
 MIN_CO_CHANGES = 2
@@ -133,6 +171,31 @@ class IndexedTest:
     routes: frozenset[str] = frozenset()
 
 
+class ReadingBudget:
+    """How much more reading a file, or following the tests into what they import, may take: names
+    held for the tests that share them, or read again for each, and time.
+
+    It counts names so that the same input is read or refused alike on any machine. Time is the
+    last resort, for work that only grows with the input.
+    """
+
+    def __init__(self, names: int | None = None, deadline: float = math.inf) -> None:
+        self.names = MAX_NAMES_PER_TEST_FILE if names is None else names
+        self.deadline = deadline
+
+    def spend(self, names: int, chars: int = 0) -> None:
+        """Count `names` more, each of `chars` characters, and stop past either bound."""
+        self.names -= names * (1 + chars // CHARS_PER_NAME)
+        self.check()
+
+    def check(self) -> None:
+        """Stop past either bound, which a budget already spent is."""
+        if self.names < 0:
+            raise AstResourceLimit("test file name budget exceeded")
+        if time.monotonic() >= self.deadline:
+            raise AstResourceLimit("test file deadline exceeded")
+
+
 @dataclass
 class TestIndex:
     __test__: ClassVar[bool] = False
@@ -153,6 +216,16 @@ class Executed:
     tests: Mapping[int, int]
 
 
+class _Ranked(NamedTuple):
+    """A test as mapping ranks it. Only the few kept become a `CandidateTest`, which checks the
+    path and copies it: a change reached by thousands of tests spent most of its time on that."""
+
+    path: str
+    symbol: str
+    match_score: float
+    match_reasons: list[str]
+
+
 def executed_reason(lines: int, measured: int) -> str:
     """How much of a finding's changed code a test executed, as its match reason says it."""
     if measured == 1:
@@ -162,7 +235,7 @@ def executed_reason(lines: int, measured: int) -> str:
     return f"executed {lines} of the {measured} changed lines in the coverage report"
 
 
-def _static_imports(nodes: Iterable[ast.AST]) -> set[str]:
+def _static_imports(nodes: Iterable[ast.AST], budget: ReadingBudget) -> set[str]:
     """What the `import` statements among `nodes` import."""
     imports: set[str] = set()
     for node in nodes:
@@ -170,6 +243,7 @@ def _static_imports(nodes: Iterable[ast.AST]) -> set[str]:
             imports.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             if node.module:
+                budget.spend(len(node.names), len(node.module))
                 imports.add(node.module)
                 imports.update(f"{node.module}.{alias.name}" for alias in node.names)
             elif node.level:
@@ -197,12 +271,29 @@ def _static_bindings(nodes: Iterable[ast.AST]) -> dict[str, str]:
 
 
 def _chains(nodes: Iterable[ast.AST]) -> frozenset[str]:
-    """Every attribute chain rooted at a name in code, `a.b` and `a.b.c` for `a.b.c`."""
-    return frozenset(
-        chain
-        for item in nodes
-        if isinstance(item, ast.Attribute) and (chain := _chain(item)) is not None
-    )
+    """Every attribute chain rooted at a name in a walk of code, `a.b` and `a.b.c` for `a.b.c`, up
+    to the longest followed."""
+    chains: set[str] = set()
+    # The links of a chain already read whole: a walk meets a chain before the shorter ones in it.
+    read: set[int] = set()
+    for item in nodes:
+        if not isinstance(item, ast.Attribute) or id(item) in read:
+            continue
+        parts: list[str] = []
+        value: ast.expr = item
+        while isinstance(value, ast.Attribute):
+            read.add(id(value))
+            parts.append(value.attr)
+            value = value.value
+        if not isinstance(value, ast.Name):
+            continue
+        chain = value.id
+        for part in reversed(parts[-MAX_CHAIN_PARTS:]):
+            chain = f"{chain}.{part}"
+            if len(chain) > MAX_NAME_CHARS:
+                break
+            chains.add(chain)
+    return frozenset(chains)
 
 
 def _outside(tree: ast.AST, excluded: set[int]) -> Iterator[ast.AST]:
@@ -236,11 +327,13 @@ class _Scope:
 
     # Names bound to strings: literals, and what concatenating or formatting those makes.
     constants: Mapping[str, str]
-    # Names bound to the file's own path, as `__file__` is, or to its directory.
-    files: frozenset[str] = frozenset()
-    directories: frozenset[str] = frozenset()
+    # Names bound to the file's own path, `"file"`, as `__file__` is, or to its `"directory"`.
+    paths: Mapping[str, str]
     # The test file's own package as the call graph names it: `""` for a test at the root.
-    package: str = ""
+    package: str
+    # What reading an expression again spends: one in a function that loads what its arguments
+    # name is read for each call to it.
+    again: ReadingBudget | None = None
 
 
 # Calls and methods that give back the path they are given, made absolute or resolved.
@@ -263,9 +356,7 @@ def _path_of(node: ast.AST, scope: _Scope, depth: int = 0) -> str | None:
     if depth > MAX_NAME_EXPRESSION_DEPTH:
         return None
     if isinstance(node, ast.Name):
-        if node.id == "__file__" or node.id in scope.files:
-            return "file"
-        return "directory" if node.id in scope.directories else None
+        return "file" if node.id == "__file__" else scope.paths.get(node.id)
     if isinstance(node, ast.Attribute) and node.attr == "parent":
         return "directory" if _path_of(node.value, scope, depth + 1) == "file" else None
     if isinstance(node, ast.Call):
@@ -282,15 +373,18 @@ def _path_of(node: ast.AST, scope: _Scope, depth: int = 0) -> str | None:
 def _text(node: ast.AST | None, scope: _Scope, depth: int = 0) -> str | None:
     """The string an expression always is: a literal, a name the file binds to one, an f-string
     or concatenation of those, or the name of the test file's own package. None for anything
-    known only when it runs.
+    known only when it runs, or too long to name a module.
 
     `Path(__file__).parent.name` names the directory a test lives in, which the test imports as
     a package, so it reads as that package: `__package__` does too.
     """
     if node is None or depth > MAX_NAME_EXPRESSION_DEPTH:
         return None
+    if scope.again is not None:
+        scope.again.spend(NAMES_PER_EXPRESSION)
     if isinstance(node, ast.Constant):
-        return node.value if isinstance(node.value, str) else None
+        literal = node.value
+        return literal if isinstance(literal, str) and len(literal) <= MAX_NAME_CHARS else None
     if isinstance(node, ast.Name):
         return scope.package if node.id == "__package__" else scope.constants.get(node.id)
     if isinstance(node, ast.Attribute) and node.attr == "name":
@@ -302,20 +396,24 @@ def _text(node: ast.AST | None, scope: _Scope, depth: int = 0) -> str | None:
         return None
     if isinstance(node, ast.JoinedStr):
         parts: list[str] = []
+        room = MAX_NAME_CHARS
         for value in node.values:
             if isinstance(value, ast.FormattedValue):
                 if value.conversion != -1 or value.format_spec is not None:
                     return None
                 value = value.value
             text = _text(value, scope, depth + 1)
-            if text is None:
+            if text is None or len(text) > room:
                 return None
+            room -= len(text)
             parts.append(text)
         return "".join(parts)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         left = _text(node.left, scope, depth + 1)
         right = _text(node.right, scope, depth + 1)
-        return None if left is None or right is None else left + right
+        if left is None or right is None or len(left) + len(right) > MAX_NAME_CHARS:
+            return None
+        return left + right
     return None
 
 
@@ -333,6 +431,8 @@ def _loaded(call: ast.Call, scope: _Scope) -> str | None:
     name to load `.src.dish` from the package its tests live in, and that name alone to load
     the package itself, the repository's root, which the call graph names `""`.
     """
+    if scope.again is not None:
+        scope.again.spend(len(call.keywords))
     name = _text(_argument(call, 0, "name"), scope)
     if name is None:
         return None
@@ -386,16 +486,17 @@ def _loader(node: ast.FunctionDef | ast.AsyncFunctionDef) -> _Loader | None:
 
 
 def _chain(node: ast.Attribute) -> str | None:
-    """`a.b.c` for an attribute chain rooted at a name."""
+    """`a.b.c` for an attribute chain rooted at a name, unless it is longer than one is followed."""
     parts = [node.attr]
     value = node.value
-    while isinstance(value, ast.Attribute):
+    while isinstance(value, ast.Attribute) and len(parts) < MAX_CHAIN_PARTS:
         parts.append(value.attr)
         value = value.value
     if not isinstance(value, ast.Name):
         return None
     parts.append(value.id)
-    return ".".join(reversed(parts))
+    chain = ".".join(reversed(parts))
+    return chain if len(chain) <= MAX_NAME_CHARS else None
 
 
 class _DynamicImports:
@@ -409,9 +510,10 @@ class _DynamicImports:
     tell.
     """
 
-    def __init__(self, tree: ast.Module, package: str) -> None:
+    def __init__(self, tree: ast.Module, package: str, budget: ReadingBudget) -> None:
         constants: dict[str, str] = {}
         paths: dict[str, str] = {}
+        self.scope = _Scope(constants=constants, paths=paths, package=package)
         for statement in tree.body:
             if not (
                 isinstance(statement, ast.Assign)
@@ -421,24 +523,16 @@ class _DynamicImports:
                 continue
             # In order, and forgotten when assigned again with something else.
             name = statement.targets[0].id
-            scope = _Scope(
-                constants=dict(constants),
-                files=frozenset(key for key, kind in paths.items() if kind == "file"),
-                directories=frozenset(key for key, kind in paths.items() if kind == "directory"),
-                package=package,
-            )
+            text = _text(statement.value, self.scope)
+            kind = _path_of(statement.value, self.scope) if text is None else None
             constants.pop(name, None)
             paths.pop(name, None)
-            if (text := _text(statement.value, scope)) is not None:
+            if text is not None:
                 constants[name] = text
-            elif (kind := _path_of(statement.value, scope)) is not None:
+            elif kind is not None:
                 paths[name] = kind
-        self.scope = _Scope(
-            constants=constants,
-            files=frozenset(key for key, kind in paths.items() if kind == "file"),
-            directories=frozenset(key for key, kind in paths.items() if kind == "directory"),
-            package=package,
-        )
+        self._constants = constants
+        self._budget = budget
         self.loaders = {
             statement.name: found
             for statement in tree.body
@@ -455,14 +549,16 @@ class _DynamicImports:
         if not isinstance(call.func, ast.Name) or call.func.id not in self.loaders:
             return set(), None
         loader = self.loaders[call.func.id]
-        arguments = dict(self.scope.constants)
+        arguments: dict[str, str] = {}
         for name, value in zip(loader.parameters, call.args, strict=False):
             if (text := _text(value, self.scope)) is not None:
                 arguments[name] = text
         for keyword in call.keywords:
             if keyword.arg and (text := _text(keyword.value, self.scope)) is not None:
                 arguments[keyword.arg] = text
-        within = replace(self.scope, constants=arguments)
+        within = replace(
+            self.scope, constants=ChainMap(arguments, self._constants), again=self._budget
+        )
         modules = {module for item in loader.calls if (module := _loaded(item, within)) is not None}
         returned = None
         if loader.returns is not None and len(modules) == 1:
@@ -471,11 +567,16 @@ class _DynamicImports:
         return modules, returned
 
     def scan(
-        self, nodes: Iterable[ast.AST], bound: Mapping[str, str]
+        self,
+        nodes: Iterable[ast.AST],
+        bound: dict[str, str],
+        around: dict[str, str] | None = None,
     ) -> tuple[set[str], dict[str, str]]:
-        """What `nodes` load, and the names they bind, given what is `bound` already."""
+        """What `nodes` load, and the names they bind, those `bound` by their imports among
+        them, given what the code `around` them binds."""
         imports: set[str] = set()
         binding = dict(bound)
+        known = ChainMap(binding, around or {})
         ordered = sorted(
             (item for item in nodes if isinstance(item, (ast.Assign, ast.Call))),
             key=lambda item: (item.lineno, item.col_offset),
@@ -489,17 +590,19 @@ class _DynamicImports:
                 if isinstance(value, ast.Call):
                     target = self.load(value)[1]
                 elif isinstance(value, ast.Name):
-                    target = binding.get(value.id)
+                    target = known.get(value.id)
                 elif isinstance(value, ast.Attribute) and (chain := _chain(value)):
                     root, _, rest = chain.partition(".")
-                    target = f"{binding[root]}.{rest}" if root in binding else None
-                if target is not None:
+                    target = f"{known[root]}.{rest}" if root in known else None
+                if target is not None and len(target) <= MAX_NAME_CHARS:
+                    self._budget.spend(1, len(target))
                     binding[item.targets[0].id] = target
         return imports, binding
 
 
 def _modules_run(nodes: Iterable[ast.AST]) -> frozenset[str]:
-    """The modules code runs as a program rather than imports, among every node of a file.
+    """The modules code runs as a program rather than imports, among every node of a file, by
+    names no longer than one is followed.
 
     `[sys.executable, "-m", "pkg"]`, `"python -m pkg"`, and `runpy.run_module("pkg")` all run
     `pkg/__main__.py`, which no import reaches.
@@ -528,7 +631,7 @@ def _modules_run(nodes: Iterable[ast.AST]) -> frozenset[str]:
                 and MODULE_NAME_RE.fullmatch(first.value)
             ):
                 modules.add(first.value)
-    return frozenset(modules)
+    return frozenset(module for module in modules if len(module) <= MAX_NAME_CHARS)
 
 
 def _tokens(text: str) -> frozenset[str]:
@@ -579,16 +682,22 @@ def _attributes(nodes: Iterable[ast.AST]) -> frozenset[str]:
     )
 
 
-def _helpers_named(names: frozenset[str], helpers: Mapping[str, frozenset[str]]) -> set[str]:
-    """The same-file helpers and fixtures code names, with those they name in turn: nearest
-    first, in an order that does not depend on hashing, and at most `MAX_TEST_HELPERS`."""
-    pending = deque(sorted(name for name in names if name in helpers))
+def _first(names: Iterable[str], known: Callable[[str], bool]) -> list[str]:
+    """Those of `names` that are `known`, in an order that does not depend on hashing, and no more
+    than a test follows: by the last of these, it has followed as many."""
+    return sorted(filter(known, names))[:MAX_TEST_HELPERS]
+
+
+def _helpers_named(names: frozenset[str], helpers: Mapping[str, Sequence[str]]) -> set[str]:
+    """The same-file helpers and fixtures code names, with those they name in turn, which
+    `helpers` holds for each: nearest first, and at most `MAX_TEST_HELPERS`."""
+    pending = deque(_first(names, helpers.__contains__))
     visited: set[str] = set()
     while pending and len(visited) < MAX_TEST_HELPERS:
         helper = pending.popleft()
         if helper not in visited:
             visited.add(helper)
-            pending.extend(sorted(name for name in helpers[helper] if name in helpers))
+            pending.extend(helpers[helper])
     return visited
 
 
@@ -626,40 +735,43 @@ def _fixture_kind(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
     return kind
 
 
-def _own_attributes(
-    node: ast.FunctionDef | ast.AsyncFunctionDef, classes: frozenset[str]
-) -> frozenset[str]:
-    """The attributes a method reads from its own instance or class: `self.run_main(...)`,
-    `cls.make(...)`, `super().setUp()`, and `Case.invoke(...)` for a class named in `classes`.
+class _Method:
+    """What a method reads of the class that runs it, read once for every class of the file that
+    derives from its own."""
 
-    The receiver is the method's first parameter, whatever it is called, except in a static
-    method, which has none. The same name on any other object is another object's.
-    """
-    receivers = set(classes)
-    positional = [*node.args.posonlyargs, *node.args.args]
-    if positional and not any(
-        _decorator_name(decorator) == "staticmethod" for decorator in node.decorator_list
-    ):
-        receivers.add(positional[0].arg)
-    return frozenset(
-        child.attr
-        for child in ast.walk(node)
-        if isinstance(child, ast.Attribute)
-        and (
-            (isinstance(child.value, ast.Name) and child.value.id in receivers)
-            or (
+    def __init__(self, node: _FunctionNode) -> None:
+        positional = [*node.args.posonlyargs, *node.args.args]
+        static = any(_decorator_name(item) == "staticmethod" for item in node.decorator_list)
+        # Its first parameter, whatever it is called, except in a static method, which has none.
+        self._receiver = positional[0].arg if positional and not static else None
+        # The fixtures it asks for: its parameters after the first.
+        self.requested = frozenset(
+            argument.arg for argument in [*positional[1:], *node.args.kwonlyargs]
+        )
+        self.fixture = _fixture_kind(node)
+        # The attributes it reads, by the name it reads each from, or `super()`.
+        read: dict[str, set[str]] = defaultdict(set)
+        for child in ast.walk(node):
+            if not isinstance(child, ast.Attribute):
+                continue
+            if isinstance(child.value, ast.Name):
+                read[child.value.id].add(child.attr)
+            elif (
                 isinstance(child.value, ast.Call)
                 and isinstance(child.value.func, ast.Name)
                 and child.value.func.id == "super"
-            )
-        )
-    )
+            ):
+                read["super()"].add(child.attr)
+        self._read = read
 
-
-def _requested(node: ast.FunctionDef | ast.AsyncFunctionDef) -> frozenset[str]:
-    """The fixtures a method asks for: its parameters after the first, its receiver."""
-    positional = [*node.args.posonlyargs, *node.args.args]
-    return frozenset(argument.arg for argument in [*positional[1:], *node.args.kwonlyargs])
+    def own_attributes(self, classes: frozenset[str]) -> set[str]:
+        """The attributes it reads from its own instance or class: `self.run_main(...)`,
+        `cls.make(...)`, `super().setUp()`, and `Case.invoke(...)` for a class named in
+        `classes`. The same name on any other object is another object's."""
+        receivers = {"super()", *classes}
+        if self._receiver is not None:
+            receivers.add(self._receiver)
+        return set().union(*(self._read[name] for name in receivers if name in self._read))
 
 
 def _owners(body: list[ast.stmt]) -> dict[int, ast.ClassDef]:
@@ -676,6 +788,41 @@ def _owners(body: list[ast.stmt]) -> dict[int, ast.ClassDef]:
     return owners
 
 
+class _ClassBody:
+    """What a class of the file defines itself, read once for every class that derives from it:
+    its methods that are no tests, every definition of each, and its bases."""
+
+    def __init__(
+        self,
+        node: ast.ClassDef,
+        classes: Mapping[str, ast.ClassDef],
+        read: Callable[[_FunctionNode], _Method],
+    ) -> None:
+        self.name = node.name
+        methods: dict[str, list[_FunctionNode]] = defaultdict(list)
+        for item in node.body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and not (
+                item.name.startswith("test")
+            ):
+                methods[item.name].append(item)
+        self.methods = dict(methods)
+        kinds = {
+            name: {read(method).fixture for method in found} for name, found in methods.items()
+        }
+        self.fixtures = frozenset(name for name, found in kinds.items() if found != {None})
+        # Those that run before each test unasked. No test follows more than the first of them.
+        self.unasked = [
+            name for name, found in kinds.items() if name in SETUP_METHODS or "autouse" in found
+        ][:MAX_TEST_HELPERS]
+        # A base imported from another file is not followed, nor one defined in a class.
+        bases = {
+            id(classes[base.id]): classes[base.id]
+            for base in node.bases
+            if isinstance(base, ast.Name) and base.id in classes
+        }
+        self.bases = list(bases.values())[:MAX_TEST_CLASS_BASES]
+
+
 class _ClassCode:
     """What a test class runs of its own code: the methods that are no tests, its own and those
     of the classes of the same file it derives from.
@@ -685,73 +832,67 @@ class _ClassCode:
     `main` this way had no candidate.
     """
 
-    def __init__(self, owner: ast.ClassDef, classes: Mapping[str, ast.ClassDef]) -> None:
-        methods: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = defaultdict(list)
-        names: set[str] = set()
+    def __init__(
+        self,
+        owner: ast.ClassDef,
+        body_of: Callable[[ast.ClassDef], _ClassBody],
+        read: Callable[[_FunctionNode], _Method],
+        budget: ReadingBudget,
+    ) -> None:
+        # The class's own body, then its bases', nearest first.
+        bodies: dict[int, _ClassBody] = {}
         pending = deque([owner])
-        seen: set[int] = set()
-        while pending and len(seen) < MAX_TEST_CLASS_BASES:
+        while pending and len(bodies) < MAX_TEST_CLASS_BASES:
             current = pending.popleft()
-            if id(current) in seen:
-                continue
-            seen.add(id(current))
-            names.add(current.name)
-            for node in current.body:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not (
-                    node.name.startswith("test")
-                ):
-                    methods[node.name].append(node)
-            # A base imported from another file is not followed, nor one defined in a class.
-            pending.extend(
-                classes[base.id]
-                for base in current.bases
-                if isinstance(base, ast.Name) and base.id in classes
-            )
-        # Every definition of a name along the bases, as an override may call the one it hides.
-        self.methods = {name: tuple(nodes) for name, nodes in methods.items()}
-        self.names = frozenset(names)
-        everything = [method for nodes in self.methods.values() for method in nodes]
-        self._own = {id(method): _own_attributes(method, self.names) for method in everything}
-        self._asked = {id(method): _requested(method) for method in everything}
-        self._fixtures = frozenset(
-            name
-            for name, nodes in self.methods.items()
-            if any(_fixture_kind(method) for method in nodes)
-        )
-        self._unasked = tuple(
-            name
-            for name, nodes in self.methods.items()
-            if name in SETUP_METHODS or any(_fixture_kind(method) == "autouse" for method in nodes)
-        )
+            if id(current) not in bodies:
+                bodies[id(current)] = body_of(current)
+                pending.extend(bodies[id(current)].bases)
+        self._bodies = list(bodies.values())
+        self._names = frozenset(body.name for body in self._bodies)
+        self._read = read
+        self._budget = budget
+        # What each method leads to, for the tests that run it.
+        self._following: dict[int, list[str]] = {}
 
-    def reached(
-        self, test: ast.FunctionDef | ast.AsyncFunctionDef
-    ) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    def _methods(self, name: str) -> list[_FunctionNode]:
+        """Every definition of a name along the bases, as an override may call the one it
+        hides."""
+        return [method for body in self._bodies for method in body.methods.get(name, ())]
+
+    def _follows(self, method: _FunctionNode) -> list[str]:
+        """The methods one leads to: those it reads from the instance or the class, then the
+        fixtures it asks for."""
+        found = self._read(method)
+        own = found.own_attributes(self._names)
+        self._budget.spend(len(own) + len(found.requested))
+        return [
+            *_first(own, lambda name: any(name in body.methods for body in self._bodies)),
+            *_first(
+                found.requested, lambda name: any(name in body.fixtures for body in self._bodies)
+            ),
+        ]
+
+    def reached(self, test: _FunctionNode) -> list[_FunctionNode]:
         """The methods a test runs: those it and they read from the instance or the class, the
         fixtures they ask for, and those that run before each test unasked. Nearest first, in
         an order that does not depend on hashing, and at most `MAX_TEST_HELPERS` names."""
-        pending = deque(
-            [
-                *sorted(name for name in _own_attributes(test, self.names) if name in self.methods),
-                *sorted(name for name in _requested(test) if name in self._fixtures),
-                *self._unasked,
-            ]
-        )
+        pending = deque(self._follows(test))
+        for body in self._bodies:
+            pending.extend(body.unasked)
         visited: set[str] = set()
-        found: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+        found: list[_FunctionNode] = []
         while pending and len(visited) < MAX_TEST_HELPERS:
             name = pending.popleft()
             if name in visited:
                 continue
             visited.add(name)
-            for method in self.methods[name]:
+            methods = self._methods(name)
+            self._budget.spend(len(methods))
+            for method in methods:
                 found.append(method)
-                pending.extend(
-                    sorted(item for item in self._own[id(method)] if item in self.methods)
-                )
-                pending.extend(
-                    sorted(item for item in self._asked[id(method)] if item in self._fixtures)
-                )
+                if id(method) not in self._following:
+                    self._following[id(method)] = self._follows(method)
+                pending.extend(self._following[id(method)])
         return found
 
 
@@ -760,11 +901,14 @@ def _test_functions(
 ) -> Iterator[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef]]:
     """Yield each test function's qualified name and node, as pytest would collect them."""
     for node in body:
+        if not isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if len(prefix) + len(node.name) > MAX_NAME_CHARS:
+            raise AstResourceLimit("test name budget exceeded")
         if isinstance(node, ast.ClassDef):
             yield from _test_functions(node.body, f"{prefix}{node.name}.")
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if node.name.startswith("test"):
-                yield f"{prefix}{node.name}", node
+        elif node.name.startswith("test"):
+            yield f"{prefix}{node.name}", node
 
 
 def _routes(nodes: Iterable[ast.AST]) -> frozenset[str]:
@@ -820,56 +964,92 @@ class _Uses(NamedTuple):
         return cls(_code_names(nodes), _attributes(nodes), _chains(nodes), _routes(nodes))
 
 
-def _index_source(path: str, source: str) -> list[IndexedTest]:
+def _index_source(path: str, source: str, budget: ReadingBudget | None = None) -> list[IndexedTest]:
+    """The tests a file defines, or an `AstResourceLimit` when they would take more than
+    `budget`."""
+    budget = budget or ReadingBudget()
+    budget.check()
     # No type comment is read here, and ``type_comments=True`` only narrows the accepted
     # grammar, so requesting them would drop otherwise-indexable test files for a signal
     # this function never uses.
     tree = parse_python(source)
-    tests = [(symbol, node, list(ast.walk(node))) for symbol, node in _test_functions(tree.body)]
+    tests = list(_test_functions(tree.body))
+    if not tests:
+        return []
+    budget.spend(len(tests) * NAMES_PER_TEST)
     # An import in a test's own body is that test's; the rest of the file imports for all.
-    shared = list(_outside(tree, {id(node) for _, node, _ in tests}))
-    dynamic = _DynamicImports(tree, package_of(path))
+    shared = list(_outside(tree, {id(node) for _, node in tests}))
+    dynamic = _DynamicImports(tree, package_of(path), budget)
+    file_imports = frozenset(_static_imports(shared, budget))
     file_loaded, file_bound = dynamic.scan(shared, _static_bindings(shared))
-    file_imports = _static_imports(shared) | file_loaded
-    modules_run = _modules_run(shared).union(*(_modules_run(own) for _, _, own in tests))
+    file_imports |= file_loaded
+    # Every test of the file has these read again.
+    if any(len(name) > MAX_NAME_CHARS for name in (*file_imports, *file_bound)):
+        raise AstResourceLimit("test file name budget exceeded")
+    file_bindings = frozenset(file_bound.items())
+    modules_run = _modules_run(ast.walk(tree))
     helpers = {
         bare_name(node.name): _Uses.of(list(ast.walk(node)))
         for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         and not node.name.startswith("test")
     }
-    helper_names = {name: uses.names for name, uses in helpers.items()}
+    helpers_named = {
+        name: _first(uses.names, helpers.__contains__) for name, uses in helpers.items()
+    }
     # A test in a class runs the class's own code too, which only the class's methods show.
     classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
     owners = _owners(tree.body)
     class_code: dict[int, _ClassCode] = {}
+    class_bodies: dict[int, _ClassBody] = {}
     # What each method a test runs uses, read once however many of the class's tests run it.
     method_uses: dict[int, _Uses] = {}
+    methods_read: dict[int, _Method] = {}
 
-    def uses_of(method: ast.FunctionDef | ast.AsyncFunctionDef) -> _Uses:
+    def read(method: _FunctionNode) -> _Method:
+        if id(method) not in methods_read:
+            methods_read[id(method)] = _Method(method)
+        return methods_read[id(method)]
+
+    def body_of(node: ast.ClassDef) -> _ClassBody:
+        if id(node) not in class_bodies:
+            class_bodies[id(node)] = _ClassBody(node, classes, read)
+        return class_bodies[id(node)]
+
+    def uses_of(method: _FunctionNode) -> _Uses:
         if id(method) not in method_uses:
             method_uses[id(method)] = _Uses.of(list(ast.walk(method)))
         return method_uses[id(method)]
 
     indexed: list[IndexedTest] = []
-    for symbol, node, own in tests:
+    for symbol, node in tests:
+        budget.check()
         body_text = redact_text(ast.unparse(node), max_chars=4000)
         written = _names(body_text)
-        methods: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+        methods: list[_FunctionNode] = []
         if (owner := owners.get(id(node))) is not None:
             if id(owner) not in class_code:
-                class_code[id(owner)] = _ClassCode(owner, classes)
+                class_code[id(owner)] = _ClassCode(owner, body_of, read, budget)
             methods = class_code[id(owner)].reached(node)
+        own = list(ast.walk(node))
         used = [_Uses.of(own), *(uses_of(method) for method in methods)]
         # The file's helpers the class's methods name are the test's as much as those it names.
-        named = frozenset[str]().union(*(uses.names for uses in used))
-        used.extend(helpers[name] for name in _helpers_named(named, helper_names))
-        loaded, bound = dynamic.scan(own, {**file_bound, **_static_bindings(own)})
+        names = frozenset[str]().union(*(uses.names for uses in used))
+        used.extend(helpers[name] for name in _helpers_named(names, helpers_named))
+        own_imports = _static_imports(own, budget)
+        own_loaded, own_bound = dynamic.scan(own, _static_bindings(own), file_bound)
+        own_imports |= own_loaded
+        budget.spend(
+            sum(len(part) for uses in used for part in uses)
+            + len(file_imports)
+            + len(file_bound)
+            + len(modules_run)
+        )
         indexed.append(
             IndexedTest(
                 path=path,
                 symbol=symbol,
-                imports=frozenset(file_imports | _static_imports(own) | loaded),
+                imports=file_imports | own_imports if own_imports else file_imports,
                 name_tokens=_tokens(node.name),
                 body_tokens=_tokens(body_text),
                 body_identifiers=frozenset(map(bare_name, written)),
@@ -877,12 +1057,19 @@ def _index_source(path: str, source: str) -> list[IndexedTest]:
                 modules_run=modules_run,
                 reach_names=frozenset().union(*(uses.names for uses in used)),
                 reach_attributes=frozenset().union(*(uses.attributes for uses in used)),
-                bound=frozenset(bound.items()),
+                bound=(
+                    frozenset({**file_bound, **own_bound}.items()) if own_bound else file_bindings
+                ),
                 reach_chains=frozenset().union(*(uses.chains for uses in used)),
                 routes=frozenset().union(*(uses.routes for uses in used)),
             )
         )
     return indexed
+
+
+# What reading a repository's test file may raise: it does not parse, or it nests or grows past
+# what Python or the budgets above allow.
+READING_ERRORS = (MemoryError, RecursionError, SyntaxError, TypeError, ValueError)
 
 
 def _test_digests(
@@ -899,13 +1086,12 @@ def _test_digests(
     if source is None:
         return None
     try:
-        tree = parse_python(source)
-    except (SyntaxError, ValueError, TypeError):
+        return {
+            name: hashlib.sha256(ast.dump(node).encode("utf-8")).hexdigest()
+            for name, node in _test_functions(parse_python(source).body)
+        }
+    except READING_ERRORS:
         return None
-    return {
-        name: hashlib.sha256(ast.dump(node).encode("utf-8")).hexdigest()
-        for name, node in _test_functions(tree.body)
-    }
 
 
 def changed_tests(
@@ -920,8 +1106,8 @@ def changed_tests(
 
     A test is the change's own when its file is new, or when its file's base revision holds no
     test of that name with the same code. Only the changed test files are read, both revisions,
-    within the index's bounds. A file either revision of which cannot be read or parsed names
-    none of its tests, which may be old ones.
+    within the index's bounds and as long as mapping may take. A file either revision of which
+    cannot be read or parsed names none of its tests, which may be old ones.
     """
     indexed: dict[str, set[str]] = defaultdict(set)
     for test in index.tests:
@@ -947,7 +1133,10 @@ def changed_tests(
         )
     except WeaverError:
         return frozenset(owned)
+    deadline = time.monotonic() + MAPPING_TIMEOUT_SECONDS
     for path, base_path in sorted(base_paths.items()):
+        if time.monotonic() >= deadline:
+            break
         old = _test_digests(before.get(base_path), texts)
         new = _test_digests(after.get(path), texts)
         if old is None or new is None:
@@ -967,10 +1156,9 @@ def defines_tests(source: str) -> bool:
     analyzed, and the AST stage reports why it could not be read.
     """
     try:
-        tree = parse_python(source)
-    except (MemoryError, RecursionError, SyntaxError, TypeError, ValueError):
+        return has_tests(parse_python(source))
+    except READING_ERRORS:
         return False
-    return has_tests(tree)
 
 
 def has_tests(tree: ast.Module) -> bool:
@@ -991,17 +1179,20 @@ class RunTimeLoads:
 
 
 def loads_at_run_time(
-    tree: ast.Module, package: str, nodes: Sequence[ast.AST] | None = None
+    tree: ast.Module,
+    package: str,
+    nodes: Sequence[ast.AST] | None = None,
+    budget: ReadingBudget | None = None,
 ) -> RunTimeLoads:
     """The modules a file loads by name and runs, resolved against its `package`.
 
     A private same-file loader's own calls name their module through its parameters, so they
     are read at each call in the file that passes them; a public one may be called from any
     file. A call left with a name known only when it runs is unnamed. `nodes` is every node of
-    `tree`, for a caller that walked it already.
+    `tree`, for a caller that walked it already. Past `budget`, it raises `AstResourceLimit`.
     """
     walked = list(ast.walk(tree)) if nodes is None else nodes
-    dynamic = _DynamicImports(tree, package)
+    dynamic = _DynamicImports(tree, package, budget or ReadingBudget())
     modules, _ = dynamic.scan(walked, {})
     inside = {
         id(node)
@@ -1023,23 +1214,46 @@ def loads_at_run_time(
     return RunTimeLoads(modules=frozenset(modules), programs=_modules_run(walked), unnamed=unnamed)
 
 
+def _all_imported(tests: Iterable[IndexedTest]) -> frozenset[str]:
+    """What a file's tests import between them: most often one set, which they share."""
+    first, *others = {test.imports for test in tests} or {frozenset[str]()}
+    return first.union(*others) if others else first
+
+
 def _with_full_names(
-    path: str, tests: list[IndexedTest], layout: SourceLayout
+    path: str, tests: list[IndexedTest], layout: SourceLayout, budget: ReadingBudget
 ) -> list[IndexedTest]:
-    """A file's tests with what it imports and runs named in full, as `layout` finds it."""
-    names: set[str] = set()
-    for test in tests:
-        names.update(test.imports, test.modules_run, (target for _, target in test.bound))
-    full = layout.full_names(path, names)
+    """A file's tests with what it imports and runs named in full, as `layout` finds it, or an
+    `AstResourceLimit` when that would take more than `budget`."""
+
+    def named() -> Iterator[str]:
+        for names in {shared for test in tests for shared in (test.imports, test.modules_run)}:
+            yield from names
+        for bound in {test.bound for test in tests}:
+            yield from (target for _, target in bound)
+
+    homes = layout.homes(path, named())
+    if not homes:
+        return tests
+    budget.spend(len(homes), max(map(len, homes.values())))
+    full = {name: f"{home}.{name}" for name, home in homes.items()}
+
+    # Once for the tests that share a set, which they go on sharing.
+    @cache
+    def in_full(names: frozenset[str]) -> frozenset[str]:
+        return frozenset(full.get(name, name) for name in names)
+
+    @cache
+    def bound_in_full(bound: frozenset[tuple[str, str]]) -> frozenset[tuple[str, str]]:
+        return frozenset((name, full.get(target, target)) for name, target in bound)
+
     return [
         replace(
             test,
-            imports=frozenset(full.get(name, name) for name in test.imports),
-            modules_run=frozenset(full.get(name, name) for name in test.modules_run),
-            bound=frozenset((name, full.get(target, target)) for name, target in test.bound),
+            imports=in_full(test.imports),
+            modules_run=in_full(test.modules_run),
+            bound=bound_in_full(test.bound),
         )
-        if full
-        else test
         for test in tests
     ]
 
@@ -1079,6 +1293,8 @@ def build_test_index(repo: GitRepository, head_commit: str, config: WeaverConfig
         max_total_bytes=MAX_TEST_INDEX_BYTES,
     )
     indexed_bytes = 0
+    names = MAX_NAMES_PER_TEST_INDEX
+    deadline = time.monotonic() + TEST_INDEX_TIMEOUT_SECONDS
     for path in test_paths:
         entry = eligible_entries.get(path)
         source = blob_text.get(entry.object_id) if entry else None
@@ -1097,14 +1313,28 @@ def build_test_index(repo: GitRepository, head_commit: str, config: WeaverConfig
             )
             break
         indexed_bytes += source_bytes
+        budget = ReadingBudget(min(names, MAX_NAMES_PER_TEST_FILE), deadline)
+        room = budget.names
         try:
-            by_file[path] = _index_source(path, source)
-        except (SyntaxError, ValueError, TypeError):
+            by_file[path] = _index_source(path, source, budget)
+            names -= room - budget.names
+        except READING_ERRORS as exc:
             incomplete = True
-            warnings.append(f"Could not parse candidate test file {path!r}; mapping is incomplete.")
+            if time.monotonic() >= deadline or (
+                budget.names < 0 and room < MAX_NAMES_PER_TEST_FILE
+            ):
+                # What the files before it took, rather than the file, leaves it no room.
+                warnings.append(INDEX_CUT_SHORT)
+                break
+            warnings.append(
+                f"Candidate test file {path!r} exceeded the bounds for reading it; mapping is "
+                "incomplete."
+                if isinstance(exc, (AstResourceLimit, MemoryError, RecursionError))
+                else f"Could not parse candidate test file {path!r}; mapping is incomplete."
+            )
     layout = SourceLayout.of(
         repository_files,
-        {path: set().union(*(test.imports for test in tests)) for path, tests in by_file.items()},
+        {path: _all_imported(tests) for path, tests in by_file.items()},
         lambda path: is_product_module(path, config),
     )
     if layout.incomplete:
@@ -1113,8 +1343,14 @@ def build_test_index(repo: GitRepository, head_commit: str, config: WeaverConfig
             "Finding the directories that tests import from exceeded its bound; mapping is "
             "incomplete."
         )
-    if layout.found:
-        by_file = {path: _with_full_names(path, tests, layout) for path, tests in by_file.items()}
+    budget = ReadingBudget(names, deadline)
+    for path, tests in by_file.items() if layout.found else ():
+        try:
+            by_file[path] = _with_full_names(path, tests, layout, budget)
+        except AstResourceLimit:
+            incomplete = True
+            warnings.append(INDEX_CUT_SHORT)
+            break
     return TestIndex(
         tests=sorted(
             (test for tests in by_file.values() for test in tests),
@@ -1334,9 +1570,43 @@ def map_candidate_tests(
     changed lines is a candidate for it, whatever its name, imports, or calls show. ``own``
     holds the tests the analyzed change adds or edits, by path and symbol: among equal scores,
     they come right after the tests whose body spells the symbol's name.
+
+    Past `MAX_TEST_ENTRIES` the tests not yet followed are followed no further, and past
+    `MAPPING_TIMEOUT_SECONDS` the candidates left get no test; either leaves ``index`` incomplete,
+    with a warning.
     """
     result: dict[int, list[CandidateTest]] = {}
     tests = index.tests
+    budget = ReadingBudget(MAX_TEST_ENTRIES, time.monotonic() + MAPPING_TIMEOUT_SECONDS)
+    cut_short = False
+
+    def cut() -> None:
+        nonlocal cut_short
+        if not cut_short:
+            cut_short = True
+            index.incomplete = True
+            index.warnings.append(MAPPING_CUT_SHORT)
+
+    def in_time(items: Iterable[_Item]) -> Iterator[_Item]:
+        """Each of `items` while there is time for another."""
+        for item in items:
+            if time.monotonic() >= budget.deadline:
+                cut()
+                return
+            yield item
+
+    def in_bounds(found: Iterable[_Item]) -> frozenset[_Item]:
+        """All that a search finds, or nothing when it reaches a bound: what it had found by then
+        would be another part of it in the next run."""
+        try:
+            budget.check()
+            items = frozenset(found)
+            budget.spend(len(items))
+        except AstResourceLimit:
+            cut()
+            return frozenset()
+        return items
+
     # Every signal below is resolved into a set of test positions, memoized on the only input
     # it actually depends on. A candidate then scores just the union of its structural hits
     # instead of the whole index, and repeated paths, modules, symbols, and categories — which
@@ -1352,16 +1622,13 @@ def map_candidate_tests(
     body_identifier_positions: dict[str, set[int]] = defaultdict(set)
     body_name_positions: dict[str, set[int]] = defaultdict(set)
     run_positions: dict[str, set[int]] = defaultdict(set)
-    # ``imported.endswith(f".{symbol}")`` is an exact match on a dotted import's last segment,
-    # so it indexes directly. Keeping it out of the module scan below means the import signal
-    # costs one pass per distinct module rather than one per distinct (module, symbol) pair.
-    import_leaf_positions: dict[str, set[int]] = defaultdict(set)
+    # The tests that import each name. A file imports for all of its tests, so that matching the
+    # names once each, not once for every test, costs a pass over the few there are.
+    importing: dict[str, list[int]] = defaultdict(list)
     # Every attribute a test's code uses, with its same-file helpers': a method it calls on an
     # instance shows only as one.
     attribute_positions: dict[str, set[int]] = defaultdict(set)
     all_tokens_by_test: list[frozenset[str]] = []
-    # Changed modules and symbols are matched by name, regardless of case.
-    folded_imports = [frozenset(name.casefold() for name in test.imports) for test in tests]
     for position, test in enumerate(tests):
         all_tokens_by_test.append(test.name_tokens | test.body_tokens)
         for attribute in test.reach_attributes:
@@ -1372,10 +1639,28 @@ def map_candidate_tests(
             body_name_positions[spelling].add(position)
         for module_run in test.modules_run:
             run_positions[module_run.casefold()].add(position)
-        for import_path in folded_imports[position]:
-            _, dot, leaf = import_path.rpartition(".")
-            if dot:
-                import_leaf_positions[leaf].add(position)
+        for name in test.imports:
+            importing[name].append(position)
+    # Changed modules and symbols are matched by name, regardless of case.
+    spellings: dict[str, list[str]] = defaultdict(list)
+    for name in importing:
+        spellings[name.casefold()].append(name)
+    # ``imported.endswith(f".{symbol}")`` is an exact match on a dotted import's last segment,
+    # so it indexes directly.
+    by_leaf: dict[str, list[str]] = defaultdict(list)
+    for folded in spellings:
+        _, dot, leaf = folded.rpartition(".")
+        if dot:
+            by_leaf[leaf].append(folded)
+
+    def importers(names: Iterable[str]) -> frozenset[int]:
+        """The tests that import any of some folded names."""
+        return frozenset(
+            position
+            for folded in names
+            for name in spellings.get(folded, ())
+            for position in importing[name]
+        )
 
     @cache
     def mapped_for(source_path: str) -> frozenset[int]:
@@ -1419,16 +1704,17 @@ def map_candidate_tests(
     def module_imported_for(module: str) -> frozenset[int]:
         module_prefix = f"{module}."
         module_suffix = f".{module}"
-        return frozenset(
-            position
-            for position, imports in enumerate(folded_imports)
-            if any(
-                imported == module
-                or imported.startswith(module_prefix)
-                or imported.endswith(module_suffix)
-                for imported in imports
-            )
+        return importers(
+            imported
+            for imported in spellings
+            if imported == module
+            or imported.startswith(module_prefix)
+            or imported.endswith(module_suffix)
         )
+
+    @cache
+    def file_words(path: str) -> frozenset[str]:
+        return _words(PurePosixPath(path).stem)
 
     @cache
     def neighbour_words(directory: str) -> tuple[int, Mapping[str, int]]:
@@ -1446,6 +1732,19 @@ def map_candidate_tests(
         return total, counts
 
     @cache
+    def located(name: str) -> tuple[str, list[str]] | None:
+        budget.check()
+        return graph.locate(name) if graph is not None else None
+
+    def resolved(name: str) -> Node | None:
+        budget.check()
+        return graph.resolve(name) if graph is not None else None
+
+    def instances(name: str) -> frozenset[Node]:
+        budget.check()
+        return graph.instances(name) if graph is not None else frozenset()
+
+    @cache
     def init_imported_for(path: str) -> frozenset[int]:
         """The tests that import a package's `__init__.py`: the package itself, or a name it
         binds, which the call graph locates in it.
@@ -1455,24 +1754,16 @@ def map_candidate_tests(
         Counted, every integration test of `meal-manager` imported `src/__init__.py`, and with
         category terminology outranked the unit tests of `atomic_write_json` it defines.
         """
-        if graph is None:
-            return frozenset()
-        return frozenset(
+        return in_bounds(
             position
-            for position, test in enumerate(tests)
-            if any(
-                (found := graph.locate(name)) is not None and found[0] == path
-                for name in test.imports
-            )
+            for name, positions in importing.items()
+            if (found := located(name)) is not None and found[0] == path
+            for position in positions
         )
 
     @cache
     def package_imported_for(module: str) -> frozenset[int]:
-        return frozenset(
-            position
-            for position, imports in enumerate(folded_imports)
-            if any(module.startswith(f"{imported}.") for imported in imports)
-        )
+        return importers(module[:end] for end, mark in enumerate(module) if mark == ".")
 
     @cache
     def ran_for(module: str) -> frozenset[int]:
@@ -1483,60 +1774,89 @@ def map_candidate_tests(
         return frozenset(run_positions.get(module.removesuffix(".__main__"), ()))
 
     @cache
-    def entries_of(position: int) -> frozenset[Node]:
-        """The symbols a test starts from: what it names in each module it imports, and the
-        top-level code of every module it imports or runs, which loading executes."""
+    def nodes_of(path: str, symbols: frozenset[str]) -> tuple[Node, ...]:
+        """Symbols of a module that share a name, one object each for all the tests that start
+        from them."""
+        return tuple((path, symbol) for symbol in symbols)
+
+    def starting(position: int) -> Iterator[Node]:
         if graph is None:
-            return frozenset()
+            return
         test = tests[position]
-        entries: set[Node] = set()
+        paths: set[str] = set()
         for imported_name in test.imports:
-            found = graph.locate(imported_name)
-            if found is not None:
-                entries.add((found[0], "<module>"))
-                entries.update(
-                    (found[0], symbol)
-                    for name in test.reach_names
-                    for symbol in graph.named(found[0], name)
-                )
+            if (found := located(imported_name)) is not None:
+                paths.add(found[0])
             # `from shop import Cart` names a class that `shop/__init__.py` only re-exports. The
             # file imports it for all of its tests, and only those that use it start from it.
             if bare_name(imported_name.rpartition(".")[2]) in test.reach_names and (
-                imported_symbol := graph.resolve(imported_name)
+                symbol := resolved(imported_name)
             ):
-                entries.add(imported_symbol)
+                yield symbol
+        for path in paths:
+            budget.check()
+            yield from nodes_of(path, TOP_LEVEL_CODE)
+            for name in test.reach_names:
+                if symbols := graph.named(path, name):
+                    yield from nodes_of(path, symbols)
         # `list_fridge = _load_handler("list_fridge")` is the module's `HANDLER` by another name,
         # and `_repos_mod.JsonFridgeRepository` the class `_repos_mod`'s module re-exports.
         bound = dict(test.bound)
         for name, target in bound.items():
-            if bare_name(name) in test.reach_names and (symbol := graph.resolve(target)):
-                entries.add(symbol)
+            if bare_name(name) in test.reach_names and (symbol := resolved(target)):
+                yield symbol
         for chain in test.reach_chains:
             root, _, rest = chain.partition(".")
-            if root in bound and (symbol := graph.resolve(f"{bound[root]}.{rest}")):
-                entries.add(symbol)
+            if root in bound and (symbol := resolved(f"{bound[root]}.{rest}")):
+                yield symbol
         for program in test.modules_run:
-            found = graph.locate(f"{program}.__main__")
+            found = located(f"{program}.__main__")
             if found is not None and not found[1]:
-                entries.add((found[0], "<module>"))
-        return frozenset(entries)
+                yield found[0], "<module>"
+
+    @cache
+    def entries_of(position: int) -> frozenset[Node]:
+        """The symbols a test starts from: what it names in each module it imports, and the
+        top-level code of every module it imports or runs, which loading executes."""
+        return in_bounds(starting(position))
+
+    def holding(position: int) -> Iterator[Node]:
+        if graph is None:
+            return
+        test = tests[position]
+        bound = dict(test.bound)
+        for name, target in bound.items():
+            if bare_name(name) in test.reach_names:
+                yield from instances(target)
+        for chain in test.reach_chains:
+            root, _, rest = chain.partition(".")
+            if root in bound:
+                yield from instances(f"{bound[root]}.{rest}")
 
     @cache
     def held_of(position: int) -> frozenset[Node]:
         """The classes of the module-level instances a test reads, as `_dii_mod._store`."""
-        if graph is None:
-            return frozenset()
-        test = tests[position]
-        bound = dict(test.bound)
-        held: set[Node] = set()
-        for name, target in bound.items():
-            if bare_name(name) in test.reach_names:
-                held |= graph.instances(target)
-        for chain in test.reach_chains:
-            root, _, rest = chain.partition(".")
-            if root in bound:
-                held |= graph.instances(f"{bound[root]}.{rest}")
-        return frozenset(held)
+        return in_bounds(holding(position))
+
+    @cache
+    def tests_at(of: Callable[[int], frozenset[Node]]) -> dict[Node, list[int]]:
+        """The tests by each symbol that `entries_of` or `held_of` gives them, so that what
+        thousands of classes lead to is not looked for in every test."""
+        found: dict[Node, list[int]] = defaultdict(list)
+        for position in range(len(tests)):
+            for node in of(position):
+                found[node].append(position)
+        return found
+
+    @cache
+    def started() -> frozenset[Node]:
+        """The symbols that some test starts from."""
+        return frozenset(tests_at(entries_of))
+
+    def starting_from(symbols: frozenset[Node]) -> set[int]:
+        """The tests that start from any of some symbols."""
+        by_symbol = tests_at(entries_of)
+        return set[int]().union(*(by_symbol[node] for node in symbols & started()))
 
     @cache
     def class_reachers(cls: Node) -> frozenset[int]:
@@ -1544,20 +1864,19 @@ def map_candidate_tests(
         make or return one, or read a module-level variable holding one. Loading the module
         that makes one at import hands the test none."""
         callers = graph.callers(cls) if graph is not None else frozenset()
-        return frozenset(
-            position
-            for position in range(len(tests))
-            if entries_of(position) & callers or cls in held_of(position)
-        )
+        return in_bounds(starting_from(callers).union(tests_at(held_of).get(cls, ())))
 
-    def reaches(position: int, path: str, ancestors: frozenset[Node], local: bool) -> bool:
-        if entries_of(position) & ancestors:
-            return True
-        # A test related to the module by its file, not its imports, starts from what it names.
-        return local and any(
-            (path, symbol) in ancestors
-            for name in tests[position].reach_names
-            for symbol in (graph.named(path, name) if graph else ())
+    def reaching_through(symbols: frozenset[Node], path: str, local: frozenset[int]) -> set[int]:
+        """The tests that start from any of some symbols. One related to a module by its file,
+        not its imports, starts from what it names there."""
+        return starting_from(symbols).union(
+            position
+            for position in local
+            if any(
+                (path, symbol) in symbols
+                for name in tests[position].reach_names
+                for symbol in (graph.named(path, name) if graph else ())
+            )
         )
 
     @cache
@@ -1599,7 +1918,7 @@ def map_candidate_tests(
             position for position, tokens in enumerate(all_tokens_by_test) if terms & tokens
         )
 
-    for candidate_index, candidate in enumerate(candidates):
+    for candidate_index, candidate in in_time(enumerate(candidates)):
         # A change to an API schema reaches tests through the routes they request, and one to a
         # configuration file through the names of the key they use, not through Python imports
         # or calls.
@@ -1627,7 +1946,7 @@ def map_candidate_tests(
             init_imported_for(candidate.path)
             if PurePosixPath(candidate.path).name == "__init__.py"
             else module_imported_for(module)
-        ) | (import_leaf_positions.get(symbol_token, empty) if symbol_token else empty)
+        ) | (importers(by_leaf.get(symbol_token, ())) if symbol_token else empty)
         # Importing a package reaches a module in it only if something along the way imports
         # that module. Counted as a direct import, `from distiller import cli` imported every
         # module of `distiller`, and with category terminology alone a test crossed the
@@ -1669,17 +1988,8 @@ def map_candidate_tests(
             node = (candidate.path, candidate.symbol)
             ancestors = graph.reaching(node)
             local = mapped | mirrored
-            reaching = {
-                position
-                for position in range(len(tests))
-                if reaches(position, candidate.path, ancestors, position in local)
-            }
-            through_calls = graph.callers(node)
-            called = {
-                position
-                for position in reaching
-                if reaches(position, candidate.path, through_calls, position in local)
-            }
+            reaching = reaching_through(ancestors, candidate.path, local)
+            called = reaching & reaching_through(graph.callers(node), candidate.path, local)
             # They start from it, naming it in a module they import, through a helper too, or
             # call it on an instance of a class they make or name themselves or read from a
             # module-level variable: `repo = JsonFridgeRepository(path); repo.load_entries()`.
@@ -1693,25 +2003,25 @@ def map_candidate_tests(
                 or (position in local and body_key in tests[position].reach_names)
             }
             if node in graph.methods:
-                callers = attribute_positions.get(body_key, empty)
-                for receiver in graph.receivers(node) if callers else ():
-                    direct.update(
-                        position
-                        for position in callers
-                        if receiver in entries_of(position) or receiver in held_of(position)
-                    )
+                receivers = graph.receivers(node)
+                direct.update(
+                    position
+                    for position in attribute_positions.get(body_key, empty)
+                    if not receivers.isdisjoint(entries_of(position))
+                    or not receivers.isdisjoint(held_of(position))
+                )
             # `cart = make_cart(); cart.total()`: a test that reaches a class through its calls
             # and uses a method's name as an attribute reaches the method. Only the classes its
             # own entries reach count, not those of the methods it reaches this way.
-            for method in ancestors & graph.methods:
+            for method in in_time(ancestors & graph.methods):
                 callers = (
                     attribute_positions.get(bare_name(method[1].rpartition(".")[2]), empty)
                     - reaching
                 )
-                for receiver in graph.receivers(method) if callers else ():
-                    holding = callers & class_reachers(receiver)
-                    reaching |= holding
-                    called |= holding
+                for receiver in in_time(graph.receivers(method)) if callers else ():
+                    holders = callers & class_reachers(receiver)
+                    reaching |= holders
+                    called |= holders
         related = mapped | mirrored | imported | ran | co_changing
         if candidate.symbol == "<module>":
             # Loading a module runs its top-level code, which the import or run already counted,
@@ -1736,13 +2046,13 @@ def map_candidate_tests(
         # imports the module and reaches the symbol, and tests reaching `atomic_write_json`
         # through a repository's `save` outrank the tests that call it.
         terminology -= (reached | reached_elsewhere) - (named | module_named | direct)
-        ranked: list[CandidateTest] = []
+        ranked: list[_Ranked] = []
         # A mapping, a mirrored name, an import, a run, or a package is evidence about a test
         # file, shared by every test in it, so it cannot single out the tests that exercise the
         # changed symbol. Tests matched by it alone stand as their file: one `cli.py` helper got
         # the first five of eight tests in `test_cli.py`, alphabetically, as five candidates.
         specific = named | bodied | module_named | reached | reached_elsewhere | executing
-        by_file: dict[str, list[CandidateTest]] = defaultdict(list)
+        by_file: dict[str, list[_Ranked]] = defaultdict(list)
         # Only a structural hit can produce a candidate, so tests outside this union would
         # score identically to being skipped. Terminology alone never clears the threshold.
         structural = (
@@ -1762,16 +2072,11 @@ def map_candidate_tests(
             graph is not None
             and in_graph
             and not graph.incomplete
+            and not cut_short
             and _is_private(name)
             and not graph.modules[candidate.path].symbols[candidate.symbol].decorated
             and not (reaching or bodied or named)
-            and (
-                related
-                or any(
-                    entries_of(position) & graph.reaching((candidate.path, "<module>"))
-                    for position in range(len(tests))
-                )
-            )
+            and (related or starting_from(graph.reaching((candidate.path, "<module>"))))
         ):
             # A private helper is called only through its own module. When tests load the
             # module and none reaches or names the helper, neither their file nor a test named
@@ -1841,21 +2146,14 @@ def map_candidate_tests(
                 reasons.append("behavior-category terminology")
             score = min(1.0, score)
             if score >= 0.35:
-                item = CandidateTest(
-                    path=test.path,
-                    symbol=test.symbol,
-                    match_score=round(score, 2),
-                    match_reasons=reasons,
-                )
+                item = _Ranked(test.path, test.symbol, round(score, 2), reasons)
                 if test_position in specific:
                     ranked.append(item)
                 else:
                     by_file[test.path].append(item)
         for items in by_file.values():
             best = max(items, key=lambda item: item.match_score)
-            ranked.append(
-                best if len(items) == 1 else best.model_copy(update={"symbol": WHOLE_TEST_FILE})
-            )
+            ranked.append(best if len(items) == 1 else best._replace(symbol=WHOLE_TEST_FILE))
         # Among equal scores, a test that ran more of the change, by the coverage report, comes
         # first: scores cap at 1.0, and every test that builds a model runs its validator, so a test
         # that ran one of ten changed lines tied with one that ran them all. Then a test whose body
@@ -1900,23 +2198,31 @@ def map_candidate_tests(
         # Without the graph every shared word counts once.
         weights = {
             word: math.log((1 + total) / (1 + counts.get(word, 0))) if total else 1.0
-            for word in subject
+            for word in sorted(subject)
         }
+
+        def sharing(item: _Ranked, weights: Mapping[str, float] = weights) -> float:
+            """How much of what changed a test's file, class, and name have words for."""
+            named = [file_words(item.path), *map(_words, item.symbol.split("."))]
+            return sum(
+                weight for word, weight in weights.items() if any(word in words for words in named)
+            )
+
         ranked.sort(
             key=lambda item: (
                 -item.match_score,
                 -shares.get((item.path, item.symbol), 0.0),
                 (item.path, item.symbol) not in naming,
                 (item.path, item.symbol) not in own,
-                -sum(
-                    weights[word]
-                    for word in subject & _words(f"{PurePosixPath(item.path).stem} {item.symbol}")
-                ),
+                -sharing(item),
                 (item.path, item.symbol) not in calling,
                 (item.path, item.symbol) not in wording,
                 item.path,
                 item.symbol,
             )
         )
-        result[candidate_index] = ranked[: config.rules.max_candidate_tests_per_obligation]
+        result[candidate_index] = [
+            CandidateTest(**item._asdict())
+            for item in ranked[: config.rules.max_candidate_tests_per_obligation]
+        ]
     return result

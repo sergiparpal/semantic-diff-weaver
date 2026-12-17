@@ -666,6 +666,59 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A hostile file is bounded wherever it is read (2026-12-17)
+
+The AST stage reads the changed modules within budgets. The test files, a `conftest.py` beside them,
+and the modules that the call graph and the test selection follow are read elsewhere, and on 0.35.2
+one hostile file there could end an analysis, hold it, or take the machine's memory. A test of one
+deep expression, 10 KB, ended it with "failed unexpectedly". `importlib.import_module` of a name of
+50,000 parts, 100 KB, held it for up to 44 seconds, and the time grew with the square of the name.
+An `import` of 40,000 parts, 80 KB, took Python's own parser 1.7 GB. And what reaches each changed
+symbol was kept whole: 1,400 functions that one function calls, with 77,000 others calling that one,
+used up 3.3 GB and ended the analysis, in a repository whose own configuration admits 10,000 changed
+symbols.
+
+- **What the parser cannot afford is refused before it is parsed.** Nothing stops Python's parser
+  once it has started, so every source is read once before, in time linear in it. The pass refuses
+  an imported name over 500 characters, f-strings whose text the parser would read again for over
+  5,000,000,000 characters, and more than 1,000,000 tokens. It errs towards refusing, since telling
+  a comment from code is the parser's work, and only past bounds that none of 59,637 files of 17
+  large projects comes to a third of.
+- **Counts first, the clock last.** What can grow with the square of a file, or of the change, has a
+  count: the names held for the tests of one file and of the index, the symbols the tests start
+  from, the symbols walked to answer what reaches a change, and the characters the groups of
+  connected changes take. The same repository is then cut at the same place on any machine. A
+  deadline of 60 seconds for reading the test files, and one for mapping changes to them, is left
+  for work that only grows with the input.
+- **A search that is cut gives nothing, or what it was asked about alone.** A part of it would be
+  another part in the next run. A file is reported unread, a warning says that tests may be missing,
+  and no change is grouped from a part of the graph: of thousands that all reach each other, each
+  would lead a group of its own.
+- **What many share is read once.** A helper that every test calls, a base class of every test
+  class, and an expression each test repeats were read again for each, so a test file of 550 KB
+  could take more than 2 GB, and one of 750 KB held an analysis for 41 seconds. The tests are also
+  looked up by the symbols they start from, not searched for each class a change reaches. Mapping a
+  change of SQLAlchemy to its 8,849 tests takes 7 seconds of processor time, where it took 19, and
+  its analysis 580 MB rather than 870.
+- **The hostile files end.** 461 runs of the command line, over files of every shape tried, as a
+  test file, a `conftest.py`, and a module, changed or not, take at most 36 seconds and 921 MB on a
+  machine others were loading. Sixteen repositories built to grow what is asked of the graph, each
+  with the default hundred changed symbols and with a configuration that admits 10,000, take at most
+  66 seconds and 500 MB. The longest has 8,000 tests that each reach 1,990 changes, and is the one
+  that the mapping's deadline stops.
+- **The answers of the graph have a ceiling.** The oldest are forgotten and found again when asked
+  for, so a small one changes no result. Which changes reach which is held as the bits of a number:
+  as sets of symbols, 4,000 that all reach each other took a gigabyte.
+- **Real code reads the same.** The 307,380 tests in 27,288 files of the 17 projects are indexed as
+  0.35.2 indexes them. 51 changes made in those projects, of up to a hundred symbols, and 90 commits
+  of this repository were analyzed by the code before and after, with the deadlines lifted in both,
+  since the machine was loaded: all 141 analyses are the same. SQLAlchemy takes the most of the
+  graph's budget, 2,600,000 of 30,000,000 symbols walked, and of the mapping's, 2,200,000 of
+  4,000,000 that its tests start from; pandas's groups take 90,000 of 10,000,000 characters.
+- **What is left.** A megabyte of the densest code takes 920 MB to parse, within the default
+  `max_file_bytes`, since each token is a node of hundreds of bytes. The analysis keeps one such
+  tree at a time.
+
 ## Where a repository keeps its packages, found from what its tests import (2026-12-16)
 
 A module was named by its path without a leading `src` or `lib`, so a package kept in any other
@@ -726,13 +779,22 @@ criterion written before anything ran, it holds.
   through other modules' calls is now of `examples/tutorial`, whose `pyproject.toml` declares the
   `flaskr` its tests import. That is the only directory found in the 30 repositories of those cases.
   The test selection is the same in all 364 commits analyzed, and one finding changed category,
-  rightly, in a burgess commit the fix was designed on. The time budgets of the next entry came in
-  after the measure, and with them all 364 reports are the same.
-- **What it costs.** Nothing that shows. The call graph reads the modules it now finds, and the test
-  index pays for them: each test's code is read once, and not once for each thing it looks for
-  there. Over five interleaved runs on a quiet machine, the whole analysis took a median of 3.59
-  seconds on this repository's v0.35.1..v0.35.2, against 4.07 before, and 3.90, 2.95, and 3.93 on
-  three burgess commits, against 4.25, 3.00, and 4.00.
+  rightly, in a burgess commit the fix was designed on. The bounds of the entry above and the next,
+  and the redaction of "A literal beside a sensitive name is redacted whole", came in after the
+  measure. Merged with them, 360 of the 364 reports are the same, and 4 differ only in what is
+  redacted, as they do without this change.
+- **What it costs.** Little. The call graph reads the modules it now finds, and a module's imports
+  are looked for among its statements alone, not in every expression, which pays for part of them.
+  Beside the code it was merged into, the whole analysis runs 3.0% fewer instructions on this
+  repository's v0.35.1..v0.35.2, and 0.9, 1.4, and 3.1% more on three burgess commits, a count that
+  the machine's load does not move. The criterion allowed 5% more time, and the fix as measured took
+  less than the code before it, a median of 3.59 seconds against 4.07 on the first of those: it also
+  read each test's code once, which the entry above has since brought by itself.
+- **On a hostile repository.** A path can be as long as a file, so what a test file or a module
+  imports is spelled with its directory within the budgets those names already have, and the tests
+  of a file go on sharing what it imports. Five repositories built to fill the bounds take at most
+  17 seconds of processor time more than without this change, on a machine others were loading, and
+  50 MB more.
 - **What it does not find.** A package that no test imports by its name, as one loaded from a file
   path with `spec_from_file_location`; the modules of a directory that has an `__init__.py` and is
   put on the path all the same; and a module more than eight directories deep. Of the 17 burgess
@@ -806,9 +868,10 @@ hundred variables each copied from the one before ended the analysis at Python's
 - **The hostile modules end.** The same 13 take at most 16 seconds and 116 MB from the command
   line, on a machine others were loading. Eight repositories of 10 to 400 modules, built to grow
   the graph, take at most 25 seconds and 600 MB, most of them in what the next point leaves.
-- **What is left.** Which tests reach a change, and which changes reach each other, is asked of the
-  graph once for each changed symbol, and reading the test files has only size budgets. Neither has
-  a clock: their cost is that of 100 changed symbols unless the configuration admits more.
+- **What was left.** Which tests reach a change, and which changes reach each other, was asked of
+  the graph once for each changed symbol, as many as the configuration admits, with no bound on the
+  whole, and reading the test files had only size budgets. "A hostile file is bounded wherever it is
+  read" (2026-12-17) gives both their own.
 - **The numbers stay.** 50,000 nodes, 2,000 symbols, 1,000,000 bytes, 10 seconds, and the graph's 5
   are as they were, and so are the schema, the error codes, and what an analysis within them finds.
 
@@ -883,6 +946,101 @@ outside the package, since it runs the repository's tests.
 - **Where it stands.** A changed function nothing catches is one to read, not a gap to count. So
   the script lists each with the number of its obligations, nothing gates on it, and the nightly
   mutant job does not run it.
+
+## A literal beside a sensitive name is redacted whole (2026-12-16)
+
+`docs/security.md` says secrets are redacted before any output, and a brief showed the one in
+`if password == 'purple-tiger-22':`. The pattern read a label, one `:` or `=`, and a value, so it
+took the operator's first sign for the separator and its second for the value. It ended a string at
+a quote of either kind, so `"purple'tiger-22"` showed what follows the apostrophe. And it searched
+on from the end of a value, so it never read the label in `CREDENTIALS = {'password': '…'}`. Each
+was followed from a commit to the brief, the JSON, and what a model is sent.
+
+- **What is redacted now:**
+  - a string with a letter or a digit that a sensitive name is compared with, by `==` or `!=`, or
+    given by `:=`;
+  - every string as far as its own closing quote, past escaped quotes and those of the other kind,
+    and a triple-quoted one over its lines. One that nothing closes goes as far as its line, since a
+    line that no test ran is quoted on its own;
+  - the string after an annotation or a second target: `PASSWORD: str | None = '…'`,
+    `password = saved = '…'`;
+  - what a key is given or compared with: `config['password'] = '…'`, `form.get('password') != '…'`;
+  - a private key beside a name. The value of `private_key=-----BEGIN…` was the key's first word,
+    and the rest was shown, since nothing told it to be a key's any more;
+  - what a sensitive name is given within the value of another. The pattern takes the colon of
+    `if not token:` for a separator, so the statement under it counts as one too.
+- **What is shown again** is the second sign of an operator, which had passed for the value, and
+  nothing else, one accident below aside. `token == expected` read `token =[REDACTED] expected`. A
+  finding's evidence can rest on it, as on `token == 0` or `token == ')'`, and none of them tells a
+  secret. The unit test that pinned `token =[REDACTED] 0` is now
+  `test_a_comparison_of_a_sensitive_name_is_shown_and_counts`.
+- **What each rule redacts that nothing had**, each counted over those above it: distinct texts
+  redacted in the analyses of the last 60 commits here, of 25,211, and of the 180 development cases,
+  of 93,353; and statements of the 9,411 files of those cases' repositories, the standard library,
+  and the installed packages, of 733,508 in production code and 367,404 in tests. The counts came
+  first, on a prototype, and choose the rules; these are the final patterns'.
+
+  | Rule | 60 commits | 180 cases | Production | Tests |
+  | --- | --- | --- | --- | --- |
+  | A string as far as its own closing quote | 0 | 0 | 7 | 3 |
+  | The strings of a longer value, `Secret('…')` | 2 | 13 | 39 | 26 |
+  | After an annotation or a second target | 0 | 0 | 2 | 0 |
+  | Beside `==`, `!=`, or `:=` | 0 | 33 | 21 | 47 |
+  | What a key is given or compared with | 3 | 82 | 31 | 119 |
+  | Within the value of another name | 0 | 31 | 8 | 41 |
+  | Left out: `token_type == '…'` | 0 | 2 | 73 | 2 |
+  | Left out: `'…' == password` | 0 | 0 | 0 | 0 |
+
+  None of those texts holds a private key beside a name. All but 4 of the texts counted in the
+  analyses are the bodies of tests, which are read to find a change's candidate tests and shown
+  nowhere. The 4 are a regular expression here and one in werkzeug, assigned to `TOKEN_RE` and
+  `_parameter_token_value_re`, each half redacted already.
+- **What it costs.** A literal that is no secret goes too. None of the 21 in production code is one:
+  most are a parser's `token == 'with'`, the rest a kind or a mode, such as `user_pass == 'git'`,
+  and no text tells those from a password. Over those analyses and the 30 held-out cases', every
+  finding and obligation is the same. The evidence of 3 reads differently: those two regular
+  expressions, and oauthlib's `headers['Authorization'] = '<SANITIZED>'`. The analysis compares some
+  values as they are shown, so where the literal is all that changed, both sides read alike. A
+  comparison's finding is then an unknown change of the body, as that of `open({'password': '…'})`
+  already was. A default that changes alone gets no finding, as before, and now neither does one
+  with an apostrophe, whose end had told the two apart.
+- **What stays shown**, judged on the same files:
+  - `'…' == password`: none of 136,897 comparisons is written so, and it needs a pattern of its own,
+    which every text would pay for.
+  - `PASSWORDS = ['…']`: a plural is no label, no production statement has one, and an obligation
+    quotes the items a list gained one by one, in a sentence that no pattern reads.
+  - the literal that `def password()` returns: the text that quotes a `return` does not name its
+    function. The 7 in production code tell no secret.
+  - `token_type == 'bearer'`: the kind of a token, not a token.
+  - a private key right after `authorization:` or `bearer`, in text such as a README's. The
+    patterns for those two read first and take its first word, as they did, so its other lines
+    are shown. In Python code it is one string, redacted whole.
+  - a literal further from the name: `os.getenv('PASSWORD', '…')`, `password in ('…', '…')`,
+    `password.strip() == '…'`, `password = salt + '…'`, `user, password = 'admin', '…'`. So is the
+    piece that `password += '…'` adds, in one production statement, and the second of the two
+    strings in `password == '…' '…'`, which no file has on one line.
+  - a literal that the analysis quotes without the name. Evidence lists the call within
+    `open(password=SecretStr('…'))` by itself, and writes the targets of
+    `x.password = x.saved = '…'` as `x.password, x.saved`. An obligation may quote the lines that
+    changed one by one, with the name on another, and one on a default that changed says "`password`
+    is omitted, so its new default `'…'` applies". No pattern can tell what such a literal is. The
+    extraction that records it knows the name, so the fix belongs there.
+- **What holds it.** A value is also read as it was through 0.35.2, and what either reading takes is
+  redacted. So nothing that was redacted is shown but those signs, whatever the text holds: not in
+  the texts of those analyses, in the 34,211 statements of those files with a sensitive word, or in
+  6,400,000 texts of random pieces, with quotes that have no pair and private keys cut short. There
+  is one exception. Where a label within a private key's own lines had taken the key's last line,
+  the rest of the text was redacted with it, and now the key ends where it ends.
+  `tests/security/test_redaction_inputs.py` compares smaller samples with the patterns through
+  0.35.2. Breaking any one of 63 pieces of the new patterns and of the function that applies them
+  fails a test, but for one that only joins two marks that touch.
+- **Time and memory.** The time still doubles with the text, up to 1.2 million characters, and over
+  the texts of those analyses it is within 3% of what it was. None of 48,000 short texts of random
+  pieces, repeated, takes more than twice what a linear search would when there is four times as
+  much of it. A group that a pattern repeats takes memory each time, which a megabyte of brackets
+  turned into 250 MB, so a value repeats its groups 99 times at most, and the plainer reading goes
+  on to the next blank. No quantifier is possessive, and seven Python versions from 3.11.1 to 3.14.6
+  redact 267,920 texts alike.
 
 ## A value's exact type, judged out of sample and removed (2026-12-10)
 
