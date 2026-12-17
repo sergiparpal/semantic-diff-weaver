@@ -103,8 +103,8 @@ def test_a_module_at_the_node_limit_is_read_whole_in_time() -> None:
     the stage's deadline it would go unread, so what is left of it is the room a slower machine
     has: a step that comes to cost more here asks for a lower limit, not for a higher ceiling.
 
-    The ceiling being that deadline's, it leaves less room than the others here: about three times
-    what a quiet machine takes, and CI's slowest leg in 120 took three times as long for this
+    The ceiling is under half that deadline, and leaves less room than the others here: about three
+    times what a quiet machine takes, and CI's slowest leg in 120 took three times as long for this
     suite. So a first reading that is too slow, as on a runner busy elsewhere, gets a second.
     """
     nodes = sum(1 for _ in ast.walk(ast.parse(_settling(1, "<")))) - 1

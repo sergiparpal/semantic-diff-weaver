@@ -4,7 +4,7 @@ import pytest
 
 import semantic_diff_weaver.call_graph as call_graph
 from semantic_diff_weaver.ast_diff import AstResourceLimit, ModuleReferences, module_references
-from semantic_diff_weaver.ast_diff import limits as ast_limits
+from semantic_diff_weaver.ast_diff.limits import CLOCK_PER_PROCESSOR_TIME, Deadline
 from semantic_diff_weaver.call_graph import CallGraph, build_call_graph
 from semantic_diff_weaver.errors import ErrorCode, WeaverError
 from semantic_diff_weaver.git_diff import GitTreeEntry
@@ -15,6 +15,7 @@ from semantic_diff_weaver.source_layout import (
     package_of,
     source_roots,
 )
+from tests.conftest import PassingTime
 
 SHOP = {
     "src/shop/__init__.py": "from .pricing import discount\n",
@@ -637,36 +638,35 @@ def test_a_module_that_does_not_parse_leaves_the_graph_incomplete() -> None:
     assert "could not be read within bounds" in graph.warnings[0]
 
 
-class Clock:
-    """The time, which passes only as a test says."""
-
-    now = 0.0
-
-    def monotonic(self) -> float:
-        return self.now
+TO_READ = call_graph.CALL_GRAPH_READING_TIMEOUT_SECONDS
 
 
 @pytest.mark.parametrize(
-    ("seconds", "read"),
+    ("worked", "waited", "read"),
     [
         # As long to read the four modules as there is.
-        (call_graph.CALL_GRAPH_TIMEOUT_SECONDS / 4, 4),
+        (TO_READ / 4, 0.0, 4),
+        # The same on a machine that gives as long to other programs.
+        (TO_READ / 4, TO_READ / 4, 4),
         # As long to read one.
-        (call_graph.CALL_GRAPH_TIMEOUT_SECONDS, 1),
+        (TO_READ, 0.0, 1),
+        # On a machine that gives nearly all its time to others.
+        (0.1, TO_READ * CLOCK_PER_PROCESSOR_TIME, 1),
     ],
 )
-def test_the_graph_has_time_to_read_the_modules_and_as_much_to_link_them(
-    seconds: float, read: int, monkeypatch: pytest.MonkeyPatch
+def test_the_graph_has_time_to_read_the_modules_and_its_own_to_link_them(
+    worked: float,
+    waited: float,
+    read: int,
+    passing_time: PassingTime,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    clock = Clock()
-
-    def slowly(source: str, package: str, *, deadline: float | None) -> ModuleReferences:
+    def slowly(source: str, package: str, *, deadline: Deadline | None) -> ModuleReferences:
         found = module_references(source, package, deadline=deadline)
-        clock.now += seconds
+        passing_time.work(worked)
+        passing_time.wait(waited)
         return found
 
-    monkeypatch.setattr(call_graph, "time", clock)
-    monkeypatch.setattr(ast_limits, "time", clock)
     monkeypatch.setattr(call_graph, "module_references", slowly)
     graph = build_call_graph(
         FakeRepository(SHOP), "a" * 40, WeaverConfig(), imports=[], changed=sorted(SHOP)
@@ -684,7 +684,7 @@ def test_the_time_to_read_ends_inside_a_module() -> None:
     source = SHOP["src/shop/cart.py"]
     assert "Cart.total" in module_references(source, "shop", deadline=None).symbols
     with pytest.raises(AstResourceLimit):
-        module_references(source, "shop", deadline=0.0)
+        module_references(source, "shop", deadline=Deadline(0.0))
 
 
 def test_a_repository_listing_past_its_bound_yields_an_empty_incomplete_graph() -> None:

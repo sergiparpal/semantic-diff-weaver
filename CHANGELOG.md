@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Findings:** what an analysis reads depends far less on what else the machine runs. The AST stage
+  had 10 seconds and the call graph 5 to read its modules, by the clock, so on a busy machine a
+  large module went unread, and tests that reach a change through calls were not found. Both count
+  the processor time of the thread that analyzes now: 20 seconds for the AST stage, and for the
+  graph 20 to read its modules and 5 to link them. By the clock each ends at three times as many.
+  With three busy programs to each processor, burgess's 23 commits of `server.py` go from 22 that
+  leave it unread to none, and from 91 findings to 267, in a median of 31 seconds rather than 30. In
+  a repository of 448 modules, 80 of 83 obligations have a test found through calls, where none had,
+  in 54 seconds rather than 27. A hostile change can hold an analysis for longer: of those tried,
+  the one this slows the most takes 39 seconds of processor time rather than 13. The 180 development
+  cases give the same analysis. `docs/decisions.md` has the measurements. No error code or schema
+  changes.
 - **Findings:** a module of up to 100,000 syntax-tree nodes is read, twice the previous limit. A
   larger one gives a single finding, that it was not read, and calls into it are not followed.
   burgess's `server.py` crossed the old limit on 2026-12-02, and its 23 commits since then go from
@@ -47,12 +59,12 @@
   inside a file; the steps whose time or memory grew with the square of a module, or worse, grow
   with the module; and the call graph links its symbols within 5 seconds and 2,000,000 links of its
   own, three times what the largest of 13 projects needs, and leaves out a module that imports a
-  name over 500 characters. Files are read from the smallest, with 1.5 of the 10 seconds kept to
-  compare them, so a change too large to read whole loses its largest modules rather than every
-  file after them. The 13 modules take at most 16 seconds and 116 MB. On 285 commits of seven
-  repositories and the 180 development cases, every analysis is the same.
-  `tests/security/test_analysis_budgets.py` holds the hostile modules, and `docs/decisions.md` the
-  measurements and what is left. No existing limit, error code, or schema changes.
+  name over 500 characters. Files are read from the smallest, with part of the time kept to compare
+  them, so a change too large to read whole loses its largest modules rather than every file after
+  them. The 13 modules end: grown to the new node limit, they take at most 30 seconds of processor
+  time and 154 MB. On 285 commits of seven repositories and the 180 development cases, every
+  analysis is the same. `tests/security/test_analysis_budgets.py` holds the hostile modules, and
+  `docs/decisions.md` the measurements and what is left. No error code or schema changes.
 - **Findings:** a change beside the rename of a variable stands alone where one of its names holds a
   vowel sign, as names in Hindi and Thai do. The loop and the assignments around it still read as
   changed, since the rename was not recognized there.

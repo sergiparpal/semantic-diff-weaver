@@ -38,10 +38,11 @@ import.
   `tests/security/test_redaction_inputs.py` and `tests/security/test_secret_literals.py` hold the
   adversarial regressions.
 - Decorator arguments are never retained as evidence; only bounded decorator names are recorded.
-- AST node count, depth, extracted symbols, similarity candidates, and a cooperative wall-clock
-  deadline covering parsing, matching, and comparison have immutable budgets; files exceeding a
-  budget fail closed with explicit incomplete scope. A deadline that has been reached is spent, so
-  platform clock granularity cannot extend the budget.
+- AST node count, depth, extracted symbols, similarity candidates, and a cooperative deadline
+  covering parsing, matching, and comparison have immutable budgets; files exceeding a budget fail
+  closed with explicit incomplete scope. The deadline bounds the work, as 20 seconds of processor
+  time, and the wait, as 60 by the clock. One that has been reached is spent, so platform clock
+  granularity cannot extend the budget.
 - That deadline, and the one on building the call graph across modules, hold inside a file: each is
   checked between two symbols and at each node read of one, or at each set of links found. Between
   two checks the work grows with the file, not with the square of it, and the graph's links, where

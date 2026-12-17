@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass
 
 # The largest module read. Real code takes about 12 microseconds a node and revision, so one of
-# this size takes a quarter of `AST_ANALYSIS_TIMEOUT_SECONDS`, and a machine three times slower
+# this size takes an eighth of `AST_ANALYSIS_TIMEOUT_SECONDS`, and a machine six times slower
 # still reads it in time. This bounds the memory a module takes and how long one step over it can
 # run, which no deadline interrupts; the deadline bounds the rest (see `check_deadline`).
 MAX_AST_NODES_PER_FILE = 100_000
@@ -22,11 +22,16 @@ MAX_IMPORTED_NAME_CHARS = 500
 MAX_AST_SOURCE_BYTES_PER_VERSION = 1_000_000
 MAX_AST_SOURCE_BYTES_TOTAL = 16 * 1024 * 1024
 MAX_EXTRACTED_SYMBOLS_TOTAL = 4_000
-AST_ANALYSIS_TIMEOUT_SECONDS = 10.0
+# How long the changed files may take to read and compare, in seconds of processor time (see
+# `Deadline`). The same module takes four times as many on a busy machine as on a quiet one.
+AST_ANALYSIS_TIMEOUT_SECONDS = 20.0
 # How much of that time reading the changed files may take, before what was read is compared in the
 # rest, counted from where reading ended. Over 111 commits of seven projects, reading took from 91
 # to 99 percent of the time both took.
 AST_READING_SHARE = 0.85
+# How many times its processor time a stage may take by the clock. With three busy programs to a
+# processor, stages took twice as long by the clock as they ran, and the longest three times.
+CLOCK_PER_PROCESSOR_TIME = 3
 MAX_SIMILARITY_CANDIDATES = 64
 MAX_EXACT_GROUP_COMPARISONS = 4_096
 # How many pairs of a changed return and a changed comparison are read to tell whether each return
@@ -148,15 +153,60 @@ class AstResourceLimit(ValueError):
     """Raised when untrusted source exceeds an immutable structural safety budget."""
 
 
-def check_deadline(deadline: float | None) -> None:
+class Deadline:
+    """The end of a stage's time: `seconds` of processor time, or by the clock
+    `CLOCK_PER_PROCESSOR_TIME` times as many.
+
+    Processor time is what reading a repository costs. The clock also counts the time the machine
+    gives to other programs, so by it alone what an analysis read depended on what else was
+    running. The clock still bounds a stage that waits more than it works, as when memory is short.
+
+    It counts the thread it is made on, since a host runs others of its own, so only that thread
+    can ask it.
+    """
+
+    __slots__ = ("_clock", "_processor", "_soonest")
+
+    def __init__(self, seconds: float) -> None:
+        now = time.monotonic()
+        self._processor = time.thread_time() + seconds
+        self._clock = now + seconds * CLOCK_PER_PROCESSOR_TIME
+        # Before this the clock has not counted the processor time that is left, and no thread
+        # uses more than it counts.
+        self._soonest = now + seconds
+
+    def leave(self, seconds: float) -> None:
+        """Put the end off until `seconds` from now, where it comes sooner."""
+        later = Deadline(seconds)
+        self._processor = max(self._processor, later._processor)
+        self._clock = max(self._clock, later._clock)
+
+    def reached(self) -> bool:
+        """Whether the time is spent, inclusively of its last instant.
+
+        The comparisons must not be strict. Either clock is only as fine as the platform's,
+        roughly 15.6ms on Windows, so two reads inside one tick return the same value, and a
+        strict ``>`` would let time already spent read as left. No seconds at all is exactly the
+        case a caller uses to mean "do no further work".
+        """
+        now = time.monotonic()
+        # Asked at every node read, and reading the thread's processor time takes ten times as
+        # long as reading the clock: it is read only when the clock says it may be spent.
+        if now < self._soonest:
+            return False
+        left = self._processor - time.thread_time()
+        self._soonest = min(now + left, self._clock)
+        return left <= 0 or now >= self._clock
+
+
+def check_deadline(deadline: Deadline | None) -> None:
     """Stop reading a file once the analysis's time is spent; no deadline never is.
 
     Checked between two symbols and at every node a symbol's features are gathered from, not only
     between two files: a module within every size budget, its calls nested a hundred deep, took
-    most of a minute, as each call is written out whole again for the one around it. The
-    comparison is inclusive, as `analyze._deadline_reached` explains.
+    most of a minute, as each call is written out whole again for the one around it.
     """
-    if deadline is not None and time.monotonic() >= deadline:
+    if deadline is not None and deadline.reached():
         raise AstResourceLimit("AST analysis deadline exceeded")
 
 

@@ -9,14 +9,13 @@ import sys
 import warnings
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from semantic_diff_weaver.ast_diff import analyze as analyze_module
-from semantic_diff_weaver.ast_diff import analyze_ast, limits
+from semantic_diff_weaver.ast_diff import analyze_ast
 from semantic_diff_weaver.ast_diff.extract import extract_symbols, type_parameters
-from semantic_diff_weaver.ast_diff.limits import AstBudget, AstResourceLimit
+from semantic_diff_weaver.ast_diff.limits import AstBudget, AstResourceLimit, Deadline
 from semantic_diff_weaver.ast_diff.types import StructuralDelta
 from semantic_diff_weaver.config import load_config
 from semantic_diff_weaver.errors import ErrorCode, WeaverError
@@ -27,6 +26,7 @@ from semantic_diff_weaver.path_policy import exclusion_reason
 from semantic_diff_weaver.semantic_candidates import classify_delta
 from semantic_diff_weaver.source import SourceHunk, SourceRevisionPair
 from semantic_diff_weaver.taxonomy import CATEGORY_PROFILES
+from tests.conftest import PassingTime
 
 REQUIRES_PEP695 = pytest.mark.skipif(
     sys.version_info < (3, 12), reason="PEP 695 type parameter syntax requires Python 3.12"
@@ -189,7 +189,7 @@ def test_matching_phase_respects_the_analysis_deadline(monkeypatch: pytest.Monke
     files = _deadline_files()
     remaining_parse_checks = len(files)
 
-    def fake_deadline_reached(deadline: float) -> bool:
+    def fake_deadline_reached(deadline: Deadline) -> bool:
         nonlocal remaining_parse_checks
         if remaining_parse_checks > 0:
             remaining_parse_checks -= 1
@@ -214,7 +214,7 @@ def test_a_file_whose_comparison_runs_out_of_time_keeps_none_of_it(
     large = replace(large, old_text=text, new_text=text.replace("return x", "return x + 1"))
     compared = 0
 
-    def the_large_file_s_second_symbol_is_late(deadline: float | None) -> None:
+    def the_large_file_s_second_symbol_is_late(deadline: Deadline | None) -> None:
         nonlocal compared
         compared += 1
         # After the small file's function and top-level code, and the large one's `f`.
@@ -233,23 +233,19 @@ def test_a_file_whose_comparison_runs_out_of_time_keeps_none_of_it(
 
 
 def test_a_step_that_outlasts_the_time_to_read_takes_none_of_the_time_to_compare(
-    monkeypatch: pytest.MonkeyPatch,
+    passing_time: PassingTime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Nothing interrupts a step under way, as the parser's on a module at its size budgets: one
     that ran on past the whole budget left every file read before it uncompared."""
     small, large = _deadline_files(2)
     large = replace(large, new_text="def f(x):\n    return x + 100\n")
-    clock = SimpleNamespace(now=0.0)
-    clock.monotonic = lambda: clock.now
     extract = analyze_module.extract_symbols
 
     def slow_on_the_large_file(source: str, *args: object, **options: object) -> object:
         if source == large.new_text:
-            clock.now += 60.0
+            passing_time.work(60.0)
         return extract(source, *args, **options)
 
-    monkeypatch.setattr(limits, "time", clock)
-    monkeypatch.setattr(analyze_module, "time", clock)
     monkeypatch.setattr(analyze_module, "extract_symbols", slow_on_the_large_file)
     result = analyze_ast([small, large])
     assert [(item.path, item.symbol) for item in result.deltas] == [
@@ -284,7 +280,7 @@ def test_the_symbols_that_moved_came_or_went_respect_the_deadline(
     # Each file is checked before it is read and before it is compared.
     remaining = 2 * 2 + in_time
 
-    def fake_deadline_reached(deadline: float) -> bool:
+    def fake_deadline_reached(deadline: Deadline) -> bool:
         nonlocal remaining
         remaining -= 1
         return remaining < 0
@@ -304,7 +300,7 @@ def test_files_whose_moved_symbols_were_not_matched_in_time_are_reported_unread(
     """Their symbols would otherwise read as removed from one file and added to the other."""
     late = False
 
-    def stopped(removed: list, added: list, *, deadline: float) -> None:
+    def stopped(removed: list, added: list, *, deadline: Deadline) -> None:
         nonlocal late
         late = True
         raise AstResourceLimit("AST analysis deadline exceeded")

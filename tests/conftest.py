@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from semantic_diff_weaver.ast_diff import limits
 from semantic_diff_weaver.path_policy import ALLOWED_ROOTS_ENV
 
 # Identity supplied through the environment so repositories need no `git config` child processes.
@@ -86,6 +87,37 @@ def _repository_creator(root: Path) -> Callable[..., tuple[Path, str, str]]:
         return repo, base, head
 
     return create
+
+
+class PassingTime:
+    """The clock and the processor time a `Deadline` reads, which pass only as a test says."""
+
+    def __init__(self) -> None:
+        self.clock = self.processor = 0.0
+        self.processor_reads = 0
+
+    def work(self, seconds: float) -> None:
+        """The thread runs for so long."""
+        self.processor += seconds
+        self.clock += seconds
+
+    def wait(self, seconds: float) -> None:
+        """The machine runs something else for so long."""
+        self.clock += seconds
+
+    def monotonic(self) -> float:
+        return self.clock
+
+    def thread_time(self) -> float:
+        self.processor_reads += 1
+        return self.processor
+
+
+@pytest.fixture
+def passing_time(monkeypatch: pytest.MonkeyPatch) -> PassingTime:
+    stopped = PassingTime()
+    monkeypatch.setattr(limits, "time", stopped)
+    return stopped
 
 
 @pytest.fixture

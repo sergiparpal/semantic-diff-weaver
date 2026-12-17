@@ -10,7 +10,7 @@ from typing import TypeVar
 
 from ..source import SourceRevisionPair
 from . import limits
-from .limits import check_deadline
+from .limits import Deadline, check_deadline
 from .types import SymbolPair, SymbolSnapshot
 
 T = TypeVar("T")
@@ -106,7 +106,7 @@ def match_symbols(
     old_symbols: list[SymbolSnapshot],
     new_symbols: list[SymbolSnapshot],
     *,
-    deadline: float | None = None,
+    deadline: Deadline | None = None,
 ) -> tuple[list[SymbolPair], list[str]]:
     """Match symbols within one file while preserving overload-style duplicate names, or raise an
     `AstResourceLimit` past `deadline`."""
@@ -239,7 +239,7 @@ def match_cross_file_symbols(
     removed: list[tuple[SymbolSnapshot, SourceRevisionPair]],
     added: list[tuple[SymbolSnapshot, SourceRevisionPair]],
     *,
-    deadline: float | None = None,
+    deadline: Deadline | None = None,
 ) -> tuple[
     list[tuple[SymbolSnapshot, SourceRevisionPair, SymbolSnapshot, SourceRevisionPair]],
     list[tuple[SymbolSnapshot, SourceRevisionPair]],
