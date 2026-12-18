@@ -14,6 +14,17 @@
   macOS runner than on Ubuntu, and about 35 ms more on Windows. In two CI runs the pytest step took
   about 10 minutes on Windows 3.11 and 11 on Windows 3.14, where it had taken about 16 on both, and
   10 and 11 on macOS, where three earlier runs had taken 12, 15, and 15.
+- **Tests:** CI tests Hermes v1.0.7, the current release, which came out on 2026-12-18. The
+  `hermes-current` job builds it from its tag, pinned to commit `364f6582`, with uv 0.13.5, which
+  its installer still pins. From 2026-12-16 it tested v1.0.5, and it skips v1.0.6, which came out
+  that night. For this plugin, what it and the install check read from Hermes is unchanged:
+  `agent/plugin_llm.py`, the install-time scanner, still `plugin-guard-v17`, the signatures of
+  `register_tool` and `register_skill`, the plugin manager's discovery and listing, and the modules
+  by which `hermes plugins install --enable` installs and enables a plugin that is not a model
+  provider. v1.0.7's own metadata calls it 1.0.6, so `scripts/verify_hermes.py` now tells a Hermes
+  built from its tag by its install from a directory, not only by the `0.0.0` its metadata carried
+  before, and names it as Hermes names itself, 1.0.7. `docs/decisions.md` records the
+  compatibility snapshot.
 
 ## 0.36.0 - 2026-12-18
 
