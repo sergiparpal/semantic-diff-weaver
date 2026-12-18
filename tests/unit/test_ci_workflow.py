@@ -69,3 +69,30 @@ def test_a_stall_ends_the_pytest_step_before_the_job_s_timeout() -> None:
     test_bound = int(session.group(1)) + int(options["faulthandler_timeout"])
     assert test_bound < 60 * step["timeout-minutes"]
     assert step["timeout-minutes"] < test["timeout-minutes"]
+
+
+def test_the_bounds_are_stated_as_the_workflow_sets_them() -> None:
+    """AGENTS.md and the job's own comment tell a contributor each bound in minutes, and nothing
+    else would notice either falling behind when one moves."""
+    test = _jobs()["test"]
+    step = next(step for step in test["steps"] if "pytest" in str(step.get("run")))
+    session = re.search(r"--session-timeout=(\d+)", step["run"])
+    assert session is not None
+    assert int(session.group(1)) % 60 == 0
+    minutes = [int(session.group(1)) // 60, step["timeout-minutes"], test["timeout-minutes"]]
+    comment = re.sub(r"\n\s*# ", " ", WORKFLOW.read_text(encoding="utf-8"))
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+
+    stated = re.search(
+        r"once (\d+) minutes have passed; the step stops at (\d+) minutes, and the job at (\d+)\.",
+        comment,
+    )
+    told = re.search(
+        r"the session stops at (\d+) minutes \(`--session-timeout`\), the step at (\d+), and the"
+        r" job at (\d+)\.",
+        agents,
+    )
+    assert stated is not None
+    assert told is not None
+    assert [int(value) for value in stated.groups()] == minutes
+    assert [int(value) for value in told.groups()] == minutes
