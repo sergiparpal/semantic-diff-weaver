@@ -14,6 +14,11 @@
   macOS runner than on Ubuntu, and about 35 ms more on Windows. In two CI runs the pytest step took
   about 10 minutes on Windows 3.11 and 11 on Windows 3.14, where it had taken about 16 on both, and
   10 and 11 on macOS, where three earlier runs had taken 12, 15, and 15.
+- **Tests:** CI runs the test files in four pytest-xdist workers, each file whole in one, and then
+  the performance tests alone in one process, so that no other test loads the processors while
+  their ceilings are timed; the macOS leg still leaves those out. A worker that dies ends the run,
+  as the one process's death did, rather than leaving its test to a new worker. Development needs
+  two more packages, `pytest-xdist` and `execnet`.
 
 ## 0.36.0 - 2026-12-18
 
