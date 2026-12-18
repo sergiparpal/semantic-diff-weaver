@@ -28,21 +28,21 @@ import.
   checked so renaming a secret-looking path cannot expose its old committed content.
 - Binary, oversized, non-UTF-8, credential-named, cache, environment, and control files are omitted
   visibly.
-- What a sensitive name is given, the strings it is compared with, authorization values,
-  credential-bearing URIs, common tokens, and private keys are redacted before evidence, model
-  input, generated prose, output, or errors. A string goes as far as its own closing quote. A secret
-  is told by the name beside it or by its own form. In Python code the syntax tree also tells it, so
-  it is withheld where the analysis quotes it apart from its name: a call within an argument, a
-  changed default, one line of several. In an API schema or a configuration file, the names on the
-  way to a value do, so it is withheld at any depth under a sensitive one: the `default` and the
-  `enum` of a property `password`, and what stands under `credentials`. What only describes a
-  secret, such as that property's `type` or `minLength`, stays shown. A literal that none of these
-  tells is shown, such as that of `os.getenv('PASSWORD', '…')`, and so is what a name in camel case
-  is given, such as `dbPassword`; `docs/decisions.md` lists the others. Where two texts read alike
-  once redacted, an obligation says that they differ only in what is redacted, and gives no digest
-  or length of it, which a guess could be checked against. The search takes time and memory linear
-  in the text, whatever the repository wrote there: no deadline can stop a regular expression that
-  has started.
+- What a sensitive name is given, the strings it is compared with, what a lookup by it falls back
+  on, as in `os.getenv('PASSWORD', '…')`, authorization values, credential-bearing URIs, common
+  tokens, and private keys are redacted before evidence, model input, generated prose, output, or
+  errors. A string goes as far as its own closing quote. A secret is told by the name beside it or
+  by its own form. In Python code the syntax tree also tells it, so it is withheld where the
+  analysis quotes it apart from its name: a call within an argument, a changed default, one line of
+  several. In an API schema or a configuration file, the names on the way to a value do, so it is
+  withheld at any depth under a sensitive one: the `default` and the `enum` of a property
+  `password`, and what stands under `credentials`. What only describes a secret, such as that
+  property's `type` or `minLength`, stays shown. A literal that none of these tells is shown, such
+  as that of `compare_digest(token, '…')`, and so is what a name in camel case is given, such as
+  `dbPassword`; `docs/decisions.md` lists the others. Where two texts read alike once redacted, an
+  obligation says that they differ only in what is redacted, and gives no digest or length of it,
+  which a guess could be checked against. The search takes time and memory linear in the text,
+  whatever the repository wrote there: no deadline can stop a regular expression that has started.
   `tests/security/test_redaction_inputs.py` and `tests/security/test_secret_literals.py` hold the
   adversarial regressions.
 - Decorator arguments are never retained as evidence; only bounded decorator names are recorded.

@@ -115,6 +115,25 @@ GIVEN = (
     "def login(password=Secret('purple'), /):\n        return password",
 )
 
+# Statements where a string is what a call falls back on for a sensitive name, or sets under one. The
+# patterns redact each too, but for the last, where the text has the call whole.
+LOOKED_UP = (
+    "client.open(config.get('password', 'purple'))",
+    "client.open(config.get('db', 'password', 'purple', salt))",
+    "client.open(getattr(client, 'password', f'{salt}purple'))",
+    "client.open(os.getEnv(f'{salt}_TOKEN', b'purple'))",
+    "client.open(config.get(salt, config.pop('password', 'purple')))",
+    "config.set('db', 'password', 'purple')",
+    "setattr(client, 'password', 'purple')",
+    "client.open(env('password', default='purple'))",
+    "client.open(config.get('db', 'password', fallback='purple'))",
+    "client.add_argument('-p', '--password', type=str, default='purple')",
+    "client.open(config.get('password') or 'purple')",
+    "client.open(getattr(client, 'password', None) or 'purple')",
+    "client.open(salt or config.get(f'{salt}_password', '') or 'purple')",
+    "client.open(config.get('password') or salt or 'purple')",
+)
+
 
 def _run(statement: str) -> str:
     return f"def run(client, config, password, salt):\n    {statement}\n    return client\n"
@@ -192,6 +211,20 @@ def test_a_literal_given_to_a_sensitive_name_is_shown_nowhere(statement: str) ->
     assert "purple" not in shown
     assert "[REDACTED]" in shown
     assert "purple" not in redacted_source(source, _symbol(source, "<module>").withheld)
+
+
+@pytest.mark.parametrize("statement", LOOKED_UP)
+def test_what_a_lookup_by_a_sensitive_name_falls_back_on_is_shown_nowhere(statement: str) -> None:
+    """Nor does the digest tell it that a call ends with where one of its arguments is cut."""
+    source = _run(statement)
+    assert "purple" not in redacted_source(source, _symbol(source, "<module>").withheld)
+    long = _run(statement.replace("(", f"('{'a' * 120}', ", 1))
+    first, second = (
+        [str(text) for text in _texts(_symbol(long.replace("purple", secret)).features)]
+        for secret in ("purple", "orange")
+    )
+    assert any("[REDACTED]" in text and "…" in text for text in first)
+    assert first == second
 
 
 @pytest.mark.parametrize("statement", GIVEN)
@@ -295,6 +328,24 @@ def test_what_belongs_to_a_nearer_name_stays_shown() -> None:
         "password = client.read(config['purple'])",
         # The kind of a secret is none, as the patterns read it.
         "client.token_type = Name('purple')",
+        "client.open(config.get('token_type', 'purple'))",
+        "client.open(config.get('token_type') or 'purple')",
+        # A lookup falls back on the string after the name, where that is all of the argument.
+        "client.open(config.read('password', 'purple'))",
+        "client.open(config.widget('password', 'purple'))",
+        "client.open(config.getter('password', 'purple'))",
+        "client.open(config.get('purple', 'password'))",
+        "client.open(config.get('password', Name('purple')))",
+        "client.open(config.get(password, 'purple'))",
+        "client.open(password, config.get(f'', 'purple'))",
+        "client.open(config.get('password') or Name('purple'))",
+        "client.open(config.get('password') and 'purple')",
+        "client.open(config.get('password') or 'purple' in salt)",
+        "client.open(config.read('password') or 'purple')",
+        "client.add_argument('--password', help='purple')",
+        "client.add_argument('--password', example='purple')",
+        "client.add_argument('--user', default='purple')",
+        "client.add_argument(name='password', default='purple')",
     ],
 )
 def test_a_literal_no_sensitive_name_is_given_stays_shown(statement: str) -> None:
@@ -322,6 +373,15 @@ def test_a_number_is_withheld_where_the_name_holds_a_secret_itself() -> None:
         "password_min_length": "8",
         "secret_access_key": "'[REDACTED]'",
     }
+    # What a lookup falls back on is one only where it is a string.
+    for looked_up in ("config.get('password', 90210)", "env('password', default=90210)"):
+        assert looked_up in _shown(_run(f"client.open({looked_up})"))
+
+
+def test_what_a_lookup_falls_back_on_is_withheld_whatever_it_reads_as() -> None:
+    """Elsewhere a charset is none, and neither is the name of an environment variable."""
+    shown = _shown(_run("client.open(config.get('password', 'ascii'), get('token', 'API_KEY'))"))
+    assert not [word for word in ("ascii", "API_KEY") if word in shown]
 
 
 def test_a_string_without_a_letter_or_a_digit_tells_nothing() -> None:
@@ -436,7 +496,7 @@ def test_a_literal_is_found_wherever_its_name_stands(source: str, lines: list[in
     assert "purple" not in redacted_source(source, spans)
 
 
-@pytest.mark.parametrize("statement", GIVEN)
+@pytest.mark.parametrize("statement", [*GIVEN, *LOOKED_UP])
 def test_a_literal_is_found_however_far_from_its_name(statement: str) -> None:
     """With each piece of the statement on a line of its own."""
     together, apart = _run(statement), _run(re.sub(r"(?<=\S) |(?<=[(\[])", r" \\\n", statement))

@@ -19,6 +19,21 @@
   here and the 210 benchmark cases, every analysis is the same. A finding that shows less reads as
   updated, once, against a baseline from an earlier version. `docs/decisions.md` records the
   measurements and what stays shown. No error code, evidence ID, or schema changes.
+- **Security:** what a lookup by a sensitive name falls back on is redacted. A brief, the JSON, and
+  what a model is sent showed the secret in `KEY = os.getenv('API_KEY', 'purple-tiger-22')`, since
+  redaction took no comma for a separator. Now redacted, as far as the string's own closing quote,
+  with the name and the call still readable: the argument after a sensitive name in a call to `get`,
+  `getattr`, `getenv`, `get_env`, `pop`, `set`, `setattr`, `setdefault`, or `setenv`; what `or`
+  gives after one, as in `os.getenv('PASSWORD') or '…'`; and the `default` or the `fallback` after
+  such a name in any call, as in `env('SECRET_KEY', default='…')`. In Python code the syntax tree
+  tells it too, so it goes where a long call is cut or one line of a call is quoted. Any other comma
+  between two strings tells nothing, as in `['password', 'username']`, so those stay:
+  `docs/decisions.md` counts what each rule would redact in 11 million statements of real code, and
+  lists the forms still shown. A fallback that is no secret goes too, as in
+  `getattr(config, 'pad_token', '<pad>')`. Where the fallback is all that changed, a finding says
+  that the two sides differ only in what is redacted. On 60 recent commits here and the 210
+  benchmark cases, every analysis is the same. Nothing that was redacted is shown, one accident
+  aside, which `docs/decisions.md` records. No schema change.
 - **Findings:** what an analysis reads depends far less on what else the machine runs. The AST stage
   had 10 seconds and the call graph 5 to read its modules, by the clock, so on a busy machine a
   large module went unread, and tests that reach a change through calls were not found. Both count
@@ -158,7 +173,7 @@
   `private_key=-----BEGIN…` showed all but its first word. `token == expected` and `token == 0` read
   as they are written, where the operator's second `=` was redacted. Nothing else that was redacted
   is shown, one accident aside that `docs/decisions.md` records with what each rule redacts and the
-  forms still shown, such as `os.getenv('PASSWORD', '…')`. A parser's `token == 'with'` loses its
+  forms still shown, such as `password.strip() == '…'`. A parser's `token == 'with'` loses its
   literal too, and a change of the compared literal alone is reported as an unknown change of the
   body. On the last 60 commits here and the 210 benchmark cases, every finding and obligation is the
   same, and the evidence of 3 analyses reads differently. No schema change.

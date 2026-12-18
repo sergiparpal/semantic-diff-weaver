@@ -175,6 +175,41 @@ SECRETS = {
         ("authorization == SECRET", "authorization == [REDACTED]"),
         # As JavaScript compares it, which a README can quote.
         ("if (password === SECRET || debug", "if (password === [REDACTED] || debug"),
+        # What stands in for it where it is not set, and what a call sets.
+        ("os.getenv('PASSWORD', SECRET)", "os.getenv('PASSWORD', [REDACTED])"),
+        ('os.environ.get("PASSWORD", SECRET)', 'os.environ.get("PASSWORD", [REDACTED])'),
+        ("get_env(f'{prefix}_TOKEN' , SECRET)", "get_env(f'{prefix}_TOKEN' , [REDACTED])"),
+        ("getEnv('API_KEY', SECRET)", "getEnv('API_KEY', [REDACTED])"),
+        ("env.pop(b'API_KEY',SECRET, )", "env.pop(b'API_KEY',[REDACTED], )"),
+        ("getattr(user, 'password', SECRET)", "getattr(user, 'password', [REDACTED])"),
+        ("setattr(user, 'password', SECRET)", "setattr(user, 'password', [REDACTED])"),
+        ("env.setdefault('TOKEN', SECRET)", "env.setdefault('TOKEN', [REDACTED])"),
+        ("env.setenv('TOKEN', SECRET)", "env.setenv('TOKEN', [REDACTED])"),
+        ("config.set('db', 'password', SECRET)", "config.set('db', 'password', [REDACTED])"),
+        (
+            "getattr(find(a[1])['b'], 'pass', SECRET)",
+            "getattr(find(a[1])['b'], 'pass', [REDACTED])",
+        ),
+        ("get('password', get('token', SECRET))", "get('password', get('token', [REDACTED]))"),
+        (
+            "getattr(get('password', SECRET), 'token', SECRET)",
+            "getattr(get('password', [REDACTED]), 'token', [REDACTED])",
+        ),
+        ("os.getenv('PASSWORD') or SECRET", "os.getenv('PASSWORD') or [REDACTED]"),
+        ("os.getenv('PASSWORD', '') or SECRET", "os.getenv('PASSWORD', '') or [REDACTED]"),
+        ('os.getenv("PASSWORD", "") or SECRET', 'os.getenv("PASSWORD", "") or [REDACTED]'),
+        ("getattr(user, 'pass', None) or SECRET", "getattr(user, 'pass', None) or [REDACTED]"),
+        ("env('API_KEY', default=SECRET)", "env('API_KEY', default=[REDACTED])"),
+        (
+            "config.get('db', 'password', fallback=SECRET)",
+            "config.get('db', 'password', fallback=[REDACTED])",
+        ),
+        (
+            "option('-p', '--password', help=\"it's a (b\", type=f(1), default=SECRET)",
+            "option('-p', '--password', help=\"it's a (b\", type=f(1), default=[REDACTED])",
+        ),
+        (r"get(r'\'', {'a': 1}, 'token', SECRET)", r"get(r'\'', {'a': 1}, 'token', [REDACTED])"),
+        ("PASSWORD = os.getenv('PASSWORD', SECRET)", "PASSWORD = [REDACTED], [REDACTED])"),
         # What a label is given or compared with within the value of another.
         ("CREDENTIALS = {'password': SECRET}", "CREDENTIALS = [REDACTED] [REDACTED]}"),
         ("valid_token = password == SECRET", "valid_token = [REDACTED] == [REDACTED]"),
@@ -215,6 +250,44 @@ def test_a_comparison_that_tells_no_secret_stays(text: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        "['password', 'username']",
+        "{'token', 'key'}",
+        "name.replace('token', 'key')",
+        "name.startswith(('token', 'key'))",
+        "widget('token', 'key')",
+        "option('--password', help='the password')",
+        "os.getenv('PASSWORD')",
+        "os.getenv('PASSWORD', '')",
+        "os.getenv('PASSWORD', '-')",
+        "os.getenv('PASSWORD', DEFAULT)",
+        "os.getenv('PASSWORD') or DEFAULT",
+        "env('PASSWORD', default=DEFAULT)",
+        "getattr(token, 'claims', 'none')",
+        "config.get('user', 'password')",
+        "get(['token', 'key'], 'none')",
+        "get('token', 1)['key'], 'none'",
+        "get(names)('token', 'key')",
+        "get('a\npassword', 'key')",
+        # It names a kind of token and tells none.
+        "claims.get('token_type', 'bearer')",
+        "claims.get('token_type') or 'bearer'",
+        "option('--token-type', default='bearer')",
+        # What is looked for, and what the name of a field tells.
+        "headers.get('token') or 'token' in names",
+        "headers.get('token') or \"token's\" not in names",
+        "headers.get('token') or b'token' in names",
+        "field(name='api_key', default='header')",
+        "password in ('a b', 'c d')",
+    ],
+)
+def test_a_string_that_is_no_value_of_a_sensitive_name_stays(text: str) -> None:
+    """Most strings that follow a sensitive one are names too, and a finding can rest on them."""
+    assert redact_text(text) == text
+
+
+@pytest.mark.parametrize(
     ("text", "redacted"),
     [
         # Without the line that closes it, as a line no test ran is quoted: the rest of its line is
@@ -227,6 +300,12 @@ def test_a_comparison_that_tells_no_secret_stays(text: str) -> None:
         ('password = """purple tiger', "password = [REDACTED]"),
         ("password: str = '''purple tiger", "password: [REDACTED]"),
         ('password: str = """purple tiger', "password: [REDACTED]"),
+        ("os.getenv('PASSWORD', 'purple tiger", "os.getenv('PASSWORD', [REDACTED]"),
+        ("os.getenv('PASSWORD', '$ purple tiger", "os.getenv('PASSWORD', [REDACTED]"),
+        ("os.getenv('PASSWORD', rb'purple tiger", "os.getenv('PASSWORD', [REDACTED]"),
+        ("getenv('PASSWORD') or 'a b' instead", "getenv('PASSWORD') or [REDACTED] instead"),
+        # Over several lines.
+        ("env('PASSWORD',\n  default='a b',\n)", "env('PASSWORD',\n  default=[REDACTED],\n)"),
         # The quote after the label closes a string, so nothing after it is the label's.
         ("assert 'token=' in url", "assert 'token=[REDACTED] in url"),
         # An apostrophe opens no string.
@@ -256,6 +335,8 @@ def test_incomplete_private_key_is_redacted_before_truncation() -> None:
         "config['password'] = \"x KEY\"",
         'if private_key == "KEY":',
         "{'secret': \"KEY\"}",
+        "os.getenv('PRIVATE_KEY', \"KEY\")",
+        "os.getenv('PASSWORD') or \"x KEY\"",
     ],
 )
 def test_a_private_key_beside_a_sensitive_label_is_redacted_whole(form: str) -> None:
