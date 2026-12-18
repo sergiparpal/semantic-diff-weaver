@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Security:** what a name in camel case is given is redacted where its last word is sensitive, as
+  in `dbPassword`, `adminPassword`, `refreshToken`, `DBPassword`, and `githubAPIToken`. A sensitive
+  word was told only at the start of a name or after a `_` or a `-`, so `dbPassword = '…'`,
+  `refreshToken: '…'`, and `os.getenv('adminPassword', '…')` reached a brief, the JSON, and what a
+  model is sent, from Python code and from an API schema or a configuration file alike. Every form
+  that is redacted for `db_password` now is for these names, and the syntax tree and a document's
+  names tell them too. Where another word follows the sensitive one, the name says something of a
+  secret and holds none, so `tokenUrl`, `passwordPolicy`, and `authorizationMethods` stay shown, and
+  so do `secretKey` and `SecretAccessKey`, unlike `secret_key`. Counted first in 2.3 million
+  statements of real code, the rule redacts 141 more in production code and 242 in tests. In 5,605
+  API schemas and 3,108 configuration files it withholds 758 and 239 strings more, where reading
+  every word of such names would withhold 3,406 and 311 more again, most under names such as
+  `StemmerTokenFilterLanguage`. In 9,683 changes of such files in the histories of 13 public
+  repositories, no finding or obligation comes or goes, and 118 deltas show less; on 60 recent
+  commits here and the 210 benchmark cases, every analysis is the same. These names are searched for
+  apart from the others, so they only add to what those redact. Redaction takes 3.7% more
+  instructions on the lines of real code, withholding in its files 21.8% fewer, and a whole analysis
+  from 0.1% fewer to 0.4% more. `docs/decisions.md` records the counts and what stays shown. No
+  error code, evidence ID, or schema changes.
 - **Performance:** an analysis lists the files of its head revision once. Test selection, the test
   index, the call graph, and the README lookup each listed them with a Git process of their own, so
   most analyses started three more than they needed, each of which costs tens of milliseconds on
