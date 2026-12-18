@@ -7,8 +7,10 @@ from typing import Any
 
 import pytest
 
+from semantic_diff_weaver.ast_diff import StructuralDelta
+from semantic_diff_weaver.evidence_scenarios import quote
 from semantic_diff_weaver.models import BehaviorCategory, RulesConfig
-from semantic_diff_weaver.schema_diff import analyze_schemas
+from semantic_diff_weaver.schema_diff import analyze_schemas, compare
 from semantic_diff_weaver.schema_diff.compare import (
     MAX_SCHEMA_DEPTH,
     compare_documents,
@@ -20,6 +22,8 @@ from semantic_diff_weaver.schema_diff.deltas import (
     MAX_SYMBOL_CHARS,
 )
 from semantic_diff_weaver.schema_diff.load import DocumentError, load_document
+from semantic_diff_weaver.schema_diff.withheld import MAX_READ_CHARS
+from semantic_diff_weaver.schema_scenarios import describe_schema_change
 from semantic_diff_weaver.semantic_candidates import classify_delta
 from semantic_diff_weaver.source import SourceRevisionPair
 
@@ -492,6 +496,102 @@ def test_what_a_delta_shows_and_names_is_bounded() -> None:
     assert secret not in changed.old and "[REDACTED]" in changed.old
 
 
+# Names past what is read of a place: one long, one that opens with more blanks than that, as a
+# place that ends with a keyword strips, and one that opens with fewer.
+LONG, BLANK_LED, HALF_BLANK = "k" * 3_000, " " * 2_000 + "password", " " * 300 + "n" * 3_000
+
+
+def _hostile_json_schemas() -> tuple[dict[str, Any], dict[str, Any]]:
+    def side(new: bool) -> dict[str, Any]:
+        kind = "integer" if new else "string"
+        parent = {"a": {"type": kind}, ("added" if new else "gone"): {"type": "string"}}
+        return {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            # An unknown keyword where nothing comes before it in the place, which it then opens.
+            " " * 2_000 + "password": "hunter2-new" if new else "hunter2-old",
+            "properties": {
+                LONG: {"properties": {**parent, "deep": {"properties": {LONG: {"type": kind}}}}},
+                BLANK_LED: {
+                    "type": "string",
+                    "default": "hunter2-new" if new else "hunter2-old",
+                    "properties": {"x": {"type": kind}},
+                },
+                HALF_BLANK: {"type": kind},
+                "short": {"z" * 3_000: 2 if new else 1},
+                **({LONG + "2": {"type": "string"}} if new else {}),
+            },
+            "definitions": {"D": {"items": {"properties": {LONG: {"type": kind}}}}},
+        }
+
+    return side(False), side(True)
+
+
+def _hostile_openapi() -> tuple[dict[str, Any], dict[str, Any]]:
+    def side(new: bool) -> dict[str, Any]:
+        kind = "integer" if new else "string"
+        parameters = [{"in": "query", "name": LONG, "schema": {"type": kind}}]
+        parameters.append({"in": "query", "name": LONG + ("new" if new else "old")})
+        body = {"content": {LONG + "/json": {"schema": {"properties": {LONG: {"type": kind}}}}}}
+        body["content"][LONG + ("/new" if new else "/old")] = {}
+        responses: dict[str, Any] = {
+            LONG: {"description": "ok", "content": {"a/b": {"schema": {"type": kind}}}},
+            LONG + "x": "new" if new else "old",
+            LONG + ("n" if new else "o"): {"description": "gone"},
+        }
+        operation = {"parameters": parameters, "requestBody": body, "responses": responses}
+        return _openapi(
+            {"/orders": {"post": operation}},
+            components={
+                "securitySchemes": {LONG: {"type": "apiKey", "name": kind}},
+                "schemas": {"Order": {"properties": {LONG: {"properties": {"x": {"type": kind}}}}}},
+            },
+        )
+
+    return side(False), side(True)
+
+
+def _read(delta: StructuralDelta) -> tuple[Any, ...]:
+    """What the evidence and a scenario read of a delta: its texts and metadata, and its place,
+    path, and keyword as a quote shows them."""
+    placed = {"location", "pointer", "keyword"}
+    metadata = {key: value for key, value in delta.metadata.items() if key not in placed}
+    read = (delta.symbol, delta.kind, delta.old, delta.new, metadata)
+    change = describe_schema_change(delta)
+    assert change is not None
+    named = (change.place, change.within, change.pointer, change.keyword)
+    return (*read, change.old, change.new, *(quote(text) for text in named))
+
+
+@pytest.mark.parametrize(
+    ("kind", "sides"),
+    [("json_schema", _hostile_json_schemas()), ("openapi", _hostile_openapi())],
+    ids=["json-schema", "openapi"],
+)
+def test_a_place_is_written_as_far_as_what_is_read_of_one(
+    monkeypatch: pytest.MonkeyPatch, kind: str, sides: tuple[Any, Any]
+) -> None:
+    """A long name was written whole into the place of each delta below it, and into the path down
+    to each property, so the memory they took grew with the name's length times the changes.
+    Written as far as a place is read, the names give each delta the same texts and withheld
+    values, and each scenario the same quoted place, field, and keyword, as with no bound."""
+
+    def longest(deltas: list[StructuralDelta]) -> int:
+        placed = ("location", "pointer", "keyword")
+        return max(len(delta.metadata.get(key, "")) for delta in deltas for key in placed)
+
+    for old, new in (sides, sides[::-1]):
+        cut, _ = compare_documents("api.json", old, new, kind)
+        with monkeypatch.context() as unbounded:
+            unbounded.setattr(compare, "MAX_READ_CHARS", 10**9)
+            whole, _ = compare_documents("api.json", old, new, kind)
+        assert [_read(delta) for delta in cut] == [_read(delta) for delta in whole]
+        # At most two long names a place, each as far as a place is read, and the words between.
+        assert longest(cut) <= 3 * MAX_READ_CHARS < 2 * len(LONG) <= longest(whole)
+        assert not any(
+            "hunter2" in (text or "") for delta in cut for text in (delta.old, delta.new)
+        )
+
+
 def _pair(path: str, old: str | None, new: str | None) -> SourceRevisionPair:
     return SourceRevisionPair(
         path=path,
@@ -607,8 +707,6 @@ def test_a_document_past_its_delta_budget_says_so() -> None:
 def test_a_schema_delta_is_classified_by_its_kind_and_where_it_is(
     kind: str, context: str, metadata: dict[str, Any], category: BehaviorCategory
 ) -> None:
-    from semantic_diff_weaver.ast_diff import StructuralDelta
-
     delta = StructuralDelta(
         path="api.yaml",
         symbol="GET /orders",

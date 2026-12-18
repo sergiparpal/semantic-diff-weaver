@@ -177,8 +177,13 @@ import.
   read. Nothing a document names is followed: `$ref` is compared as text, and no URL, file, or
   server in it is fetched or opened. What a delta shows is redacted, without what the document gives
   a sensitive name, and cut to 300 characters, and its symbol, a key of the document, to 200; the
-  brief escapes both. Telling a schema that does not parse from a file of no interest searches its
-  text in time linear in its length.
+  brief escapes both. The place a delta names repeats the keys above it, so each key is written into
+  it as far as the 1,200 characters a finding reads of a place, and the path of property names down
+  to a change is cut as it is built, keeping the start of its parent's and its own name: a long name,
+  or one that aliases repeat at many levels, costs each property and each delta below it that much
+  at most, not its whole length. A name that opens a place is kept as far again past its leading
+  blanks, which the place strips, so redaction reads what it read of the whole. Telling a schema
+  that does not parse from a file of no interest searches its text in time linear in its length.
   `tests/security/test_schema_inputs.py` holds the adversarial regressions.
 - A configuration file `paths.config_files` names is read the same way, a TOML one with the
   standard library's `tomllib`, under the same budgets. Such files hold secrets more often than
