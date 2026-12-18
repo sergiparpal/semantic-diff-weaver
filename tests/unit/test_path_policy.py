@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import random
 import re
 from pathlib import Path
 
@@ -9,6 +10,11 @@ import semantic_diff_weaver.path_policy as path_policy
 from semantic_diff_weaver.errors import ErrorCode, WeaverError
 from semantic_diff_weaver.path_policy import (
     ALLOWED_ROOTS_ENV,
+    CAMEL_CASE_LABEL,
+    CAMEL_CASE_LOOKUP,
+    CAMEL_CASE_WORD,
+    SENSITIVE_WORD,
+    SENSITIVE_WORDS,
     ensure_authorized_path,
     ensure_contained,
     exclusion_reason,
@@ -285,6 +291,128 @@ def test_a_comparison_that_tells_no_secret_stays(text: str) -> None:
 def test_a_string_that_is_no_value_of_a_sensitive_name_stays(text: str) -> None:
     """Most strings that follow a sensitive one are names too, and a finding can rest on them."""
     assert redact_text(text) == text
+
+
+# Names in camel case whose last word is sensitive. A word starts at a capital after a small letter or
+# a digit, or at the last capital of a run that a small letter follows, as in `DBPassword`.
+CAMEL_CASE_NAMES = (
+    "dbPassword",
+    "DbPassword",
+    "adminPassword",
+    "refreshToken",
+    "DBPassword",
+    "githubAPIToken",
+    "oauth2Token",
+    "awsCredentials",
+    "webhookSecret",
+    "sshPrivateKey",
+    "openaiApiKey",
+    "proxyAuthorization",
+)
+
+
+@pytest.mark.parametrize("name", CAMEL_CASE_NAMES)
+@pytest.mark.parametrize(
+    ("code", "redacted"),
+    [
+        ("NAME = SECRET", "NAME = [REDACTED]"),
+        ("self.NAME: str | None = SECRET", "self.NAME: [REDACTED]"),
+        ("NAME: SECRET", "NAME: [REDACTED]"),
+        ('{"NAME": SECRET, "tries": 3}', '{"NAME": [REDACTED], "tries": 3}'),
+        ("(NAME=SECRET, tries=3)", "(NAME=[REDACTED], tries=3)"),
+        ("config['NAME'] = SECRET", "config['NAME'] = [REDACTED]"),
+        ("if NAME == SECRET or debug", "if NAME == [REDACTED] or debug"),
+        ("return self.NAME != SECRET", "return self.NAME != [REDACTED]"),
+        ("os.getenv('NAME', SECRET)", "os.getenv('NAME', [REDACTED])"),
+        ("config.get('NAME') or SECRET", "config.get('NAME') or [REDACTED]"),
+        ("env('NAME', default=SECRET)", "env('NAME', default=[REDACTED])"),
+    ],
+)
+def test_a_literal_beside_a_name_in_camel_case_is_redacted_whole(
+    code: str, redacted: str, name: str
+) -> None:
+    """`dbPassword = '…'` and `refreshToken: '…'` reached the brief as they were written."""
+    text = code.replace("NAME", name).replace("SECRET", SECRETS["apostrophe"])
+    assert redact_text(text) == redacted.replace("NAME", name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        # Another word follows the sensitive one: the name says something of a secret.
+        "tokenUrl",
+        "authorizationUrl",
+        "refreshTokenUrl",
+        "authorizationMethods",
+        "bearerTokenSendingMethods",
+        "StemmerTokenFilterLanguage",
+        "SharedAccessSignatureAuthorizationRule",
+        "passwordPolicy",
+        "tokenType",
+        "Password1",
+        # No word of it starts at the sensitive one.
+        "dbpassword",
+        "DBPASSWORD",
+        "bypassToken2",
+        "Passwords",
+    ],
+)
+def test_a_name_in_camel_case_whose_last_word_is_not_sensitive_tells_no_secret(name: str) -> None:
+    for text in (
+        f"{name} = 'https://login.example.com/oauth2/token'",
+        f"{name}: purple",
+        f"if {name} == 'purple tiger':",
+        f"os.getenv('{name}', 'purple')",
+    ):
+        assert redact_text(text) == text
+
+
+def test_a_value_read_for_a_name_in_camel_case_leaves_the_others_to_be_read() -> None:
+    """Each other is read as it was before names in camel case were known. The value of `dbToken`
+    ends at the blank, and that of `password`, which starts within it, at the end of the line."""
+    assert redact_text("dbToken = f(password='purple tiger") == "dbToken = [REDACTED]"
+
+
+def test_each_sensitive_word_starts_with_a_plain_letter() -> None:
+    """A name in camel case is found from the capital that starts its last word, and what can
+    follow that capital is the rest of each word that starts with its letter."""
+    for word in SENSITIVE_WORDS:
+        assert word[0] in "abcdefghijklmnopqrstuvwxyz"
+        assert word[1] not in "?*+{|)"
+        re.compile(word[1:])
+
+
+def test_a_name_in_camel_case_is_found_where_a_plain_statement_of_it_finds_one() -> None:
+    """The plain statement looks back at every character for where a word starts. Texts are made
+    at random of the words' pieces in each case, and of letters that only some foldings read as
+    theirs."""
+    plain = rf"""(?-i:(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))
+            {SENSITIVE_WORD}
+            (?![A-Za-z0-9])"""
+    patterns = [
+        (CAMEL_CASE_WORD, re.compile(rf"(?ix){plain}")),
+        (CAMEL_CASE_LABEL, path_policy._labeled(plain)),
+        (CAMEL_CASE_LOOKUP, path_policy._looked_up(plain)),
+    ]
+    pieces = [
+        *("password", "Password", "PASSWORD", "Pass", "wd", "Wd", "token", "Token", "TOKEN"),
+        *("api", "Api", "API", "key", "Key", "access", "Access", "auth", "Auth", "AUTH"),
+        *("Authorization", "entication", "orization", "client", "Client", "secret", "Secret"),
+        *("SECRET", "Credential", "Credentials", "s", "Private", "db", "DB", "x", "X", "9", "a"),
+        *("A", "I", "i", "S", "T", "P", "C", "Url", "Type", "_type", "_", "-", " ", "=", ":"),
+        *("==", "'", '"', "(", ")", ".", ",", "get(", "getenv(", "default=", "'a b'", "\n"),
+        *(chr(0x212A), chr(0x17F), chr(0x131), chr(0x130)),
+    ]
+    rng = random.Random(20261218)  # noqa: S311 - draws texts, not secrets
+    found = 0
+    for _ in range(5_000):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 30)))
+        for fast, slow in patterns:
+            assert [(match.span(), match.groupdict()) for match in fast.finditer(text)] == [
+                (match.span(), match.groupdict()) for match in slow.finditer(text)
+            ], text
+        found += CAMEL_CASE_WORD.search(text) is not None
+    assert found >= 1_000
 
 
 @pytest.mark.parametrize(

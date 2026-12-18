@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import inspect
+import json
 import os
 import shutil
 import tempfile
@@ -14,25 +15,48 @@ from typing import Any
 PLUGIN_NAME = "semantic-diff-weaver"
 TOOL_NAMES = ("analyze_semantic_diff", "generate_test_skeletons")
 QUALIFIED_SKILL = f"{PLUGIN_NAME}:review"
-# The distribution version of a Hermes built from its Git tag. Releases after 0.19.0 exist only as
-# tags, and their pyproject.toml carries this placeholder rather than the release's version.
+HERMES_DISTRIBUTION = "hermes-agent"
+# The distribution version of a Hermes built from its Git tag up to v1.0.6. Releases after 0.19.0
+# exist only as tags, and their pyproject.toml carried this placeholder rather than the release's
+# version. v1.0.7's declares 1.0.6, so a build from a tag is also told by where it was installed
+# from: a directory, as Hermes's installer and CI's hermes-current job install it.
 SOURCE_BUILD_VERSION = "0.0.0"
 UNKNOWN_SOURCE_BUILD = "built from source, version unknown"
 
 
+def installed_from_a_directory(distribution: str = HERMES_DISTRIBUTION) -> bool:
+    """Whether the distribution was installed from a local directory, as a build from a tag is.
+
+    An installer records where a distribution came from in its `direct_url.json` (PEP 610) unless
+    it came from an index, and `dir_info` there names a local directory. A distribution that is
+    missing, or a record that cannot be read, reads as not installed from one.
+    """
+    try:
+        recorded = importlib.metadata.distribution(distribution).read_text("direct_url.json")
+        origin = json.loads(recorded) if recorded else None
+    except (importlib.metadata.PackageNotFoundError, OSError, ValueError):
+        return False
+    return isinstance(origin, dict) and isinstance(origin.get("dir_info"), dict)
+
+
 def hermes_version_label(
-    installed: str | None = None, version_info: Callable[[], Any] | None = None
+    installed: str | None = None,
+    version_info: Callable[[], Any] | None = None,
+    from_source: bool | None = None,
 ) -> str:
     """The Hermes release under test, named as Hermes names itself.
 
     A release from PyPI carries its version in its metadata. One built from its Git tag carries the
-    placeholder there, and names itself from its install stamp or its checkout instead, as
-    `hermes --version` does. That is read only to label the result, so a failure to read it leaves
-    the label unknown rather than failing the check it labels.
+    placeholder there, or since v1.0.7 a version that is not the release's, and names itself from
+    its install stamp or its checkout instead, as `hermes --version` does. So a build is told by the
+    placeholder or by its install from a directory. That is read only to label the result, so a
+    failure to read it leaves the label unknown rather than failing the check it labels.
     """
     if installed is None:
-        installed = importlib.metadata.version("hermes-agent")
-    if installed != SOURCE_BUILD_VERSION:
+        installed = importlib.metadata.version(HERMES_DISTRIBUTION)
+    if from_source is None:
+        from_source = installed == SOURCE_BUILD_VERSION or installed_from_a_directory()
+    if not from_source:
         return installed
     try:
         if version_info is None:

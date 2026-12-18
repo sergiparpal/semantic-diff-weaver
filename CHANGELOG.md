@@ -18,6 +18,25 @@
   changes, field by field, in the same order; none holds a name or path long enough to be cut.
   `docs/decisions.md` records the limit and two shapes it leaves. No error code, evidence ID, or
   schema changes.
+- **Security:** what a name in camel case is given is redacted where its last word is sensitive, as
+  in `dbPassword`, `adminPassword`, `refreshToken`, `DBPassword`, and `githubAPIToken`. A sensitive
+  word was told only at the start of a name or after a `_` or a `-`, so `dbPassword = '…'`,
+  `refreshToken: '…'`, and `os.getenv('adminPassword', '…')` reached a brief, the JSON, and what a
+  model is sent, from Python code and from an API schema or a configuration file alike. Every form
+  that is redacted for `db_password` now is for these names, and the syntax tree and a document's
+  names tell them too. Where another word follows the sensitive one, the name says something of a
+  secret and holds none, so `tokenUrl`, `passwordPolicy`, and `authorizationMethods` stay shown, and
+  so do `secretKey` and `SecretAccessKey`, unlike `secret_key`. Counted first in 2.3 million
+  statements of real code, the rule redacts 141 more in production code and 242 in tests. In 5,605
+  API schemas and 3,108 configuration files it withholds 758 and 239 strings more, where reading
+  every word of such names would withhold 3,406 and 311 more again, most under names such as
+  `StemmerTokenFilterLanguage`. In 9,683 changes of such files in the histories of 13 public
+  repositories, no finding or obligation comes or goes, and 118 deltas show less; on 60 recent
+  commits here and the 210 benchmark cases, every analysis is the same. These names are searched for
+  apart from the others, so they only add to what those redact. Redaction takes 3.7% more
+  instructions on the lines of real code, withholding in its files 21.8% fewer, and a whole analysis
+  from 0.1% fewer to 0.4% more. `docs/decisions.md` records the counts and what stays shown. No
+  error code, evidence ID, or schema changes.
 - **Performance:** an analysis lists the files of its head revision once. Test selection, the test
   index, the call graph, and the README lookup each listed them with a Git process of their own, so
   most analyses started three more than they needed, each of which costs tens of milliseconds on
@@ -30,6 +49,17 @@
   macOS runner than on Ubuntu, and about 35 ms more on Windows. In two CI runs the pytest step took
   about 10 minutes on Windows 3.11 and 11 on Windows 3.14, where it had taken about 16 on both, and
   10 and 11 on macOS, where three earlier runs had taken 12, 15, and 15.
+- **Tests:** CI tests Hermes v1.0.7, the current release, which came out on 2026-12-18. The
+  `hermes-current` job builds it from its tag, pinned to commit `364f6582`, with uv 0.13.5, which
+  its installer still pins. From 2026-12-16 it tested v1.0.5, and it skips v1.0.6, which came out
+  that night. For this plugin, what it and the install check read from Hermes is unchanged:
+  `agent/plugin_llm.py`, the install-time scanner, still `plugin-guard-v17`, the signatures of
+  `register_tool` and `register_skill`, the plugin manager's discovery and listing, and the modules
+  by which `hermes plugins install --enable` installs and enables a plugin that is not a model
+  provider. v1.0.7's own metadata calls it 1.0.6, so `scripts/verify_hermes.py` now tells a Hermes
+  built from its tag by its install from a directory, not only by the `0.0.0` its metadata carried
+  before, and names it as Hermes names itself, 1.0.7. `docs/decisions.md` records the
+  compatibility snapshot.
 
 ## 0.36.0 - 2026-12-18
 

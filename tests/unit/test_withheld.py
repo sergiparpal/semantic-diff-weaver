@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import copy
 import dataclasses
+import random
 import re
 from collections.abc import Iterator
 from typing import Any
@@ -23,7 +24,9 @@ from semantic_diff_weaver.ast_diff.extract import extract_symbols
 from semantic_diff_weaver.ast_diff.limits import MAX_CHANGED_VALUES
 from semantic_diff_weaver.ast_diff.types import AstAnalysis, StructuralDelta, SymbolSnapshot
 from semantic_diff_weaver.ast_diff.withheld import (
+    _MENTION,
     Withheld,
+    _mentioning_lines,
     compared,
     composed,
     names_a_secret,
@@ -38,7 +41,7 @@ from semantic_diff_weaver.models import (
     RiskLabel,
     ScoreExplanation,
 )
-from semantic_diff_weaver.path_policy import redact_text
+from semantic_diff_weaver.path_policy import CAMEL_CASE_WORD, redact_text
 from semantic_diff_weaver.semantic_candidates import build_candidates
 from semantic_diff_weaver.source import SourceHunk, SourceRevisionPair
 from semantic_diff_weaver.taxonomy import Scenario
@@ -135,6 +138,19 @@ LOOKED_UP = (
 )
 
 
+# The same where the name is in camel case, and its last word is sensitive.
+IN_CAMEL_CASE = (
+    "client.open(dbPassword=Secret('purple'))",
+    "client.adminPassword = client.saved = Secret('purple')",
+    "client.user, client.DbPassword = 'admin', Secret('purple')",
+    "client.valid = config['refreshToken'] == Secret('purple')",
+    "client.valid = client.DBPassword in ('purple', 'purple')",
+    "client.open(sshPrivateKey=f'{salt}purple')",
+    "client.open(config.get('refreshToken', 'purple'))",
+    "client.open(getattr(client, 'adminPassword', None) or 'purple')",
+)
+
+
 def _run(statement: str) -> str:
     return f"def run(client, config, password, salt):\n    {statement}\n    return client\n"
 
@@ -206,6 +222,15 @@ def _scenarios(old: str, new: str, hunk: SourceHunk = WHOLE) -> list[Scenario]:
 @pytest.mark.parametrize("statement", GIVEN)
 def test_a_literal_given_to_a_sensitive_name_is_shown_nowhere(statement: str) -> None:
     """Whatever the analysis lists apart from the name: the call, the target, or the line."""
+    source = _run(statement)
+    shown = _shown(source)
+    assert "purple" not in shown
+    assert "[REDACTED]" in shown
+    assert "purple" not in redacted_source(source, _symbol(source, "<module>").withheld)
+
+
+@pytest.mark.parametrize("statement", IN_CAMEL_CASE)
+def test_a_literal_given_to_a_name_in_camel_case_is_shown_nowhere(statement: str) -> None:
     source = _run(statement)
     shown = _shown(source)
     assert "purple" not in shown
@@ -346,6 +371,10 @@ def test_what_belongs_to_a_nearer_name_stays_shown() -> None:
         "client.add_argument('--password', example='purple')",
         "client.add_argument('--user', default='purple')",
         "client.add_argument(name='password', default='purple')",
+        # In camel case, a name whose last word is not sensitive tells something of a secret.
+        "client.open(tokenUrl=Name('purple'))",
+        "client.authorizationMethods = ['purple']",
+        "client.open(config.get('tokenUrl', 'purple'))",
     ],
 )
 def test_a_literal_no_sensitive_name_is_given_stays_shown(statement: str) -> None:
@@ -355,12 +384,16 @@ def test_a_literal_no_sensitive_name_is_given_stays_shown(statement: str) -> Non
 def test_a_name_holds_a_secret_as_the_patterns_read_it() -> None:
     assert all(map(names_a_secret, ("password", "DB_PASSWORD", "accessToken", "token_limit")))
     assert not any(map(names_a_secret, ("token_type", "token_type_hint", "passwords", "bypass")))
+    # In camel case, where its last word is sensitive.
+    assert all(map(names_a_secret, ("dbPassword", "DbPassword", "DBPassword", "refreshToken")))
+    assert not any(map(names_a_secret, ("tokenUrl", "authorizationMethods", "dbpassword")))
 
 
 def test_a_number_is_withheld_where_the_name_holds_a_secret_itself() -> None:
     defaults = _symbol(
         "def run(password=90210, secret_key=7431, token_limit=4096, api_key=0.5, pin=1234,\n"
-        "        token=None, *, secret=True, password_min_length=8, secret_access_key=7): ...\n"
+        "        token=None, *, secret=True, password_min_length=8, secret_access_key=7,\n"
+        "        dbPassword=2718, tokenLimit=1024): ...\n"
     ).default_map
     assert {name: str(text) for name, text in defaults.items()} == {
         "password": "'[REDACTED]'",
@@ -372,6 +405,8 @@ def test_a_number_is_withheld_where_the_name_holds_a_secret_itself() -> None:
         "secret": "True",
         "password_min_length": "8",
         "secret_access_key": "'[REDACTED]'",
+        "dbPassword": "'[REDACTED]'",
+        "tokenLimit": "1024",
     }
     # What a lookup falls back on is one only where it is a string.
     for looked_up in ("config.get('password', 90210)", "env('password', default=90210)"):
@@ -487,6 +522,14 @@ def test_a_literal_is_withheld_on_every_line_it_takes(end: str) -> None:
         # An f-string is withheld whole on its lines, and its pieces stand in it.
         ("client.open(f'''\n  {Secret(password='purple')}\n''')\n", [1]),
         ("client.open(f'{salt}', f'{Secret(password=f\"{salt}purple\")}')\n", [1]),
+        # A name in camel case is told by its capitals, which a source folded to one case has not.
+        ("user = 'ann'\nclient.dbPassword = Secret(\n    'purple'\n)\n", [3]),
+        ("valid = (\n    'purple'\n    !=\n    client.DBPassword\n)\n", [2]),
+        # Only a line with a sensitive word anywhere is searched, here for the one in `bypass`
+        # first. Ignoring case, `re` reads a dotless `i` and a capital one with a dot as an `i`.
+        ("x = 'bypass'; client.dbPassword = make(\n    'purple'\n)\n", [2]),
+        (f"client.dbCredent{chr(0x131)}al = make(\n    'purple'\n)\n", [2]),
+        (f"client.dbAuthor{chr(0x130)}zation = make(\n    'purple'\n)\n", [2]),
     ],
 )
 def test_a_literal_is_found_wherever_its_name_stands(source: str, lines: list[int]) -> None:
@@ -503,6 +546,33 @@ def test_a_literal_is_found_however_far_from_its_name(statement: str) -> None:
     spans = withhold(ast.parse(apart), apart)
     assert len(spans) == len(withhold(ast.parse(together), together))
     assert "purple" not in redacted_source(apart, spans)
+
+
+def _searched_whole(source: str) -> list[int]:
+    """The lines on which either search finds a word, searching the whole source."""
+    text = source.replace("\r\n", "\n").replace("\r", "\n")
+    found = set()
+    for words, read in ((_MENTION, text.casefold()), (CAMEL_CASE_WORD, text)):
+        found.update(read.count("\n", 0, word.start()) + 1 for word in words.finditer(read))
+    return sorted(found)
+
+
+def test_the_lines_searched_are_all_that_have_a_sensitive_word() -> None:
+    """Texts are made at random of the words' pieces in each case, of letters that only some
+    foldings read as theirs, and of every end of a line."""
+    pieces = [
+        *("password", "Password", "PASSWORD", "pass", "Pass", "wd", "token", "Token", "TOKEN"),
+        *("api", "Api", "API", "key", "Key", "access", "Access", "auth", "Auth", "orization"),
+        *("Authorization", "entication", "client", "secret", "Secret", "credential", "Credent"),
+        *("al", "s", "private", "Private", "db", "DB", "x", "X", "9", "a", "A", "Url", "_", "-"),
+        *(" ", "=", "'", "(", ".", "\n", "\r", "\r\n", "\x0c", "i", "I", "S", "k", "ss"),
+        *(chr(code) for code in (0x131, 0x130, 0x17F, 0x212A, 0xDF, 0x307, 0x85, 0x2028)),
+        *(f"Credent{chr(0x131)}al", f"Author{chr(0x130)}zation", f"Ap{chr(0x131)}Key"),
+    ]
+    rng = random.Random(20261218)  # noqa: S311 - draws texts, not secrets
+    for _ in range(3_000):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 40)))
+        assert _mentioning_lines(text) == _searched_whole(text), repr(text)
 
 
 def test_a_source_without_a_sensitive_name_holds_nothing_to_withhold() -> None:
