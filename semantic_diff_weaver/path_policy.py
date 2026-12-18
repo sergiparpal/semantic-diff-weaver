@@ -105,13 +105,16 @@ SENSITIVE_WORD = r"""(?:
             | secret
             | token
         )"""
-# A string as far as its own closing quote, past escaped quotes and those of the other kind: within
-# its line, unless it is triple-quoted.
-STRING = r"""[rubf]*(?:
-            '{3}[\s\S]*?(?<!\\)(?:\\\\)*'{3}
-            | \"{3}[\s\S]*?(?<!\\)(?:\\\\)*\"{3}
-            | '(?!'')[^'\\\r\n]*(?:\\.[^'\\\r\n]*)*'
-            | \"(?!\"\")[^\"\\\r\n]*(?:\\.[^\"\\\r\n]*)*\"
+# A quote of either kind and what a string holds after it in its line, past escaped quotes and those
+# of the other kind.
+SINGLE = r"'[^'\\\r\n]*(?:\\.[^'\\\r\n]*)*"
+DOUBLE = r"\"[^\"\\\r\n]*(?:\\.[^\"\\\r\n]*)*"
+# A string as far as its own closing quote: within its line, unless it is triple-quoted.
+STRING = rf"""[rubf]*(?:
+            '{{3}}[\s\S]*?(?<!\\)(?:\\\\)*'{{3}}
+            | \"{{3}}[\s\S]*?(?<!\\)(?:\\\\)*\"{{3}}
+            | (?!'{{3}}){SINGLE}'
+            | (?!\"{{3}}){DOUBLE}\"
         )"""
 # The same, or where nothing closes it and a word starts it, as far as its line: a line can be quoted
 # on its own, without the one that closes its string.
@@ -124,20 +127,23 @@ WORD_IN_STRING = r"""[rubf]*(?:
 # A type, with the brackets of the types within it. Here and in a value, a group is repeated a bounded
 # number of times: each time takes memory, and a text can hold a million brackets.
 ANNOTATION = r"[\w.]*(?:\[[^\[\]\r\n]*(?:\[[^\[\]\r\n]*\][^\[\]\r\n]*){0,9}\])?"
-# A label is kept as it is, so the match starts at its last sensitive word, and nothing before that
-# is read. From an earlier one the label is followed only as far as the next. It ends where its value
-# starts: after a `:` or a `=` that is no part of an operator, whatever the value is, and after `==`,
-# `!=` or `:=`, or the bracket of a label that is a key, `config['password'] =`, where the value is a
-# string with a letter or a digit in it. So `token == 0`, `token == expected` and `token == ')'` stay
-# as they are, as `token_type == 'bearer'` does, which names a kind of token and tells none.
+# A label is kept as it is, so a match starts at its last sensitive word, and nothing before that is
+# read. From an earlier one the label is followed only as far as the next.
+LABEL = rf"""(?<![A-Za-z0-9])
+            {SENSITIVE_WORD}
+            (?:[_-](?!{SENSITIVE_WORD}(?![A-Za-z0-9]))[A-Za-z0-9]+)*"""
+# The end of one that can tell a secret: `token_type` names a kind of token and tells none.
+NO_KIND = r"(?<![_-]type)(?<!type_hint)"
+# A label as far as where its value starts: after a `:` or a `=` that is no part of an operator,
+# whatever the value is, and after `==`, `!=` or `:=`, or the bracket of a label that is a key,
+# `config['password'] =`, where the value is a string with a letter or a digit in it. So `token == 0`,
+# `token == expected`, `token == ')'` and `token_type == 'bearer'` stay as they are.
 SENSITIVE_LABEL = re.compile(
     rf"""(?ix)
-    (?<![A-Za-z0-9])
-    {SENSITIVE_WORD}
-    (?:[_-](?!{SENSITIVE_WORD}(?![A-Za-z0-9]))[A-Za-z0-9]+)*
+    {LABEL}
     (?:
         (?P<assigned>[\"']?\s*[:=](?!=+(?:\s|\Z))\s*)(?=[^\s,}}\]])
-        | (?<![_-]type)(?<!type_hint)
+        | {NO_KIND}
         (?:[\"'][\])]\s*=(?!=) | (?:[\"'][\])])?\s*[!:=]=+)
         \s*(?={WORD_IN_STRING})
     )
@@ -161,6 +167,44 @@ SENSITIVE_VALUE = re.compile(
 # of an assigned label is read so as well, and what either reading takes is redacted: a quote may have
 # no pair, or close a string, as in `'token=' + salt + '…'`, and what was hidden there stays hidden.
 PLAIN_VALUE = re.compile(r"""(?i)[rubf]*["'][^"'\r\n]+["']|[^\s,}\]]+""")
+# The calls that look a value up by its name, or set it under one, and each told at its bracket.
+LOOKUPS = ("get", "getattr", "getenv", "get_env", "pop", "set", "setattr", "setdefault", "setenv")
+LOOKUP_BRACKET = "|".join(rf"(?<=(?<![A-Za-z0-9]){name}\()" for name in LOOKUPS)
+# What comes before an argument of a call, its strings and brackets whole. A text fits it in one way
+# only, since a search that fails tries every way there is: a triple-quoted string could end at any of
+# the quotes after it, so it is read as three.
+IN_LINE = rf"""(?:{SINGLE}' | {DOUBLE}\")"""
+ARGUMENTS = rf"""[^()\[\]{{}}\"'\\]*
+            (?:
+                (?:{IN_LINE} | \([^()]*\) | \[[^\[\]]*\] | \{{[^{{}}]*\}})
+                [^()\[\]{{}}\"'\\]*
+            ){{0,9}}"""
+SENSITIVE_NAME = rf"""[\"'][^\"'\\\r\n]*?{LABEL}{NO_KIND}[\"']"""
+# The value that a call falls back on, or sets, for a sensitive name, a string with a letter or a
+# digit in it:
+# - in a lookup, the argument after the name, or what `or` gives after the call:
+#   `getenv('PASSWORD', 'x')`, `getenv('PASSWORD') or 'x'`;
+# - in any call, the `default` or the `fallback` after the name: `env('SECRET_KEY', default='x')`.
+# Elsewhere a comma between two strings tells nothing, as in `['password', 'username']` or
+# `replace('token', 'x')`, and neither does an `or` before what is looked for, `or 'token' in names`.
+# Only the call's bracket is matched, so a lookup within the arguments of another is found as well.
+SENSITIVE_LOOKUP = re.compile(
+    rf"""(?ix)
+    \(
+    (?=
+        (?:
+            (?:{LOOKUP_BRACKET}){ARGUMENTS}{SENSITIVE_NAME}\s*
+            (?:
+                ,
+                | (?:,[^()\"']*(?:''|\"\")?)?\)\s*or
+                (?!\s*[rubf]*{IN_LINE}\s+(?:not\s+)?in\b)
+            )
+            | {ARGUMENTS}(?<!=){SENSITIVE_NAME}\s*,(?:{ARGUMENTS},)?\s*(?:default|fallback)\s*=
+        )
+        \s*(?P<value>(?={WORD_IN_STRING})(?:{STRING} | [rubf]*[\"'][^\r\n]*))
+    )
+    """
+)
 # The scheme is kept as well: it is read once, from the start of its run of characters, where a
 # letter has to start a word.
 CREDENTIAL_URI = re.compile(
@@ -427,7 +471,8 @@ def first_exclusion(paths: Iterable[str | None]) -> str | None:
 
 
 def _redact_labeled(text: str) -> str:
-    """Redact every private key, and the value of every sensitive label, one within a value included.
+    """Redact every private key, the fallback of every lookup by a sensitive name, and the value of
+    every sensitive label, one within a value included.
 
     A value can end in a label, as `{'password':` does, which is all that comes before a blank in
     the value of `CREDENTIALS = {'password': 'x'}`. The label's own value follows it, so the search
@@ -438,6 +483,7 @@ def _redact_labeled(text: str) -> str:
     and leave the others without what tells them to be a key's.
     """
     found = [key.span() for key in PRIVATE_KEY.finditer(text)]
+    found += [lookup.span("value") for lookup in SENSITIVE_LOOKUP.finditer(text)]
     value_to = plain_to = 0
     for label in SENSITIVE_LABEL.finditer(text):
         start = label.end()

@@ -17,7 +17,7 @@ from functools import lru_cache
 from itertools import pairwise
 from typing import Any, NamedTuple
 
-from ..path_policy import SENSITIVE_LABEL, SENSITIVE_WORD
+from ..path_policy import LOOKUPS, SENSITIVE_LABEL, SENSITIVE_WORD
 
 # What is written for a withheld literal, as for what `redact_text` redacts.
 REDACTED = "[REDACTED]"
@@ -59,6 +59,12 @@ _SAYS_NOTHING = frozenset(
     }
 )
 _CHARSETS = frozenset({"ascii", "latin-1", "latin1", "utf-8", "utf8"})
+# The end of the name of a call that looks a value up by its name, or sets it under one, as the
+# patterns read it, and the keywords that hold what a call falls back on.
+_LOOKUP = re.compile(rf"(?i)(?<![a-z0-9])(?:{'|'.join(LOOKUPS)})\Z")
+_FALLBACKS = frozenset({"default", "fallback"})
+# A string put together, as `f'{salt}…'` is, and `t'…'`, which only exists on Python 3.14 and later.
+_PUT_TOGETHER = (ast.JoinedStr, getattr(ast, "TemplateStr", ast.JoinedStr))
 
 
 class Withheld(str):
@@ -176,7 +182,8 @@ def withhold(tree: ast.Module, source: str) -> tuple[Span, ...]:
     `unparsed` to write `[REDACTED]` over, and return where they stand in its source, in order.
 
     A name is given what is assigned to it, alone or beside other targets; a parameter, its
-    default; a keyword or a key, its value; and a loop's variable, each item written out for it.
+    default; a keyword or a key, its value; a loop's variable, each item written out for it; and one
+    that a call looks up, the string the call falls back on.
     What it is given may hold several literals, as `salt + '…'` and `Secret('…', encoding='utf-8')`
     do. Each is withheld but one that belongs to a nearer name, as the charset does there, or that
     a lookup looks up: `os.environ['PASSWORD']` names a secret and tells none.
@@ -279,6 +286,43 @@ def _looked_up(node: ast.Call) -> ast.expr | None:
     if name.startswith("get") or name in {"pop", "setdefault"}:
         return next((item for item in node.args if _string(item)), None)
     return None
+
+
+def _is_string(node: ast.AST) -> bool:
+    """Whether an expression is a string by itself."""
+    return isinstance(node, _PUT_TOGETHER) or (
+        isinstance(node, ast.Constant) and isinstance(node.value, (bytes, str))
+    )
+
+
+def _sensitive(node: ast.AST) -> str:
+    """The sensitive name that a string is, or ends in as `f'{prefix}_TOKEN'` does, or none."""
+    name = _string(node.values[-1] if isinstance(node, ast.JoinedStr) and node.values else node)
+    return name if names_a_secret(name) else ""
+
+
+def _asked_for(node: ast.AST) -> str:
+    """The sensitive name that a lookup is handed, or none: `getenv('PASSWORD')`."""
+    if isinstance(node, ast.Call) and _LOOKUP.search(_called(node)):
+        return next(filter(None, map(_sensitive, node.args)), "")
+    return ""
+
+
+def _fallbacks(node: ast.Call) -> dict[int, str]:
+    """Each string that a call falls back on for a sensitive name it is handed, or sets under one,
+    by its identity, to that name: the argument after the name in a lookup, as in
+    `getenv('PASSWORD', '…')` or `setattr(user, 'password', '…')`, and in any call its `default` or
+    its `fallback`, as in `add_argument('--password', default='…')`.
+
+    Only a string by itself is one: what another call gives may be anything."""
+    after = node.args[1:] if _LOOKUP.search(_called(node)) else []
+    named = [item.value for item in node.keywords if item.arg in _FALLBACKS]
+    if not (after or named):
+        return {}
+    names = [*map(_sensitive, node.args)]
+    name = next(filter(None, names), "")
+    found = [*zip(after, names, strict=False), *((value, name) for value in named)]
+    return {id(value): name for value, name in found if name and _is_string(value)}
 
 
 def _name_of(node: ast.AST | None) -> str:
@@ -393,7 +437,7 @@ def _handed(node: ast.Call, owner: str) -> Iterator[_Part]:
     if _called(node) == "compile":
         owner = ""
     yield _Part(node.func, owner)
-    key = _looked_up(node)
+    key, fallbacks = _looked_up(node), _fallbacks(node)
     for item in node.args:
         text = _string(item)
         told = (
@@ -401,8 +445,19 @@ def _handed(node: ast.Call, owner: str) -> Iterator[_Part]:
             or text.casefold() in _CHARSETS
             or (text.isupper() and text.isidentifier() and names_a_secret(text))
         )
-        yield _Part(item, "" if told else owner)
-    yield from (_Part(keyword, owner) for keyword in node.keywords)
+        yield _Part(item, fallbacks.get(id(item), "" if told else owner))
+    for keyword in node.keywords:
+        yield _Part(keyword, fallbacks.get(id(keyword.value), owner))
+
+
+def _either(node: ast.BoolOp, owner: str) -> Iterator[_Part]:
+    """What an `and` or an `or` gives, which is any of its values. In an `or`, a lookup by a
+    sensitive name falls back on every string after it: `getenv('PASSWORD') or '…'`."""
+    name = ""
+    for value in node.values:
+        yield _Part(value, name if name and _is_string(value) else owner)
+        if isinstance(node.op, ast.Or):
+            name = name or _asked_for(value)
 
 
 def _compared(node: ast.Compare) -> Iterator[_Part]:
@@ -426,8 +481,6 @@ _MADE_OF = (
     ast.Attribute,
     ast.Await,
     ast.BinOp,
-    ast.BoolOp,
-    ast.JoinedStr,
     ast.List,
     ast.MatchAs,
     ast.MatchOr,
@@ -436,8 +489,7 @@ _MADE_OF = (
     ast.Set,
     ast.Starred,
     ast.Tuple,
-    # `t'…'`, which only exists on Python 3.14 and later.
-    getattr(ast, "TemplateStr", ast.JoinedStr),
+    *_PUT_TOGETHER,
 )
 
 
@@ -453,6 +505,8 @@ def _parts(node: ast.AST, owner: str) -> Iterator[_Part]:
         yield from _defaults(node)
     elif isinstance(node, ast.Call):
         yield from _handed(node, owner)
+    elif isinstance(node, ast.BoolOp):
+        yield from _either(node, owner)
     elif isinstance(node, ast.keyword):
         yield _named(node.arg, node.value, owner)
     elif isinstance(node, ast.Dict):

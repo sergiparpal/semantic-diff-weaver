@@ -24,6 +24,7 @@ from semantic_diff_weaver.ast_diff.limits import (
     MAX_CALL_ARGUMENT_CHARS,
     MAX_CALL_CHARS,
     MAX_CHANGED_CALL_CONTEXT_CHARS,
+    MAX_CHANGED_VALUE_CHARS,
 )
 from semantic_diff_weaver.evidence_scenarios import changes_by_evidence, evidence_scenarios
 from semantic_diff_weaver.models import (
@@ -218,6 +219,19 @@ def test_only_one_long_call_replaced_by_another_is_recorded_around_the_change() 
     cut = "f(" + "a" * 300
     alike = ([f"{cut}…#{'1' * VALUE_DIGEST_CHARS}"], [f"{cut}…#{'2' * VALUE_DIGEST_CHARS}"])
     assert _around_difference(*alike) == alike
+
+
+def test_a_long_call_is_redacted_before_it_is_cut_around_the_change() -> None:
+    """Cut first, each kept the end of a secret that changed far from the name that tells it."""
+    start = f"f('{'a' * MAX_CHANGED_VALUE_CHARS}', "
+    shared = "b" * (MAX_CHANGED_CALL_CONTEXT_CHARS + 20)
+    for secret in (f"password='{shared}%s'", f"getenv('PASSWORD', '{shared}%s')"):
+        old, new = (start + secret % end for end in ("purple", "orange"))
+        # They read alike once redacted: from the start, which names what is called.
+        alike = ([f"{old}, 1)"], [f"{new}, 1)"])
+        assert _around_difference(*alike) == alike
+        removed, added = _around_difference([f"{old}, 1)"], [f"{new}, 2)"])
+        assert all("[REDACTED]" in text and "bb" not in text for text in (*removed, *added))
 
 
 def test_a_quote_of_a_call_cut_alike_on_both_sides_says_it_differs_past_the_part_shown() -> None:

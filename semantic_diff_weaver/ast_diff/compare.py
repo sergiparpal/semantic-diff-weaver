@@ -311,10 +311,13 @@ def _around_difference(removed: list[str], added: list[str]) -> tuple[list[str],
     Recorded from its start, each showed only what the two share: django-axes's `setup(...)`
     changed `python_requires` past its long description, and its obligation said only that the
     call differs past the part shown.
+
+    Each is redacted before it is cut: a secret that starts before the cut would keep its end, and
+    lose the name that tells it.
     """
     if len(removed) != 1 or len(added) != 1:
         return removed, added
-    before, after = removed[0], added[0]
+    before, after = (redact_text(text, max_chars=sys.maxsize) for text in (*removed, *added))
     if max(len(before), len(after)) <= MAX_CHANGED_VALUE_CHARS:
         return removed, added
     if CUT_DIGEST.sub("", before) == CUT_DIGEST.sub("", after):

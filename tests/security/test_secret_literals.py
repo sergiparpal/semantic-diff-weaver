@@ -4,8 +4,9 @@ Redaction took the first `=` of `password == 'x'` for an assignment's and the se
 and it ended a string at a quote of either kind. So the brief showed the literal whole, or what came
 after an apostrophe in it. And the analysis quoted some literals without the name beside which
 redaction finds them: a call within the argument it is passed as, a default, the value of two
-targets, a line of several. Each form here is a commit, and the literal is looked for in all that an
-analysis gives: the JSON, the Markdown, and what a model is sent.
+targets, a line of several. Nor did redaction read a comma between a name and its literal, as in
+`os.getenv('PASSWORD', 'x')`. Each form here is a commit, and the literal is looked for in all that
+an analysis gives: the JSON, the Markdown, and what a model is sent.
 """
 
 from __future__ import annotations
@@ -26,18 +27,24 @@ WORDS = re.findall(r"\w+", OLD + NEW)
 OTHERS = '"amber\'owl one"', '"scarlet\'salamander seventyseven"'
 # A string that a text is cut within, and a text cut short ends with a digest of all of it.
 LONG = f"'{'a' * 300}'"
+# Two that are shown whole, and make any call they are passed to a long one.
+PATHS = f"'{'b' * 98}', '{'c' * 98}'"
 # Those that no changed symbol holds whole: an added module, a line no test ran, and a README.
 STATEMENTS = (
     "PASSWORD: str = SECRET",
     "CREDENTIALS = {'password': SECRET}",
     "VALID = PASSWORD == SECRET",
     "os.environ['PASSWORD'] = SECRET",
+    "KEY = os.getenv('API_KEY', SECRET)",
+    "KEY = os.getenv('API_KEY') or SECRET",
 )
 # Those whose literal only the syntax tree gives its name: a README's lines are read without one.
 PARTED = (
     "TOKEN = Secret(SECRET)",
     "USER, PASSWORD = 'admin', SECRET",
     "VALID = PASSWORD == (\n        SECRET\n    )",
+    "KEY = os.getenv(\n        'API_KEY',\n        SECRET,\n    )",
+    "client.add_argument(\n        '--password',\n        default=SECRET,\n    )",
 )
 
 
@@ -156,6 +163,22 @@ FORMS = {
             "name on another line": "if password == (\n        SECRET\n    ):\n        client.open()",
             "call cut short": f"client.open(password=Secret(SECRET, {LONG}), name={LONG})",
             "value cut short": f"client.login = User(password=config.salt + SECRET, name={LONG})",
+            "fallback": "client.open(config.get('password', SECRET))",
+            "fallback returned": "return getattr(config, 'password', SECRET)",
+            "fallback by name": "client.key = config.get('db', 'password', fallback=SECRET)",
+            "fallback after `or`": "client.key = config.get('password') or SECRET",
+            "default of an option": "client.add_argument('-p', '--password', default=SECRET)",
+            "attribute set by its name": "setattr(client, 'password', SECRET)",
+            "fallback on another line": "client.open(config.get(\n        'password',\n        SECRET,\n    ))",
+            "fallback cut short": f"client.open(config.get('password', {'SECRET ' * 5}))",
+            "fallback after one cut short": f"getattr(config.read({LONG}), 'password', SECRET)",
+            "default after a help cut short": (
+                f"client.add_argument('--password', help={LONG}, default=SECRET)"
+            ),
+            # Only its end differs, and a long call is quoted from shortly before what differs in it.
+            "end of a fallback in a long call": (
+                f"config.get({PATHS}, 'password', '{'a' * 40}' SECRET + config.salt)"
+            ),
         }.items()
     },
 }
@@ -226,7 +249,9 @@ def test_a_secret_default_that_changes_alone_is_a_finding_without_its_value(repo
 
 @pytest.mark.parametrize("secret", [NEW, f'""{NEW[:-1]}\n"""'], ids=["whole", "opened"])
 # An obligation quotes three lines at most.
-@pytest.mark.parametrize("statements", [STATEMENTS[:3], *((statement,) for statement in PARTED)])
+@pytest.mark.parametrize(
+    "statements", [STATEMENTS[:3], STATEMENTS[3:], *((statement,) for statement in PARTED)]
+)
 def test_a_line_no_test_ran_shows_no_literal(
     repo_factory, tmp_path: Path, statements: tuple[str, ...], secret: str
 ) -> None:
