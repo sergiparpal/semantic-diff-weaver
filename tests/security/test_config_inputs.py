@@ -5,15 +5,26 @@ budgets and constructed into nothing, and a link is never followed."""
 from __future__ import annotations
 
 import json
+import tracemalloc
 from pathlib import Path
 
 import pytest
 
+from semantic_diff_weaver.schema_diff.deltas import MAX_SYMBOL_CHARS
 from semantic_diff_weaver.service import analyze
 from tests.conftest import git
 
 NAMED = "version: 1\npaths:\n  config_files: ['config/**', 'settings.toml']\n"
 ESC, RLO = chr(0x1B), chr(0x202E)
+
+
+def _aliased(key: str, value: int) -> str:
+    """A key under an anchor, which four levels of nine aliases set 6,561 times over."""
+    lines = [f"a0: &a0\n  ? {key}\n  : {value}\n"]
+    for level in range(1, 5):
+        aliases = ", ".join(f"x{index}: *a{level - 1}" for index in range(9))
+        lines.append(f"a{level}: &a{level} {{{aliases}}}\n")
+    return "".join(lines)
 
 
 def _envelope(repo_factory, old: dict[str, str], new: dict[str, str]) -> dict:
@@ -71,8 +82,11 @@ def test_secrets_a_configuration_file_holds_reach_no_output(repo_factory) -> Non
         ("settings.toml", "a = " + "[" * 50_000 + "]" * 50_000 + "\n"),
         ("config/deep.json", "[" * 100_000 + "]" * 100_000),
         ("config/tagged.yaml", "hook: !!python/object/apply:os.getcwd []\n"),
+        # Each dot of a key is one more name on the way to its value, and an alias takes them
+        # again: 262,440 names, past the 200,000 a revision's keys may hold.
+        ("config/names.yaml", _aliased(".".join(["n"] * 40), 1)),
     ],
-    ids=["alias-bomb", "deep-toml", "deep-json", "python-tag"],
+    ids=["alias-bomb", "deep-toml", "deep-json", "python-tag", "aliased-names"],
 )
 def test_a_hostile_configuration_file_is_left_unread_not_run(
     repo_factory, name: str, text: str
@@ -84,6 +98,41 @@ def test_a_hostile_configuration_file_is_left_unread_not_run(
     ]
     assert {"reason": "parse_incomplete_config_files", "count": 1} in analysis["scope"]["omitted"]
     assert analysis["summary"]["verdict"] != "pass"
+
+
+@pytest.mark.parametrize("shape", ["long-key", "aliases"])
+def test_a_long_key_above_many_values_is_compared_in_memory_linear_in_the_file(
+    repo_factory, shape: str
+) -> None:
+    """Each value's dotted key path was written out whole: a key of 40,000 characters above 5,000
+    values, in a file of 99 KB, took 400 MB to compare, and above the 6,561 values that aliases
+    make of one, in a file of 40 KB, 600 MB."""
+    key = "k" * 40_000
+    if shape == "long-key":
+        name = "config/app.json"
+        old, new = (
+            json.dumps({key: {f"v{index}": value for index in range(5_000)}}) for value in (0, 1)
+        )
+    else:
+        name = "config/app.yaml"
+        old, new = _aliased(key, 0), _aliased(key, 1)
+    repo, base, head = repo_factory(
+        {".semantic-diff-weaver.yaml": NAMED, name: old},
+        {".semantic-diff-weaver.yaml": NAMED, name: new},
+    )
+    tracemalloc.start()
+    try:
+        envelope = analyze({"repo_path": str(repo), "base_ref": base, "head_ref": head})
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 40_000_000
+    analysis = envelope["analysis"]
+    # Every value changed, and the first changes are each named by its path, cut as a symbol is.
+    warning = f"Only the first changes of the configuration file {name!r} were compared."
+    assert warning in analysis["warnings"]
+    symbols = {item["evidence"][0]["symbol"] for item in analysis["behavior_changes"]}
+    assert symbols and all(len(symbol) == MAX_SYMBOL_CHARS for symbol in symbols)
 
 
 def test_a_symlinked_configuration_file_is_not_read_and_is_not_complete(tmp_path: Path) -> None:
