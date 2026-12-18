@@ -187,7 +187,13 @@ import.
   reaches no evidence, model input, or output. The globs are repository-relative patterns, validated
   like `include`; they name files of the diff, never a path outside the repository, and a named
   symbolic link is not read but counted as `unreadable_config_file`, which leaves the analysis
-  incomplete.
+  incomplete. The two revisions are compared in memory that grows with the documents read, not with
+  a key's length times the values under it: the dots of each key divide it into names, both
+  revisions set their values in one tree of those names, and a dotted path is written only for a
+  value that changed, as far as the 1,200 characters a finding reads of one. The keys of one
+  revision may hold 200,000 names, each dot one more and each alias counted again, so aliases of a
+  key of many dots cannot hold the analysis; past that the file is left unread, as one past the
+  budgets of its reading is.
   `tests/security/test_config_inputs.py` holds the adversarial regressions.
 - The commits up to the base are untrusted Git metadata, read for the test files that changed with
   the code: through the same Git boundary, with `git log --no-merges --no-renames --no-ext-diff

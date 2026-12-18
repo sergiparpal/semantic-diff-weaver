@@ -666,6 +666,69 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A configuration file's values are compared in a tree of their names (2026-12-18)
+
+`schema_diff/settings.py` compared two revisions of a configuration file as two dicts from each
+value's whole dotted key path, so the memory it took grew with a key's length times the values under
+it. One key of 40,000 characters above 5,000 values, a JSON file of 99 KB, took 401 MB; one of
+60,000 above 10,000, 179 KB, took 1.2 GB; and one of 100,000 above 20,000, 349 KB, ran out of 3 GB.
+An alias repeats a key without repeating its text, so a YAML file of 10 KB, whose five levels of
+nine aliases put a key of 10,000 characters above 59,049 values, took 1.3 GB. A repository names its
+own configuration files, so a pull request could end a CI runner or the MCP server's process.
+
+- **Both revisions set their values in one tree.** The dots of each key divide it into names, and
+  each value is set at the place its names lead to, so `a.b: {c: 1}` and `a: {b.c: 1}` set one
+  place, where the last value read wins, as they set one path before. The tree is walked in the
+  order of the whole paths, which decides which 500 changes are recorded and, by their position,
+  the evidence IDs: a place's own value comes before what lies below it, and what lies below `log`
+  comes after `log-level` and before `log0`, since a dot sorts between the two. A path is written
+  only for a value that changed, as far as the 1,200 characters that redaction and the shown text
+  read of one. The symbol is cut at 200 characters, as it was, and the `location` a delta keeps,
+  which no output or model input holds, at 1,200.
+- **Walking the two documents side by side was not enough.** It writes a path only where a value
+  differs too, but a key may hold dots, so two levels can reach one path, and the keys of a level,
+  sorted, are not the order of the paths: `log` sorts before `log-level`, and `log.file` after it.
+  Keeping both took a structure of the names, which the tree is.
+- **Bounding a path's length was rejected.** The longest path in the real revisions measured below
+  has 133 characters, but a bound trims the product without ending it: 200,000 values, the most a
+  document may hold, under paths of 1,200 characters are 240 MB a revision. A bound low enough to
+  make that small would leave a file of long keys unread, as a translation file keyed by its
+  sentences, or compare as one two paths that differ past it.
+- **A way of several names.** A first tree, with a place for each name, took 81 MB for one key of
+  100,000 dots, and 47 MB for 66,666 keys such as `k1.v`, which the dicts held in 9. The names that
+  lead on to one place alone are now one way of the tree, divided where another key leaves them, and
+  a way of a single name is the place it leads to.
+- **A budget of names.** The keys of one revision may hold 200,000 names, as many as the nodes a
+  document may hold, counted each time a key is read, each dot one more, and before the key is
+  divided. A document of keys without dots never reaches it, and the most of any real revision
+  measured is 21,829, in a JSON file of 860 KB. Past it the file is left unread, as one past the
+  budgets of its reading is, with the same delta and warning. It bounds time more than memory: the
+  second revision walks each way the first one set, and an alias repeats a key without its text, so
+  a YAML file of 20 KB whose aliases repeat a key of 10,000 names 6,561 times took 7.6 seconds of
+  processor time to compare without the budget, and is left unread at once with it.
+- **What it costs.** Real files cost about what they did: the 860 KB file takes 2.7 MB to compare
+  where it took 2.4, and the one whose paths were longest in all, 658,080 characters in 458 KB,
+  takes 1.5 MB where it took 1.9. A generated file of 83,521 values four levels deep, 2.1 MB, takes
+  15 MB where it took 30. Keys with a dot and a value under each cost the most, since each is a way,
+  a place, and a tuple of its names: 66,666 of them, 989 KB, take 21 MB and 0.16 seconds where they
+  took 9 MB and 0.07, and reading their two revisions takes 10 MB. What aliases repeat still costs
+  as the documents read do: 59,049 values under a key of 2,500 characters, a file of 3 KB, take
+  24 MB to compare and 29 MB to read.
+- **What is the same.** Every YAML, JSON, and TOML revision under 1 MB in the histories of 17
+  repositories was compared with the one before it, both ways, by the old code and the new: 8,509
+  pairs of 7,143 files and 670,376 changes, with every symbol, kind, text, and order the same, and
+  the 156 comparisons that stop at 500 changes stop at the same one. 135 commits of three of them,
+  analyzed whole with every such file named as configuration, give the same analyses; 102 of them
+  have findings on those files, 2,193 in all. `tests/unit/test_settings_diff.py` compares the two
+  ways on generated documents built to collide: nestings that give one path, keys that sort around
+  a dot, empty keys, depths past 32, and more than 500 changes.
+  `tests/security/test_config_inputs.py` bounds a whole analysis of the long key and of the aliases
+  under 40 MB, where they took 402 MB and 597 MB.
+- **What is left.** `schema_diff/compare.py` compares API schemas and writes no path for each value,
+  but each of the 500 changes it may record keeps its whole location and JSON pointer: one property
+  name of 400,000 characters above 5,000 properties, a schema of 549 KB, takes 402 MB and 2.2
+  seconds.
+
 ## Up to three places for the tests a change adds or edits (2026-12-18)
 
 An obligation lists up to five existing tests, the best ranked. A test file the analyzed change adds
