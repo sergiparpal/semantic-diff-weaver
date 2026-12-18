@@ -17,7 +17,13 @@ from functools import lru_cache
 from itertools import pairwise
 from typing import Any, NamedTuple
 
-from ..path_policy import LOOKUPS, SENSITIVE_LABEL, SENSITIVE_WORD
+from ..path_policy import (
+    CAMEL_CASE_WORD,
+    CAMEL_LABEL,
+    LOOKUPS,
+    SENSITIVE_LABELS,
+    SENSITIVE_WORD,
+)
 
 # What is written for a withheld literal, as for what `redact_text` redacts.
 REDACTED = "[REDACTED]"
@@ -27,13 +33,20 @@ _HOLDS = "sdw_withheld"
 # A sensitive word in a case-folded source. Unless a name is spelled with escapes, only code on a
 # line that has one gives a literal to a sensitive name, and the tree is read no further than that.
 _MENTION = re.compile(rf"(?x)(?<![a-z0-9]){SENSITIVE_WORD}(?![a-z0-9])")
+# A sensitive word anywhere in a case-folded source, in a name or not, so on each line that has one
+# of the others. It is found quickly, since what it starts with is all that is tried at each
+# character, where `_MENTION` looks back at every one: the others are searched for on those lines
+# only.
+_ANYWHERE = re.compile(rf"(?x){SENSITIVE_WORD}")
 # The end of a line as Python's parser counts them, which is not where `str.splitlines` ends some.
 _LINE_END = re.compile(rb"\r\n|\r|\n")
 _WORD = re.compile(r"\w")
-# The end of a name that holds a secret itself, as `db_password` and `secret_access_key` do, where
-# `token_limit` and `password_min_length` hold something about one: only a name of the first kind
-# is given a number to withhold.
-HOLDS_A_SECRET = re.compile(rf"(?ix)(?<![a-z0-9]){SENSITIVE_WORD}(?:(?:[_-]access)?[_-]key)?\Z")
+# The end of a name that holds a secret itself, as `db_password`, `secret_access_key`, and
+# `dbPassword` do, where `token_limit` and `password_min_length` hold something about one: only a
+# name of the first kind is given a number to withhold.
+HOLDS_A_SECRET = re.compile(
+    rf"(?ix)(?:(?<![a-z0-9]){SENSITIVE_WORD}(?:(?:[_-]access)?[_-]key)? | {CAMEL_LABEL})\Z"
+)
 # The names of a keyword or a key that say nothing of what it holds, which is then still what the
 # name around it is given: `password=Field(default='…')`. Any other, as `algorithm` or
 # `description`, names what it holds, and that is no secret.
@@ -223,14 +236,35 @@ def withhold(tree: ast.Module, source: str) -> tuple[Span, ...]:
 def _mentioning_lines(source: str) -> list[int]:
     """The lines of a source that have a sensitive word, in order, counted as `_LINE_END` ends
     them."""
-    text = source.casefold().replace("\r\n", "\n").replace("\r", "\n")
-    lines: list[int] = []
+    text = source.replace("\r\n", "\n").replace("\r", "\n")
+    folded = text.casefold()
+    # The last word of a name in camel case, `dbPassword`, is told only by the source as it is
+    # written. `CAMEL_CASE_WORD` ignores case as `re` does, which reads a dotless `i` and a capital
+    # one with a dot as an `i`, where `casefold` keeps the first and writes the second with a dot
+    # that combines.
+    near = list(_lines_having(_ANYWHERE, folded.replace("\u0131", "i").replace("i\u0307", "i")))
+    if not near:
+        return []
+    written, read = text.split("\n"), folded.split("\n")
+    return [
+        line
+        for line in near
+        if _MENTION.search(read[line - 1]) or CAMEL_CASE_WORD.search(written[line - 1])
+    ]
+
+
+def _lines_having(words: re.Pattern[str], text: str) -> Iterator[int]:
+    """Each line of a text that has one of these words, once, counted from 1: a line is searched
+    no further than its first."""
     line, read = 1, 0
-    for word in _MENTION.finditer(text):
-        line += text.count("\n", read, word.start())
-        read = word.start()
-        lines.append(line)
-    return lines
+    found = words.search(text)
+    while found is not None:
+        line += text.count("\n", read, found.start())
+        yield line
+        read = text.find("\n", found.end())
+        if read < 0:
+            return
+        found = words.search(text, read)
 
 
 def _mentions_one(node: Any, mentions: Sequence[int]) -> bool:
@@ -263,7 +297,8 @@ def _tells(value: object, part: _Part) -> bool:
 def names_a_secret(name: str) -> bool:
     """Whether the patterns redact a string that is compared with this name. They leave the kind of
     a secret shown, as in `token_type == 'bearer'`."""
-    return SENSITIVE_LABEL.search(f"{name} == '0'") is not None
+    compared = f"{name} == '0'"
+    return any(label.search(compared) is not None for label in SENSITIVE_LABELS)
 
 
 def _string(node: ast.AST | None) -> str:
