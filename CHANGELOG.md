@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Performance:** an analysis lists the files of its head revision once. Test selection, the test
+  index, the call graph, and the README lookup each listed them with a Git process of their own, so
+  most analyses started three more than they needed, each of which costs tens of milliseconds on
+  macOS and Windows and longer in a large repository. Nothing an analysis says changes.
 - **Tests:** the repository fixture builds its two commits with one `git fast-import`, in a copy
   of a repository initialized once per session. Initializing a repository and committing each
   revision took nine Git processes, two of them the maintenance that a commit starts, and the
