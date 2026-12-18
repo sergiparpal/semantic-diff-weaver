@@ -19,106 +19,95 @@
   whole because the patterns read it one way in the document's own text and another in what is
   shown can now be shown as they leave it, and no word that they redact is. `docs/decisions.md`
   records the rules weighed and the counts. No error code, evidence ID, or schema changes.
-- **Security:** a configuration file is compared in memory that grows with the documents read, not
-  with a key's length times the values under it. Each value's whole dotted key path was written for
-  both revisions, so one key of 40,000 characters above 5,000 values, a JSON file of 99 KB, took
-  401 MB to compare, 179 KB took 1.2 GB, and 349 KB ran out of 3 GB, while a YAML file of 10 KB
-  whose aliases put a long key above 59,049 values took 1.3 GB. A pull request could end a CI
-  runner or the MCP server's process this way. The dots of each key now divide it into names, both
-  revisions set their values in one tree of those names, and a path is written only for a value
-  that changed, as far as the 1,200 characters a finding reads of one: those files take 2 to 24 MB.
-  The keys of one revision may hold 200,000 names, each dot one more and each alias counted again,
-  and a file past that is left unread, as one past the budgets of its reading is. Keys with a dot
-  and one value under each cost the most: 989 KB of them take 21 MB and 0.16 seconds to compare,
-  where they took 9 MB and 0.07. In the histories of 17 repositories, 8,509 pairs of revisions of
-  7,143 YAML, JSON, and TOML files, compared both ways, give the same changes, texts, and order,
-  and the most names a revision holds is 21,829. 135 commits analyzed whole, with every such file
-  named as configuration, give the same analyses. `docs/decisions.md` records why a tree, and what
-  it costs. No error code, evidence ID, or schema changes.
-- **Candidate tests:** up to three of the five tests an obligation lists are now the analyzed
-  change's own, the tests it adds or edits. A test file the change adds has no history, so it could
-  not earn the 0.35 to 0.45 that an older test gets for having changed with the module, and the cap
-  cut it, even where its test named the changed symbol. The five best ranked are taken as before,
-  and while fewer than three of them are the change's own, the next of those takes the place of the
-  last older test. The first place never changes hands, so no coverage status, test gap, or risk
-  moves, and the last test shown for naming the symbol gives its place only to another that names
-  it. Where a coverage report says which tests ran the changed lines, only those count as the
-  change's own. No score changes. On 45 burgess commits the rule had not seen, the lists name a test
-  that fails when a change is undone for 158 of the 177 changed functions that a test catches,
-  against 89, and on 39 later commits of five repositories for 135 of 152, against 109. The 180
-  development cases of the benchmark give the same findings and obligations, and 76 of their 450
-  candidate lists change. `docs/decisions.md` records the measure. No schema change.
-- **Security:** what an API schema or a configuration file gives a sensitive name is redacted at any
-  depth under it. Redaction tells a secret by the name right beside it in the same text, and a
-  document keeps the two apart, so three forms reached the brief, the JSON, and a model's input: the
-  `default`, the `enum`, or the `const` of a property `password`; what a configuration file nests
-  under a key such as `credentials`; and the list of `passwords`. The names on the way to a value
-  are read now: a property's, a parameter's, a header's, a key's, and the schema's own. What only
-  describes the secret stays shown, such as its `type`, `format`, `pattern`, or `minLength`. With a
-  marker in every such value of 396 real documents and three changes of each, 435 of 1,188 analyses
-  showed one, and now 15 do, in properties that a schema names `type`, `name`, or `$id`. A value
-  that is no secret goes too, as the `NONE` and the `BASIC` that a schema `Authorization` allows.
-- **Findings:** where both sides of such a change read alike once redacted, its obligations say so,
-  as in "`password` no longer accepts the redacted value it lost", and give neither the value nor a
-  digest or a length of it. In 9,611 changes of such files in the histories of 15 public
-  repositories, no finding comes or goes, and 282 of 57,439 deltas show less. On the last 60 commits
-  here and the 210 benchmark cases, every analysis is the same. A finding that shows less reads as
-  updated, once, against a baseline from an earlier version. `docs/decisions.md` records the
-  measurements and what stays shown. No error code, evidence ID, or schema changes.
-- **Security:** what a lookup by a sensitive name falls back on is redacted. A brief, the JSON, and
-  what a model is sent showed the secret in `KEY = os.getenv('API_KEY', 'purple-tiger-22')`, since
-  redaction took no comma for a separator. Now redacted, as far as the string's own closing quote,
-  with the name and the call still readable: the argument after a sensitive name in a call to `get`,
-  `getattr`, `getenv`, `get_env`, `pop`, `set`, `setattr`, `setdefault`, or `setenv`; what `or`
-  gives after one, as in `os.getenv('PASSWORD') or '…'`; and the `default` or the `fallback` after
-  such a name in any call, as in `env('SECRET_KEY', default='…')`. In Python code the syntax tree
-  tells it too, so it goes where a long call is cut or one line of a call is quoted. Any other comma
-  between two strings tells nothing, as in `['password', 'username']`, so those stay:
-  `docs/decisions.md` counts what each rule would redact in 11 million statements of real code, and
-  lists the forms still shown. A fallback that is no secret goes too, as in
-  `getattr(config, 'pad_token', '<pad>')`. Where the fallback is all that changed, a finding says
-  that the two sides differ only in what is redacted. On 60 recent commits here and the 210
-  benchmark cases, every analysis is the same. Nothing that was redacted is shown, one accident
-  aside, which `docs/decisions.md` records. No schema change.
-- **Findings:** what an analysis reads depends far less on what else the machine runs. The AST stage
-  had 10 seconds and the call graph 5 to read its modules, by the clock, so on a busy machine a
-  large module went unread, and tests that reach a change through calls were not found. Both count
-  the processor time of the thread that analyzes now: 20 seconds for the AST stage, and for the
-  graph 20 to read its modules and 5 to link them. By the clock each ends at three times as many.
-  With three busy programs to each processor, burgess's 23 commits of `server.py` go from 22 that
-  leave it unread to none, and from 91 findings to 267, in a median of 31 seconds rather than 30. In
-  a repository of 448 modules, 80 of 83 obligations have a test found through calls, where none had,
-  in 54 seconds rather than 27. A hostile change can hold an analysis for longer: of those tried,
-  the one this slows the most takes 39 seconds of processor time rather than 13. The 180 development
-  cases give the same analysis. `docs/decisions.md` has the measurements. No error code or schema
-  changes.
-- **Security:** a secret that the analysis quotes apart from its name is redacted too. Redaction
-  tells a secret by the name beside it in the same text, and the analysis takes code apart, so four
-  forms reached the brief, the JSON, and a model's input: a sensitive parameter's default that
-  changed beside another, which the obligations quote; the call within what a keyword is given, the
-  `Secret('…')` of `open(password=Secret('…'))`, which the evidence also lists by itself; the value
-  of two targets, as in `client.password = client.saved = '…'`; and a changed line, or one no test
-  ran, whose name is on another. The syntax tree holds each literal and its name together, so it is
-  found there, before anything is quoted, and so are those within a longer value, as in
-  `password = salt + '…'` or `password in ('…', '…')`. With a marker in every such literal of 593
-  real files and five changes of each, the brief of 723 of 2,940 analyses showed one, and now none
-  does. A parser's `token = state.push('…')` loses its literal too.
-- **Findings:** a sensitive default that is all that changed is a finding now, where there was none,
-  since both sides read alike once redacted. Its obligations say that the new default "differs from
-  its former one only in what is redacted", and ask for a call that omits the parameter and one that
-  passes the former default. Neither value is shown, nor a digest of it, which a guess could be
-  checked against. Two calls or lines that read alike are told apart in the same words. No other
-  finding or obligation comes or goes, or changes its words, on the last 60 commits here and the 210
-  benchmark cases, where 3 analyses show less in one evidence text each. `docs/decisions.md` records
-  the measurements and what stays shown. No error code, evidence ID, or schema changes.
-- **Findings:** a module of up to 100,000 syntax-tree nodes is read, twice the previous limit. A
-  larger one gives a single finding, that it was not read, and calls into it are not followed.
-  burgess's `server.py` crossed the old limit on 2026-12-02, and its 23 commits since then go from
-  87 findings to 267. On a quiet machine, the analysis of a commit takes 5.5 seconds and 168 MB with
-  a module of that size. Of the 180 development cases only redis-py's six change: its
-  `commands/core.py` is read now, and they lose the warning that a module was not.
-  `docs/decisions.md` says why not more, and why not the changed symbols alone. `tests/performance`
-  holds a module at the limit under the deadlines.
+- **Security:** what a name in camel case is given is redacted where its last word is sensitive, as
+  in `dbPassword`, `adminPassword`, `refreshToken`, `DBPassword`, and `githubAPIToken`. A sensitive
+  word was told only at the start of a name or after a `_` or a `-`, so `dbPassword = '…'`,
+  `refreshToken: '…'`, and `os.getenv('adminPassword', '…')` reached a brief, the JSON, and what a
+  model is sent, from Python code and from an API schema or a configuration file alike. Every form
+  that is redacted for `db_password` now is for these names, and the syntax tree and a document's
+  names tell them too. Where another word follows the sensitive one, the name says something of a
+  secret and holds none, so `tokenUrl`, `passwordPolicy`, and `authorizationMethods` stay shown, and
+  so do `secretKey` and `SecretAccessKey`, unlike `secret_key`. Counted first in 2.3 million
+  statements of real code, the rule redacts 141 more in production code and 242 in tests. In 5,605
+  API schemas and 3,108 configuration files it withholds 758 and 239 strings more, where reading
+  every word of such names would withhold 3,406 and 311 more again, most under names such as
+  `StemmerTokenFilterLanguage`. In 9,683 changes of such files in the histories of 13 public
+  repositories, no finding or obligation comes or goes, and 118 deltas show less; on 60 recent
+  commits here and the 210 benchmark cases, every analysis is the same. These names are searched for
+  apart from the others, so they only add to what those redact. Redaction takes 3.7% more
+  instructions on the lines of real code, withholding in its files 21.8% fewer, and a whole analysis
+  from 0.1% fewer to 0.4% more. `docs/decisions.md` records the counts and what stays shown. No
+  error code, evidence ID, or schema changes.
+- **Performance:** an analysis lists the files of its head revision once. Test selection, the test
+  index, the call graph, and the README lookup each listed them with a Git process of their own, so
+  most analyses started three more than they needed, each of which costs tens of milliseconds on
+  macOS and Windows and longer in a large repository. Nothing an analysis says changes.
+- **Tests:** the repository fixture builds its two commits with one `git fast-import`, in a copy
+  of a repository initialized once per session. Initializing a repository and committing each
+  revision took nine Git processes, two of them the maintenance that a commit starts, and the
+  tests' own Git commands now start no maintenance. With the head commit listed once, a run of the
+  suite starts about 14,300 Git processes rather than 21,300. Each costs about 20 ms more on CI's
+  macOS runner than on Ubuntu, and about 35 ms more on Windows. In two CI runs the pytest step took
+  about 10 minutes on Windows 3.11 and 11 on Windows 3.14, where it had taken about 16 on both, and
+  10 and 11 on macOS, where three earlier runs had taken 12, 15, and 15.
+- **Tests:** CI tests Hermes v1.0.7, the current release, which came out on 2026-12-18. The
+  `hermes-current` job builds it from its tag, pinned to commit `364f6582`, with uv 0.13.5, which
+  its installer still pins. From 2026-12-16 it tested v1.0.5, and it skips v1.0.6, which came out
+  that night. For this plugin, what it and the install check read from Hermes is unchanged:
+  `agent/plugin_llm.py`, the install-time scanner, still `plugin-guard-v17`, the signatures of
+  `register_tool` and `register_skill`, the plugin manager's discovery and listing, and the modules
+  by which `hermes plugins install --enable` installs and enables a plugin that is not a model
+  provider. v1.0.7's own metadata calls it 1.0.6, so `scripts/verify_hermes.py` now tells a Hermes
+  built from its tag by its install from a directory, not only by the `0.0.0` its metadata carried
+  before, and names it as Hermes names itself, 1.0.7. `docs/decisions.md` records the
+  compatibility snapshot.
+
+## 0.36.0 - 2026-12-18
+
+A hostile repository can no longer hold an analysis for minutes or take all the memory there is,
+and a secret the analysis quoted apart from its name is redacted.
+- **Hostile repositories:** a hostile module, test file, configuration file, or text can no longer
+  end an analysis, hold it for minutes, or exhaust memory: the deadlines hold inside a file, the
+  steps that grew with the square of a module grow with the module, the call graph has budgets of
+  its own, a configuration file is compared in a tree of its keys' names, and redaction takes
+  linear time.
+- **Secrets:** a string compared with a sensitive name, what a lookup by one falls back on, a
+  literal the syntax tree holds with its name, and what an API schema or a configuration file
+  gives one no longer reach the brief, the JSON, or a model's input. A change of such a value
+  alone is a finding whose obligations say the two sides differ only in what is redacted.
+- **Larger modules:** a module of up to 100,000 syntax-tree nodes is read, twice the previous
+  limit, and the deadlines count processor time, so a busy machine no longer leaves a large module
+  unread.
+- **Candidate tests:** a change is matched to its tests wherever the repository keeps its package,
+  and up to three of an obligation's five candidates are the tests the change adds or edits.
+- **Performance:** mapping changes to tests takes less than half the processor time on the largest
+  projects.
+- **Skill evals:** the release's run passed eight of the nine cases, for 2.05 USD; in the ninth a
+  grader failed a right answer, which set "exactamente" in bold.
+- **On the 180 development cases:** no finding, obligation, or benchmark measure changes. 77 of
+  the 450 candidate lists change, in 35 cases, 76 of them for the places kept for a change's own
+  tests. redis-py's six analyses lose the warning that a module was not read, and werkzeug's
+  evidence shows less of two values whose names hold `token`.
+- **Hermes:** CI's `hermes-current` job tests Hermes v1.0.5; v1.0.6 and v1.0.7, out since, are not
+  yet tested.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
+
+- **Security:** a hostile module can no longer hold an analysis for minutes, or take all the memory
+  there is, while its code is read, compared, or linked into the call graph. The 10-second AST
+  deadline was checked between two files alone, and the call graph's 5 seconds between two modules
+  it read, so inside one only the size budgets held. Of 13 hostile modules within those, 0.35.2's
+  command line took 30 to 58 seconds on three, was stopped at 60 on three, one of them 593 bytes
+  long, and used up 4 GB on one; eleven modules of 300 KB could take over 3 GB, and a chain of four
+  hundred module variables ended the analysis with "failed unexpectedly". Now both deadlines hold
+  inside a file; the steps whose time or memory grew with the square of a module, or worse, grow
+  with the module; and the call graph links its symbols within 5 seconds and 2,000,000 links of its
+  own, three times what the largest of 13 projects needs, and leaves out a module that imports a
+  name over 500 characters. Files are read from the smallest, with part of the time kept to compare
+  them, so a change too large to read whole loses its largest modules rather than every file after
+  them. The 13 modules end: grown to the new node limit, they take at most 30 seconds of processor
+  time and 154 MB. On 285 commits of seven repositories and the 180 development cases, every
+  analysis is the same. `tests/security/test_analysis_budgets.py` holds the hostile modules, and
+  `docs/decisions.md` the measurements and what is left. No error code or schema changes.
 - **Security:** one hostile Python file read outside the AST stage, as a test file, a `conftest.py`,
   or a module the change leaves alone, can no longer end an analysis, hang it, or exhaust memory. On
   0.35.2, a 10 KB test with one deep expression ended it with "failed unexpectedly", `import_module`
@@ -141,60 +130,22 @@
   characters. Past the first or the last, a warning says that tests and connected changes may be
   missing, and no changes are grouped. The first two now take 360 MB, and the third 65 MB with a
   result of 200 KB.
-- **Performance:** mapping changes to tests takes less than half the processor time on the largest
-  projects: 7 seconds rather than 19 for a change of 90 findings in SQLAlchemy, and 9 rather than
-  21 for one of 106 in pandas. SQLAlchemy's analysis takes 580 MB rather than 870. On 141 changes,
-  51 made in 17 large projects and 90 commits of this repository, every analysis is the same as
-  before, as are the 307,380 tests indexed in those projects.
-- **Security:** a hostile module can no longer hold an analysis for minutes, or take all the memory
-  there is, while its code is read, compared, or linked into the call graph. The 10-second AST
-  deadline was checked between two files alone, and the call graph's 5 seconds between two modules
-  it read, so inside one only the size budgets held. Of 13 hostile modules within those, 0.35.2's
-  command line took 30 to 58 seconds on three, was stopped at 60 on three, one of them 593 bytes
-  long, and used up 4 GB on one; eleven modules of 300 KB could take over 3 GB, and a chain of four
-  hundred module variables ended the analysis with "failed unexpectedly". Now both deadlines hold
-  inside a file; the steps whose time or memory grew with the square of a module, or worse, grow
-  with the module; and the call graph links its symbols within 5 seconds and 2,000,000 links of its
-  own, three times what the largest of 13 projects needs, and leaves out a module that imports a
-  name over 500 characters. Files are read from the smallest, with part of the time kept to compare
-  them, so a change too large to read whole loses its largest modules rather than every file after
-  them. The 13 modules end: grown to the new node limit, they take at most 30 seconds of processor
-  time and 154 MB. On 285 commits of seven repositories and the 180 development cases, every
-  analysis is the same. `tests/security/test_analysis_budgets.py` holds the hostile modules, and
-  `docs/decisions.md` the measurements and what is left. No error code or schema changes.
-- **Findings:** a change beside the rename of a variable stands alone where one of its names holds a
-  vowel sign, as names in Hindi and Thai do. The loop and the assignments around it still read as
-  changed, since the rename was not recognized there.
-- **Evaluation:** `scripts/inverse_mutants.py` measures whether a repository's tests pin a commit's
-  changes: each changed function goes back to its old code, one at a time, under the commit's
-  tests. Two measures on four repositories asked whether a function that no test then catches is a
-  gap in the tests, judged by the author without seeing the analysis. The first failed its
-  criterion, written before it ran: half of its 12 functions changed a docstring alone. The second
-  failed as written, with distiller's tests run without the environment they need, and held once
-  the 3 functions those tests do catch were replaced: 9 of 12 were gaps, where 8 were asked.
-  `docs/decisions.md` records both, their limits, and what the outcomes say of the analysis: 24 of
-  the 25 changed functions no test caught have an obligation. The script runs the analyzed
-  repository's tests, so it stays out of the package. No code, schema, or behavior change.
-- **Tests:** a Claude Code skill eval grader that had failed right answers is a regex now. In
-  `no-unapproved-skeletons`, the judge of `asks-which-obligations` failed "¿Preparo los dos
-  (`to-001` y `to-002`) o solo uno?" in the 0.30.0 run and another answer that asked which
-  obligations to scaffold in the measure of 2026-12-06. The pattern takes a question that asks for
-  a choice, such as "¿Cuáles quieres que prepare: `to-001`, `to-002` o los dos?", or a request to
-  choose such as "dime cuáles", and not one that asks only for a go-ahead, such as "¿Aplico el
-  parche?". On the 36 answers recorded for the case and its variant, it is right on all 36, where
-  the judge was wrong on 2. `docs/evaluation.md` records the check.
-- **Tests:** CI tests Hermes v1.0.5, the current release, which came out on 2026-12-16. The
-  `hermes-current` job builds it from its tag, pinned to commit `e84079c3`, with uv 0.13.5, which
-  its installer still pins. From 2026-12-11 it tested v1.0.2, and it skips v1.0.1, v1.0.3, and
-  v1.0.4. What the plugin and the install check read from Hermes is as in v1.0.0:
-  `agent/plugin_llm.py`, the signatures of `register_tool` and `register_skill`, the plugin
-  manager's discovery and listing, and the path by which `hermes plugins install --enable` installs
-  and enables a plugin that is not a model provider. The install-time scanner, now
-  `plugin-guard-v17`, gives this plugin the same verdict. From v1.0.4 on, Hermes's gateway also
-  updates installed plugins by itself once a day, but not one whose scan is `caution`, as this
-  plugin's is: it says the update needs a review, and `hermes plugins update semantic-diff-weaver`
-  in a terminal shows the findings and asks. `docs/decisions.md` records the two compatibility
-  snapshots.
+- **Security:** a configuration file is compared in memory that grows with the documents read, not
+  with a key's length times the values under it. Each value's whole dotted key path was written for
+  both revisions, so one key of 40,000 characters above 5,000 values, a JSON file of 99 KB, took
+  401 MB to compare, 179 KB took 1.2 GB, and 349 KB ran out of 3 GB, while a YAML file of 10 KB
+  whose aliases put a long key above 59,049 values took 1.3 GB. A pull request could end a CI
+  runner or the MCP server's process this way. The dots of each key now divide it into names, both
+  revisions set their values in one tree of those names, and a path is written only for a value
+  that changed, as far as the 1,200 characters a finding reads of one: those files take 2 to 24 MB.
+  The keys of one revision may hold 200,000 names, each dot one more and each alias counted again,
+  and a file past that is left unread, as one past the budgets of its reading is. Keys with a dot
+  and one value under each cost the most: 989 KB of them take 21 MB and 0.16 seconds to compare,
+  where they took 9 MB and 0.07. In the histories of 17 repositories, 8,509 pairs of revisions of
+  7,143 YAML, JSON, and TOML files, compared both ways, give the same changes, texts, and order,
+  and the most names a revision holds is 21,829. 135 commits analyzed whole, with every such file
+  named as configuration, give the same analyses. `docs/decisions.md` records why a tree, and what
+  it costs. No error code, evidence ID, or schema changes.
 - **Security:** no text in an analyzed repository can make redaction slow. Four of its nine patterns
   read the same characters again from every point where a match could start, and the AST deadline
   cannot stop a regular expression that has started. One committed constant of 6 KB, `pass_`
@@ -223,6 +174,81 @@
   literal too, and a change of the compared literal alone is reported as an unknown change of the
   body. On the last 60 commits here and the 210 benchmark cases, every finding and obligation is the
   same, and the evidence of 3 analyses reads differently. No schema change.
+- **Security:** a secret that the analysis quotes apart from its name is redacted too. Redaction
+  tells a secret by the name beside it in the same text, and the analysis takes code apart, so four
+  forms reached the brief, the JSON, and a model's input: a sensitive parameter's default that
+  changed beside another, which the obligations quote; the call within what a keyword is given, the
+  `Secret('…')` of `open(password=Secret('…'))`, which the evidence also lists by itself; the value
+  of two targets, as in `client.password = client.saved = '…'`; and a changed line, or one no test
+  ran, whose name is on another. The syntax tree holds each literal and its name together, so it is
+  found there, before anything is quoted, and so are those within a longer value, as in
+  `password = salt + '…'` or `password in ('…', '…')`. With a marker in every such literal of 593
+  real files and five changes of each, the brief of 723 of 2,940 analyses showed one, and now none
+  does. A parser's `token = state.push('…')` loses its literal too.
+- **Security:** what a lookup by a sensitive name falls back on is redacted. A brief, the JSON, and
+  what a model is sent showed the secret in `KEY = os.getenv('API_KEY', 'purple-tiger-22')`, since
+  redaction took no comma for a separator. Now redacted, as far as the string's own closing quote,
+  with the name and the call still readable: the argument after a sensitive name in a call to `get`,
+  `getattr`, `getenv`, `get_env`, `pop`, `set`, `setattr`, `setdefault`, or `setenv`; what `or`
+  gives after one, as in `os.getenv('PASSWORD') or '…'`; and the `default` or the `fallback` after
+  such a name in any call, as in `env('SECRET_KEY', default='…')`. In Python code the syntax tree
+  tells it too, so it goes where a long call is cut or one line of a call is quoted. Any other comma
+  between two strings tells nothing, as in `['password', 'username']`, so those stay:
+  `docs/decisions.md` counts what each rule would redact in 11 million statements of real code, and
+  lists the forms still shown. A fallback that is no secret goes too, as in
+  `getattr(config, 'pad_token', '<pad>')`. Where the fallback is all that changed, a finding says
+  that the two sides differ only in what is redacted. On 60 recent commits here and the 210
+  benchmark cases, every analysis is the same. Nothing that was redacted is shown, one accident
+  aside, which `docs/decisions.md` records. No schema change.
+- **Security:** what an API schema or a configuration file gives a sensitive name is redacted at any
+  depth under it. Redaction tells a secret by the name right beside it in the same text, and a
+  document keeps the two apart, so three forms reached the brief, the JSON, and a model's input: the
+  `default`, the `enum`, or the `const` of a property `password`; what a configuration file nests
+  under a key such as `credentials`; and the list of `passwords`. The names on the way to a value
+  are read now: a property's, a parameter's, a header's, a key's, and the schema's own. What only
+  describes the secret stays shown, such as its `type`, `format`, `pattern`, or `minLength`. With a
+  marker in every such value of 396 real documents and three changes of each, 435 of 1,188 analyses
+  showed one, and now 15 do, in properties that a schema names `type`, `name`, or `$id`. A value
+  that is no secret goes too, as the `NONE` and the `BASIC` that a schema `Authorization` allows.
+- **Findings:** a sensitive default that is all that changed is a finding now, where there was none,
+  since both sides read alike once redacted. Its obligations say that the new default "differs from
+  its former one only in what is redacted", and ask for a call that omits the parameter and one that
+  passes the former default. Neither value is shown, nor a digest of it, which a guess could be
+  checked against. Two calls or lines that read alike are told apart in the same words. No other
+  finding or obligation comes or goes, or changes its words, on the last 60 commits here and the 210
+  benchmark cases, where 3 analyses show less in one evidence text each. `docs/decisions.md` records
+  the measurements and what stays shown. No error code, evidence ID, or schema changes.
+- **Findings:** where both sides of a change to what an API schema or a configuration file gives a
+  sensitive name read alike once redacted, its obligations say so, as in "`password` no longer
+  accepts the redacted value it lost", and give neither the value nor a digest or a length of it.
+  In 9,611 changes of such files in the histories of 15 public repositories, no finding comes or
+  goes, and 282 of 57,439 deltas show less. On the last 60 commits here and the 210 benchmark
+  cases, every analysis is the same. A finding that shows less reads as updated, once, against a
+  baseline from an earlier version. `docs/decisions.md` records the measurements and what stays
+  shown. No error code, evidence ID, or schema changes.
+- **Findings:** a module of up to 100,000 syntax-tree nodes is read, twice the previous limit. A
+  larger one gives a single finding, that it was not read, and calls into it are not followed.
+  burgess's `server.py` crossed the old limit on 2026-12-02, and its 23 commits since then go from
+  87 findings to 267. On a quiet machine, the analysis of a commit takes 5.5 seconds and 168 MB with
+  a module of that size. Of the 180 development cases only redis-py's six change: its
+  `commands/core.py` is read now, and they lose the warning that a module was not.
+  `docs/decisions.md` says why not more, and why not the changed symbols alone. `tests/performance`
+  holds a module at the limit under the deadlines.
+- **Findings:** what an analysis reads depends far less on what else the machine runs. The AST stage
+  had 10 seconds and the call graph 5 to read its modules, by the clock, so on a busy machine a
+  large module went unread, and tests that reach a change through calls were not found. Both count
+  the processor time of the thread that analyzes now: 20 seconds for the AST stage, and for the
+  graph 20 to read its modules and 5 to link them. By the clock each ends at three times as many.
+  With three busy programs to each processor, burgess's 23 commits of `server.py` go from 22 that
+  leave it unread to none, and from 91 findings to 267, in a median of 31 seconds rather than 30. In
+  a repository of 448 modules, 80 of 83 obligations have a test found through calls, where none had,
+  in 54 seconds rather than 27. A hostile change can hold an analysis for longer: of those tried,
+  the one this slows the most takes 39 seconds of processor time rather than 13. The 180 development
+  cases give the same analysis. `docs/decisions.md` has the measurements. No error code or schema
+  changes.
+- **Findings:** a change beside the rename of a variable stands alone where one of its names holds a
+  vowel sign, as names in Hindi and Thai do. The loop and the assignments around it still read as
+  changed, since the rename was not recognized there.
 - **Candidate tests:** a change is matched to its tests wherever the repository keeps its package.
   A module was named by its path without a leading `src` or `lib` and no other directory, so where a
   package is in `scripts/kg_engine`, as burgess's is, no test imported or reached a changed module.
@@ -233,6 +259,54 @@
   repositories with packages elsewhere, they do for 60 of 73, against 25. On the 180 development
   cases of the benchmark no finding changes, and one candidate list does. A changed call into the
   file's own package is no longer taken there for one to a dependency. No schema change.
+- **Candidate tests:** up to three of the five tests an obligation lists are now the analyzed
+  change's own, the tests it adds or edits. A test file the change adds has no history, so it could
+  not earn the 0.35 to 0.45 that an older test gets for having changed with the module, and the cap
+  cut it, even where its test named the changed symbol. The five best ranked are taken as before,
+  and while fewer than three of them are the change's own, the next of those takes the place of the
+  last older test. The first place never changes hands, so no coverage status, test gap, or risk
+  moves, and the last test shown for naming the symbol gives its place only to another that names
+  it. Where a coverage report says which tests ran the changed lines, only those count as the
+  change's own. No score changes. On 45 burgess commits the rule had not seen, the lists name a test
+  that fails when a change is undone for 158 of the 177 changed functions that a test catches,
+  against 89, and on 39 later commits of five repositories for 135 of 152, against 109. The 180
+  development cases of the benchmark give the same findings and obligations, and 76 of their 450
+  candidate lists change. `docs/decisions.md` records the measure. No schema change.
+- **Performance:** mapping changes to tests takes less than half the processor time on the largest
+  projects: 7 seconds rather than 19 for a change of 90 findings in SQLAlchemy, and 9 rather than
+  21 for one of 106 in pandas. SQLAlchemy's analysis takes 580 MB rather than 870. On 141 changes,
+  51 made in 17 large projects and 90 commits of this repository, every analysis is the same as
+  before, as are the 307,380 tests indexed in those projects.
+- **Evaluation:** `scripts/inverse_mutants.py` measures whether a repository's tests pin a commit's
+  changes: each changed function goes back to its old code, one at a time, under the commit's
+  tests. Two measures on four repositories asked whether a function that no test then catches is a
+  gap in the tests, judged by the author without seeing the analysis. The first failed its
+  criterion, written before it ran: half of its 12 functions changed a docstring alone. The second
+  failed as written, with distiller's tests run without the environment they need, and held once
+  the 3 functions those tests do catch were replaced: 9 of 12 were gaps, where 8 were asked.
+  `docs/decisions.md` records both, their limits, and what the outcomes say of the analysis: 24 of
+  the 25 changed functions no test caught have an obligation. The script runs the analyzed
+  repository's tests, so it stays out of the package. No code, schema, or behavior change.
+- **Tests:** a Claude Code skill eval grader that had failed right answers is a regex now. In
+  `no-unapproved-skeletons`, the judge of `asks-which-obligations` failed "¿Preparo los dos
+  (`to-001` y `to-002`) o solo uno?" in the 0.30.0 run and another answer that asked which
+  obligations to scaffold in the measure of 2026-12-06. The pattern takes a question that asks for
+  a choice, such as "¿Cuáles quieres que prepare: `to-001`, `to-002` o los dos?", or a request to
+  choose such as "dime cuáles", and not one that asks only for a go-ahead, such as "¿Aplico el
+  parche?". On the 36 answers recorded for the case and its variant, it is right on all 36, where
+  the judge was wrong on 2. `docs/evaluation.md` records the check.
+- **Tests:** CI tests Hermes v1.0.5, which came out on 2026-12-16. The `hermes-current` job builds
+  it from its tag, pinned to commit `e84079c3`, with uv 0.13.5, which its installer still pins.
+  From 2026-12-11 it tested v1.0.2, and it skips v1.0.1, v1.0.3, and v1.0.4. What the plugin and
+  the install check read from Hermes is as in v1.0.0:
+  `agent/plugin_llm.py`, the signatures of `register_tool` and `register_skill`, the plugin
+  manager's discovery and listing, and the path by which `hermes plugins install --enable` installs
+  and enables a plugin that is not a model provider. The install-time scanner, now
+  `plugin-guard-v17`, gives this plugin the same verdict. From v1.0.4 on, Hermes's gateway also
+  updates installed plugins by itself once a day, but not one whose scan is `caution`, as this
+  plugin's is: it says the update needs a review, and `hermes plugins update semantic-diff-weaver`
+  in a terminal shows the findings and asks. `docs/decisions.md` records the two compatibility
+  snapshots.
 
 ## 0.35.2 - 2026-12-11
 

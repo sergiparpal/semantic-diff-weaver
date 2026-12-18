@@ -1,5 +1,6 @@
 """Redaction searches text the analyzed repository wrote: no such text makes it slow or takes much
-memory, and none shows what the patterns through 0.35.2 redacted."""
+memory, and none shows what the patterns through 0.35.2 redacted, nor what the others redact where
+names in camel case are not read."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from semantic_diff_weaver import path_policy
 from semantic_diff_weaver.path_policy import (
     BEARER_VALUE,
     PRIVATE_KEY,
@@ -39,6 +41,7 @@ BLANKS = " " * LENGTH
 EYJ = "eyJ-" * (LENGTH // 4)
 COMPARED = "password == " * (LENGTH // 12)
 UNION = " | a" * (LENGTH // 4)
+HUMPS = "aB" * (LENGTH // 2)
 # Each hostile text and what redaction makes of it: the text itself where it holds no secret, and
 # the secret gone where one follows what made the search slow.
 HOSTILE = {
@@ -204,6 +207,53 @@ HOSTILE = {
         "f('token'," * (LENGTH // 20) + "a=1," * (LENGTH // 8) + "default='hunter2')",
         "f('token'," * (LENGTH // 20) + "a=1," * (LENGTH // 8) + "default=[REDACTED])",
     ),
+    "a name of many words in camel case": (HUMPS, HUMPS),
+    "a sensitive word that another follows, over and over": (
+        "aToken" * (LENGTH // 6),
+        "aToken" * (LENGTH // 6),
+    ),
+    # The last capital of a run starts the word that a small letter follows.
+    "a secret after a long name in camel case": (
+        f"{HUMPS}Token = 'hunter2'",
+        f"{HUMPS}Token = [REDACTED]",
+    ),
+    "a secret after a run of capitals": (
+        "A" * LENGTH + "Token=a",
+        "A" * LENGTH + "Token=[REDACTED]",
+    ),
+    "a label in camel case and its value, over and over": (
+        "aToken=a " * (LENGTH // 9),
+        "aToken=[REDACTED] " * (LENGTH // 9),
+    ),
+    "a label in camel case within the value of another, over and over": (
+        "aPassword=(" * (LENGTH // 11),
+        "aPassword=[REDACTED]",
+    ),
+    "labels of both kinds within each other's values, over and over": (
+        "password=(aToken=(" * (LENGTH // 18),
+        "password=[REDACTED]",
+    ),
+    "a call of many names in camel case": (
+        "f(" + "'aToken'," * (LENGTH // 9),
+        "f(" + "'aToken'," * (LENGTH // 9),
+    ),
+    "a lookup of a long name in camel case": (
+        f"get('{HUMPS}Token', 'hunter2')",
+        f"get('{HUMPS}Token', [REDACTED])",
+    ),
+    "a lookup in camel case and what it gives, over and over": (
+        "get('aToken','a')" * (LENGTH // 17),
+        "get('aToken',[REDACTED])" * (LENGTH // 17),
+    ),
+    # Each kind of label reads its own values, so a line can be read once for each.
+    "bare quotes after labels in camel case, each closing the last one's string": (
+        "aPassword = ' " * (LENGTH // 28 * 2),
+        "aPassword = [REDACTED] " * (LENGTH // 28),
+    ),
+    "lines of labels of both kinds and bare quotes": (
+        "password = ' aToken: \" x\n" * (LENGTH // 25),
+        "password = [REDACTED]\n" * (LENGTH // 25),
+    ),
 }
 
 
@@ -325,11 +375,13 @@ def _uris() -> Iterator[str]:
         yield f" {scheme}://{rest}"
 
 
-def _statements() -> Iterator[str]:
+def _statements(
+    names: tuple[str, ...] = ("password", "self.api_key", "token_type", "user_token_id"),
+) -> Iterator[str]:
     """Code that gives a sensitive name a value or compares it with one, every string in it closed.
     No word but a name is there twice, so one that is shown again is told from one that always was.
     """
-    names = ("password", "self.api_key", "token_type", "user_token_id", "Authorization")
+    names = (*names, "Authorization")
     places = (
         *("NAME = VALUE", "NAME=VALUE", "NAME == VALUE", "NAME==VALUE", "NAME != VALUE"),
         *("(NAME := VALUE)", "NAME: str = VALUE", "NAME: k1=VALUE", "NAME: k1[k2] | None=VALUE"),
@@ -355,30 +407,46 @@ def _statements() -> Iterator[str]:
         yield place.replace("NAME", name).replace("VALUE", value) + rest
 
 
-def _pieces() -> Iterator[str]:
+def _statements_in_camel_case() -> Iterator[str]:
+    return _statements(("dbPassword", "self.refreshToken", "DBPassword", "tokenUrl"))
+
+
+KEY = "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----"
+PIECES = (
+    *("password", "token", "api_key", "authorization", "private_key", "token_type"),
+    *(" = ", ": ", " == ", " != ", " := ", "'] = ", "') == ", '": ', "=", "+", " + "),
+    *("'", '"', "'''", '"""', "\\'", "\\", "b'", " ", "\n", ",", "}", "]", "(", "{", "|"),
+    *(KEY, "bearer ", "str"),
+    *("get(", "getattr(k, ", "', '", '", "', "', default='"),
+    *("') or '", "', '') or \"", "') in "),
+    *("ghp_" + "a1" * 10, "sk-" + "b2" * 10, ".".join(("eyJ" + "c3" * 5, "d4" * 5, "e5" * 5))),
+    "x://u:p@h",
+)
+# Names in camel case, those whose last word is sensitive and those whose is not, and the words
+# and capitals they are made of.
+CAMEL_CASE = (
+    *("dbPassword", "DBPassword", "refreshToken", "xApiKey", "aCredentials", "tokenUrl"),
+    *("refreshTokens", "tokenType", "Token", "Password", "db", "DB", "A", "9"),
+)
+
+
+def _pieces(pieces: tuple[str, ...] = PIECES, seed: int = 20261216) -> Iterator[str]:
     """Texts of any pieces at all, with quotes that have no pair and private keys cut short."""
     # What the plainer patterns hid in each of these, only reading a value as they did finds.
     yield "k1['password'] = 'token=b' + k2 + 'v1'"
     yield "k1['password'] = 'k2 token = ' v1 v2'"
     yield "token=k1_token = 'k2 pass=' v1 v2'"
-    rng = random.Random(20261216)  # noqa: S311
-    key = "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----"
-    pieces = (
-        *("password", "token", "api_key", "authorization", "private_key", "token_type"),
-        *(" = ", ": ", " == ", " != ", " := ", "'] = ", "') == ", '": ', "=", "+", " + "),
-        *("'", '"', "'''", '"""', "\\'", "\\", "b'", " ", "\n", ",", "}", "]", "(", "{", "|"),
-        *(key, "bearer ", "str"),
-        *("get(", "getattr(k, ", "', '", '", "', "', default='"),
-        *("') or '", "', '') or \"", "') in "),
-        *("ghp_" + "a1" * 10, "sk-" + "b2" * 10, ".".join(("eyJ" + "c3" * 5, "d4" * 5, "e5" * 5))),
-        "x://u:p@h",
-    )
+    rng = random.Random(seed)  # noqa: S311
     for _ in range(30_000):
         chosen = [
             f"w{index}" if rng.random() < 0.25 else rng.choice(pieces)
             for index in range(rng.randint(2, 14))
         ]
-        yield "".join(chosen) + (key[:33] if rng.random() < 0.05 else "")
+        yield "".join(chosen) + (KEY[:33] if rng.random() < 0.05 else "")
+
+
+def _pieces_in_camel_case() -> Iterator[str]:
+    return _pieces((*PIECES, *CAMEL_CASE), seed=20261218)
 
 
 def _credentials() -> Iterator[str]:
@@ -457,4 +525,31 @@ def test_redaction_shows_nothing_the_plainer_patterns_hid(
         shown_again = _shown(redact_text(text, max_chars=sys.maxsize)) - _shown(plainly)
         assert not shown_again, text[:200]
         changed += text != plainly
+    assert changed >= at_least
+
+
+@pytest.mark.parametrize(
+    ("texts", "at_least"),
+    [(_labels, 50), (_statements_in_camel_case, 5_000), (_pieces_in_camel_case, 500)],
+    ids=["labels", "statements", "pieces"],
+)
+def test_names_in_camel_case_only_add_to_what_is_redacted(
+    monkeypatch: pytest.MonkeyPatch, texts: Callable[[], Iterator[str]], at_least: int
+) -> None:
+    """Their labels and lookups are searched for apart from the others, and what they find is
+    added to what the others do. Searched for together, a value read from one could take the
+    place of another's, as that of `dbToken = f(password='a b` would of the password's."""
+    given = [(text, redact_text(text, max_chars=sys.maxsize)) for text in texts()]
+    monkeypatch.setattr(path_policy, "SENSITIVE_LABELS", (path_policy.SENSITIVE_LABEL,))
+    monkeypatch.setattr(path_policy, "SENSITIVE_LOOKUPS", (path_policy.SENSITIVE_LOOKUP,))
+    redact_text.cache_clear()
+    changed = 0
+    try:
+        for text, redacted in given:
+            without = redact_text(text, max_chars=sys.maxsize)
+            shown_again = _shown(redacted) - _shown(without)
+            assert not shown_again, text[:200]
+            changed += redacted != without
+    finally:
+        redact_text.cache_clear()
     assert changed >= at_least

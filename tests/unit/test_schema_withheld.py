@@ -46,6 +46,11 @@ def _json(value: Any) -> str:
         "spring.mail.password",
         "secrets.cookie",
         "password.x-example",
+        # In camel case, where the last word of a name is sensitive, and its plural.
+        "request body application/json: dbPassword default",
+        "spring.datasource.adminPassword",
+        "DBPassword",
+        "response 200: refreshTokens[] default",
     ],
 )
 def test_a_string_is_withheld_for_any_sensitive_name_on_the_way(location: str) -> None:
@@ -71,6 +76,11 @@ def test_a_string_is_withheld_for_any_sensitive_name_on_the_way(location: str) -
         # One word of these is in another, which is no name of a secret.
         "tokenizer.model",
         "authorizer.value",
+        # In camel case another word follows the sensitive one, and the name holds no secret.
+        "securitySchemes.oauth.flows.authorizationCode.tokenUrl",
+        "authorizationUrl",
+        "parameter query StemmerTokenFilterLanguage default",
+        "bearerTokenSendingMethods",
     ],
 )
 def test_a_string_no_sensitive_name_is_given_is_shown(location: str) -> None:
@@ -133,10 +143,12 @@ def test_what_describes_a_secret_is_shown_beside_what_is_withheld() -> None:
         ("password enum", [8412, 9023], f'["{MARK}", "{MARK}"]'),
         ("credentials.value", 8412, MARK),
         ("client_secret.default", 84.12, MARK),
+        ("adminPassword default", 8412, MARK),
         # Under another name it says something about it.
         ("password minLength", 12, "12"),
         ("credentials.port", 5432, "5432"),
         ("token_limit default", 4096, "4096"),
+        ("dbPassword.maxLength", 64, "64"),
         # The number a plural is given is how many, and those of its list are the secrets.
         ("max_tokens default", 4096, "4096"),
         ("max_tokens enum", [1024, 4096], "[1024, 4096]"),

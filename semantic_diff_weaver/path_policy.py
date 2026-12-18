@@ -7,6 +7,7 @@ import os
 import re
 from collections.abc import Iterable, Sequence
 from functools import lru_cache
+from itertools import groupby
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Protocol
 
@@ -92,19 +93,21 @@ WINDOWS_RESERVED = {
 # where no deadline can stop it. A possessive quantifier would be shorter, but before Python 3.11.5
 # one over a group, as the label's below, matches what it should not.
 #
-# The words that make a label a secret's, each whole between the label's `_` and `-`.
-SENSITIVE_WORD = r"""(?:
-            api[_-]?key
-            | access[_-]?token
-            | auth(?:entication|orization)?[_-]?token
-            | authorization
-            | client[_-]?secret
-            | credential(?:s)?
-            | pass(?:word|wd)?
-            | private[_-]?key
-            | secret
-            | token
-        )"""
+# The words that make a label a secret's, each whole between the label's `_` and `-`. Each starts
+# with a plain letter, which no quantifier follows, so a capital can tell which words it starts.
+SENSITIVE_WORDS = (
+    "api[_-]?key",
+    "access[_-]?token",
+    "auth(?:entication|orization)?[_-]?token",
+    "authorization",
+    "client[_-]?secret",
+    "credential(?:s)?",
+    "pass(?:word|wd)?",
+    "private[_-]?key",
+    "secret",
+    "token",
+)
+SENSITIVE_WORD = f"(?:{'|'.join(SENSITIVE_WORDS)})"
 # A quote of either kind and what a string holds after it in its line, past escaped quotes and those
 # of the other kind.
 SINGLE = r"'[^'\\\r\n]*(?:\\.[^'\\\r\n]*)*"
@@ -132,23 +135,54 @@ ANNOTATION = r"[\w.]*(?:\[[^\[\]\r\n]*(?:\[[^\[\]\r\n]*\][^\[\]\r\n]*){0,9}\])?"
 LABEL = rf"""(?<![A-Za-z0-9])
             {SENSITIVE_WORD}
             (?:[_-](?!{SENSITIVE_WORD}(?![A-Za-z0-9]))[A-Za-z0-9]+)*"""
+# A label in camel case is one whose last word is sensitive, as in `dbPassword` or `refreshToken`. A
+# word starts at a capital after a small letter or a digit, or at the last capital of a run that a
+# small letter follows, as `Password` does in `DBPassword`. Where another word follows the sensitive
+# one, the name says something of a secret and holds none, as `tokenUrl`, `authorizationMethods`,
+# and `StemmerTokenFilterLanguage` do.
+#
+# A match starts with the capital it takes, and what that capital is tells which words can follow
+# it. `re` looks quickly for where a pattern's first character is, and tries one that starts by
+# looking back at every position of the text, which made this the costliest of the labels.
+_AFTER_CAPITAL = "|".join(
+    rf"(?<={first.upper()})(?:{'|'.join(word[1:] for word in words)})"
+    for first, words in groupby(SENSITIVE_WORDS, key=lambda word: word[0])
+)
+_CAPITALS = "".join(sorted({word[0].upper() for word in SENSITIVE_WORDS}))
+CAMEL_LABEL = rf"""(?-i:[{_CAPITALS}](?:(?<=[a-z0-9].)|(?<=[A-Z].)(?=[a-z])))
+            (?:{_AFTER_CAPITAL})
+            (?![A-Za-z0-9])"""
+# One such word, wherever it is.
+CAMEL_CASE_WORD = re.compile(rf"(?ix){CAMEL_LABEL}")
 # The end of one that can tell a secret: `token_type` names a kind of token and tells none.
 NO_KIND = r"(?<![_-]type)(?<!type_hint)"
-# A label as far as where its value starts: after a `:` or a `=` that is no part of an operator,
-# whatever the value is, and after `==`, `!=` or `:=`, or the bracket of a label that is a key,
-# `config['password'] =`, where the value is a string with a letter or a digit in it. So `token == 0`,
-# `token == expected`, `token == ')'` and `token_type == 'bearer'` stay as they are.
-SENSITIVE_LABEL = re.compile(
-    rf"""(?ix)
-    {LABEL}
-    (?:
-        (?P<assigned>[\"']?\s*[:=](?!=+(?:\s|\Z))\s*)(?=[^\s,}}\]])
-        | {NO_KIND}
-        (?:[\"'][\])]\s*=(?!=) | (?:[\"'][\])])?\s*[!:=]=+)
-        \s*(?={WORD_IN_STRING})
+
+
+def _labeled(label: str) -> re.Pattern[str]:
+    """A label as far as where its value starts: after a `:` or a `=` that is no part of an
+    operator, whatever the value is, and after `==`, `!=` or `:=`, or the bracket of a label that is
+    a key, `config['password'] =`, where the value is a string with a letter or a digit in it. So
+    `token == 0`, `token == expected`, `token == ')'` and `token_type == 'bearer'` stay as they
+    are."""
+    return re.compile(
+        rf"""(?ix)
+        {label}
+        (?:
+            (?P<assigned>[\"']?\s*[:=](?!=+(?:\s|\Z))\s*)(?=[^\s,}}\]])
+            | {NO_KIND}
+            (?:[\"'][\])]\s*=(?!=) | (?:[\"'][\])])?\s*[!:=]=+)
+            \s*(?={WORD_IN_STRING})
+        )
+        """
     )
-    """
-)
+
+
+SENSITIVE_LABEL = _labeled(LABEL)
+# Those in camel case are found apart, so the others are read as they were before these were known:
+# a value read for one of these, which can hold a label of the other kind, leaves that label's own
+# value to be read as well.
+CAMEL_CASE_LABEL = _labeled(CAMEL_LABEL)
+SENSITIVE_LABELS = (SENSITIVE_LABEL, CAMEL_CASE_LABEL)
 # What a label's value is, each alternative read where those before it are not found:
 # - the string that follows an annotation, or another target, with it: `str | None = 'a b'`;
 # - a string;
@@ -195,32 +229,43 @@ ARGUMENTS = rf"""[^()\[\]{{}}\"'\\]*
                 (?:{IN_LINE} | \([^()]*\) | \[[^\[\]]*\] | \{{[^{{}}]*\}})
                 [^()\[\]{{}}\"'\\]*
             ){{0,9}}"""
-SENSITIVE_NAME = rf"""[\"'][^\"'\\\r\n]*?{LABEL}{NO_KIND}[\"']"""
-# The value that a call falls back on, or sets, for a sensitive name, a string with a letter or a
-# digit in it:
-# - in a lookup, the argument after the name, or what `or` gives after the call:
-#   `getenv('PASSWORD', 'x')`, `getenv('PASSWORD') or 'x'`;
-# - in any call, the `default` or the `fallback` after the name: `env('SECRET_KEY', default='x')`.
-# Elsewhere a comma between two strings tells nothing, as in `['password', 'username']` or
-# `replace('token', 'x')`, and neither does an `or` before what is looked for, `or 'token' in names`.
-# Only the call's bracket is matched, so a lookup within the arguments of another is found as well.
-SENSITIVE_LOOKUP = re.compile(
-    rf"""(?ix)
-    \(
-    (?=
-        (?:
-            (?:{LOOKUP_BRACKET}){ARGUMENTS}{SENSITIVE_NAME}\s*
+
+
+def _looked_up(label: str) -> re.Pattern[str]:
+    """The value that a call falls back on, or sets, for a sensitive name, a string with a letter or
+    a digit in it:
+    - in a lookup, the argument after the name, or what `or` gives after the call:
+      `getenv('PASSWORD', 'x')`, `getenv('PASSWORD') or 'x'`;
+    - in any call, the `default` or the `fallback` after the name: `env('SECRET_KEY', default='x')`.
+    Elsewhere a comma between two strings tells nothing, as in `['password', 'username']` or
+    `replace('token', 'x')`, and neither does an `or` before what is looked for, `or 'token' in
+    names`. Only the call's bracket is matched, so a lookup within the arguments of another is found
+    as well."""
+    name = rf"""[\"'][^\"'\\\r\n]*?{label}{NO_KIND}[\"']"""
+    return re.compile(
+        rf"""(?ix)
+        \(
+        (?=
             (?:
-                ,
-                | (?:,[^()\"']*(?:''|\"\")?)?\)\s*or
-                (?!\s*[rubf]*{IN_LINE}\s+(?:not\s+)?in\b)
+                (?:{LOOKUP_BRACKET}){ARGUMENTS}{name}\s*
+                (?:
+                    ,
+                    | (?:,[^()\"']*(?:''|\"\")?)?\)\s*or
+                    (?!\s*[rubf]*{IN_LINE}\s+(?:not\s+)?in\b)
+                )
+                | {ARGUMENTS}(?<!=){name}\s*,(?:{ARGUMENTS},)?\s*(?:default|fallback)\s*=
             )
-            | {ARGUMENTS}(?<!=){SENSITIVE_NAME}\s*,(?:{ARGUMENTS},)?\s*(?:default|fallback)\s*=
+            \s*(?P<value>(?={WORD_IN_STRING})(?:{STRING} | [rubf]*[\"'][^\r\n]*))
         )
-        \s*(?P<value>(?={WORD_IN_STRING})(?:{STRING} | [rubf]*[\"'][^\r\n]*))
+        """
     )
-    """
-)
+
+
+SENSITIVE_LOOKUP = _looked_up(LABEL)
+# Apart too: one call can look up names of both kinds, and of all its arguments the search takes the
+# last name it can.
+CAMEL_CASE_LOOKUP = _looked_up(CAMEL_LABEL)
+SENSITIVE_LOOKUPS = (SENSITIVE_LOOKUP, CAMEL_CASE_LOOKUP)
 # The scheme is kept as well: it is read once, from the start of its run of characters, where a
 # letter has to start a word.
 CREDENTIAL_URI = re.compile(
@@ -518,29 +563,35 @@ def _redact_labeled(text: str) -> str:
     what it has read, so each takes time linear in the text.
 
     All are found before any is redacted: the value of `private_key` would take a key's first line,
-    and leave the others without what tells them to be a key's.
+    and leave the others without what tells them to be a key's. Labels in camel case, and lookups
+    by such names, are searched for apart, and add what they find to what the others do. They come
+    second, and are searched for only in a text that has a name of that kind, which most do not.
     """
     found = [key.span() for key in PRIVATE_KEY.finditer(text)]
-    found += [lookup.span("value") for lookup in SENSITIVE_LOOKUP.finditer(text)]
-    value_to = plain_to = opened_to = line = 0
-    for label in SENSITIVE_LABEL.finditer(text):
-        start = label.end()
-        if start >= value_to and (value := SENSITIVE_VALUE.match(text, start)):
-            value_to = value.end()
-            found.append(value.span())
-        if start >= opened_to and (opened := OPENED_BARE.match(text, start)):
-            # Where the label's line starts, looked for only past where the last one found did.
-            line = max(line, *(text.rfind(mark, line, label.start()) + 1 for mark in "\r\n"))
-            if end := _opened_to(text, line, label.start(), opened.start("quote"), opened.end()):
-                opened_to = end
-                found.append((opened.start(), end))
-        if (
-            label["assigned"]
-            and label.start() >= plain_to
-            and (value := PLAIN_VALUE.match(text, start))
-        ):
-            plain_to = value.end()
-            found.append(value.span())
+    kinds = 2 if CAMEL_CASE_WORD.search(text) else 1
+    for lookups in SENSITIVE_LOOKUPS[:kinds]:
+        found += [lookup.span("value") for lookup in lookups.finditer(text)]
+    for labels in SENSITIVE_LABELS[:kinds]:
+        value_to = plain_to = opened_to = line = 0
+        for label in labels.finditer(text):
+            start = label.end()
+            if start >= value_to and (value := SENSITIVE_VALUE.match(text, start)):
+                value_to = value.end()
+                found.append(value.span())
+            if start >= opened_to and (opened := OPENED_BARE.match(text, start)):
+                # Where the label's line starts, looked for only past where the last one found did.
+                line = max(line, *(text.rfind(mark, line, label.start()) + 1 for mark in "\r\n"))
+                quote_at = opened.start("quote")
+                if end := _opened_to(text, line, label.start(), quote_at, opened.end()):
+                    opened_to = end
+                    found.append((opened.start(), end))
+            if (
+                label["assigned"]
+                and label.start() >= plain_to
+                and (value := PLAIN_VALUE.match(text, start))
+            ):
+                plain_to = value.end()
+                found.append(value.span())
     parts: list[str] = []
     redacted_to = 0
     for start, end in sorted(found):
