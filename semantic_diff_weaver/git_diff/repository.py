@@ -25,6 +25,9 @@ class GitRepository:
     def __init__(self, root: Path, git: str) -> None:
         self.root = root
         self.git = git
+        # What listing a commit's files printed, by commit and output bound. One analysis lists its
+        # head commit in several stages, and a commit's files never change.
+        self._listings: dict[tuple[str, int], bytes] = {}
 
     @classmethod
     def open(cls, repo_path: str) -> GitRepository:
@@ -406,12 +409,18 @@ class GitRepository:
         self, commit: str, max_bytes: int = limits.MAX_GIT_OUTPUT_BYTES, *, strict: bool = False
     ) -> list[str]:
         """The commit's file paths. A path that is not valid UTF-8 or not a safe repository path
-        is left out, unless `strict` asks for an error when it is a Python file's."""
-        raw = self.run(
-            ["ls-tree", "-r", "-z", "--name-only", commit, "--"],
-            max_bytes=max_bytes,
-            binary=True,
-        )
+        is left out, unless `strict` asks for an error when it is a Python file's.
+
+        Git lists a commit named by its object ID once; each later call reads what it printed."""
+        raw = self._listings.get((commit, max_bytes))
+        if raw is None:
+            raw = self.run(
+                ["ls-tree", "-r", "-z", "--name-only", commit, "--"],
+                max_bytes=max_bytes,
+                binary=True,
+            )
+            if limits.COMMIT_RE.fullmatch(commit):
+                self._listings[(commit, max_bytes)] = raw
         result: list[str] = []
         for item in raw.split(b"\x00"):
             if not item:

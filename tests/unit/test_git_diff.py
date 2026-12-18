@@ -330,17 +330,46 @@ def test_blob_and_tree_edge_cases_are_bounded(tmp_path: Path, monkeypatch) -> No
 
 
 def test_a_strict_listing_refuses_a_python_path_it_cannot_read(tmp_path: Path, monkeypatch) -> None:
-    """Test selection follows imports through every Python file, so it cannot leave one out."""
-    repo = GitRepository(tmp_path, "git")
+    """Test selection follows imports through every Python file, so it cannot leave one out.
+    Each listing is another repository's, since a repository lists a commit once."""
     commit = "a" * 40
-    listing = b"../notes\x00good.py\x00\xff\x00"
-    monkeypatch.setattr(repo, "run", lambda *args, **kwargs: listing)
-    assert repo.list_files(commit, strict=True) == ["good.py"]
+
+    def listing(printed: bytes) -> GitRepository:
+        repo = GitRepository(tmp_path, "git")
+        monkeypatch.setattr(repo, "run", lambda *args, **kwargs: printed)
+        return repo
+
+    assert listing(b"../notes\x00good.py\x00\xff\x00").list_files(commit, strict=True) == [
+        "good.py"
+    ]
     for unreadable in (b"good.py\x00\xff.py\x00", b"../bad.py\x00"):
-        listing = unreadable
+        repo = listing(unreadable)
         assert repo.list_files(commit) == ([] if unreadable.startswith(b"..") else ["good.py"])
         with pytest.raises(WeaverError, match="Python file"):
             repo.list_files(commit, strict=True)
+
+
+def test_a_commit_is_listed_once_and_a_ref_that_can_move_each_time(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """One analysis lists its head commit in several stages, and each Git process costs tens of
+    milliseconds on macOS and Windows. A commit's files never change; what `HEAD` names can."""
+    repo = GitRepository(tmp_path, "git")
+    listed: list[list[str]] = []
+
+    def run(arguments: list[str], **kwargs: object) -> bytes:
+        listed.append(arguments)
+        return b"a.py\x00"
+
+    monkeypatch.setattr(repo, "run", run)
+    commit = "a" * 40
+    assert repo.list_files(commit) == repo.list_files(commit, strict=True) == ["a.py"]
+    assert len(listed) == 1
+    # Under another bound the listing is another, which may exceed it.
+    assert repo.list_files(commit, max_bytes=1024) == ["a.py"]
+    assert len(listed) == 2
+    assert repo.list_files("HEAD") == repo.list_files("HEAD") == ["a.py"]
+    assert len(listed) == 4
 
 
 def test_every_changed_path_is_kept_before_any_exclusion(repo_factory) -> None:

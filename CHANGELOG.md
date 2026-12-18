@@ -18,6 +18,18 @@
   changes, field by field, in the same order; none holds a name or path long enough to be cut.
   `docs/decisions.md` records the limit and two shapes it leaves. No error code, evidence ID, or
   schema changes.
+- **Performance:** an analysis lists the files of its head revision once. Test selection, the test
+  index, the call graph, and the README lookup each listed them with a Git process of their own, so
+  most analyses started three more than they needed, each of which costs tens of milliseconds on
+  macOS and Windows and longer in a large repository. Nothing an analysis says changes.
+- **Tests:** the repository fixture builds its two commits with one `git fast-import`, in a copy
+  of a repository initialized once per session. Initializing a repository and committing each
+  revision took nine Git processes, two of them the maintenance that a commit starts, and the
+  tests' own Git commands now start no maintenance. With the head commit listed once, a run of the
+  suite starts about 14,300 Git processes rather than 21,300. Each costs about 20 ms more on CI's
+  macOS runner than on Ubuntu, and about 35 ms more on Windows. In two CI runs the pytest step took
+  about 10 minutes on Windows 3.11 and 11 on Windows 3.14, where it had taken about 16 on both, and
+  10 and 11 on macOS, where three earlier runs had taken 12, 15, and 15.
 
 ## 0.36.0 - 2026-12-18
 
