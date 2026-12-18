@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Tests:** the repository fixture builds its two commits with one `git fast-import`, in a copy
+  of a repository initialized once per session. Initializing a repository and committing each
+  revision took nine Git processes, two of them the maintenance that a commit starts, and the
+  tests' own Git commands now start no maintenance. With the head commit listed once, a run of the
+  suite starts about 14,300 Git processes rather than 21,300. Each costs about 20 ms more on CI's
+  macOS runner than on Ubuntu, and about 35 ms more on Windows.
 - **Security:** what an API schema or a configuration file gives a sensitive name is redacted at any
   depth under it. Redaction tells a secret by the name right beside it in the same text, and a
   document keeps the two apart, so three forms reached the brief, the JSON, and a model's input: the
