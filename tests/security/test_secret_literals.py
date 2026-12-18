@@ -253,6 +253,24 @@ def test_a_secret_default_that_changes_alone_is_a_finding_without_its_value(repo
     ]
 
 
+def _leaves_unrun(repo_factory, tmp_path: Path, body: str) -> str:
+    """What the analysis gives of `run` given this body, which a coverage report says no test ran
+    any line of. It quotes those lines."""
+    added = f"def run(client):\n{body}    return client\n"
+    report = tmp_path / "coverage.json"
+    first = [n for n, line in enumerate(added.split("\n"), start=1) if line.startswith("    ")]
+    files = {"app.py": {"executed_lines": [1], "missing_lines": first}}
+    report.write_text(
+        json.dumps({"meta": {"version": "7.15.2"}, "files": files, "totals": {}}), encoding="utf-8"
+    )
+    return _leaves(
+        repo_factory,
+        {"app.py": "def run(client):\n    return client\n"},
+        {"app.py": added},
+        coverage_report=str(report),
+    )
+
+
 @pytest.mark.parametrize("secret", [NEW, f'""{NEW[:-1]}\n"""'], ids=["whole", "opened"])
 # An obligation quotes three lines at most.
 @pytest.mark.parametrize(
@@ -263,21 +281,27 @@ def test_a_line_no_test_ran_shows_no_literal(
 ) -> None:
     """It is quoted as it was written, and on its own, without the line that closes its string."""
     body = "".join(f"    {statement}\n" for statement in statements).replace("SECRET", secret)
-    added = f"def run(client):\n{body}    return client\n"
-    report = tmp_path / "coverage.json"
-    first = [n for n, line in enumerate(added.split("\n"), start=1) if line.startswith("    ")]
-    files = {"app.py": {"executed_lines": [1], "missing_lines": first}}
-    report.write_text(
-        json.dumps({"meta": {"version": "7.15.2"}, "files": files, "totals": {}}), encoding="utf-8"
-    )
-    left = _leaves(
-        repo_factory,
-        {"app.py": "def run(client):\n    return client\n"},
-        {"app.py": added},
-        coverage_report=str(report),
-    )
+    left = _leaves_unrun(repo_factory, tmp_path, body)
     quoted = re.findall(r"no test ran the changed lines? [\d, -]+ of `app\.py`: ([^\"\n]*)", left)
     assert quoted and all("[REDACTED]" in lines for lines in quoted)
+    assert not [word for word in WORDS if word in left]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '    client.help = """\n    password = \' VALUE\n    """\n',
+        '    client.help = """ password = \' VALUE\n    """\n',
+    ],
+    ids=["line of its own", "first line"],
+)
+def test_a_line_of_a_text_no_test_ran_shows_no_value(
+    repo_factory, tmp_path: Path, text: str
+) -> None:
+    """A text that code writes can hold a setting, and each of its lines is quoted on its own:
+    the value's string opens there and nothing closes it. A blank after its quote left it shown."""
+    left = _leaves_unrun(repo_factory, tmp_path, text.replace("VALUE", NEW[1:-1].replace("'", " ")))
+    assert "no test ran the changed lines" in left and "password = [REDACTED]" in left
     assert not [word for word in WORDS if word in left]
 
 
@@ -413,3 +437,18 @@ def test_what_a_document_gives_a_sensitive_name_is_shown_nowhere(
     _assert_shown_nowhere(
         repo_factory, path, before, after, **{".semantic-diff-weaver.yaml": SETTINGS}
     )
+
+
+def test_a_value_that_reading_a_document_cuts_short_shows_no_literal(repo_factory) -> None:
+    """A document is read as far as `MAX_READ_CHARS`, and the cut can fall within a string, whose
+    quote a blank followed: what came after the blank was shown. A withheld password takes the room
+    here, and the kind of a token, which names no secret, comes after it."""
+    shown = []
+    for secret in (NEW, OTHERS[1]):
+        example = {"password": "s" * 2000, "token_type": f" {secret[1:-1]} {'a' * 1500}"}
+        body = f"{{login: {{type: object, example: {json.dumps(example)}}}}}"
+        left = _leaves(repo_factory, {"api.yaml": _api()}, {"api.yaml": _api(body)})
+        assert '"token_type": [REDACTED]' in left
+        shown.append(re.sub(r"\bsdw_[0-9a-f]{32}\b|\b[0-9a-f]{40}\b", "", left))
+    assert not [word for word in WORDS if word in shown[0]]
+    assert shown[0] == shown[1]

@@ -666,6 +666,106 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A string that its line leaves open is redacted whatever follows its quote (2026-12-18)
+
+"A literal beside a sensitive name is redacted whole" (2026-12-16) reads a string that nothing closes
+as far as its line, since a line that no test ran is quoted on its own, but only where a word or a
+backslash follows its quotes. Where a blank or a sign does, the value was read as far as its first
+blank, which can be the one right after the quote: `password = ' purple tiger` gave
+`password = [REDACTED] purple tiger`, and `token: " zq1x aaa` gave `token: [REDACTED] zq1x aaa`. Two
+places took the rest to the brief, the JSON, and a model's input:
+
+- a line of a text over several lines, which an obligation quotes on its own where no test ran it:
+  one that says `password = ' …` in a help text, or the first line of
+  `client.help = """ password = ' …`. The syntax tree withholds what a sensitive name is given, and
+  this is a text that `help` is given;
+- a value of an API schema or a configuration file where what is shown of it stops, 1,200
+  characters in. After a withheld `password` of 2,000 characters, the `token_type` of
+  `{"password": "…", "token_type": " zq1x …"}` showed `zq1x`. A `token_type` tells no secret, so it
+  is not withheld, but the patterns redact what such a name is given.
+
+- **Why a word was asked for.** The quote after a label can close a string, not open one. In
+  `assert 'token=' in url` it closes the string that holds the label, and nothing after it is the
+  label's. A prompt or a message ends so too, with a blank before its closing quote:
+  `prompt='Password: '`, `"Confirm Password: " in result.output`. A word after the quote kept those
+  as they were, and lost the values that start with a blank.
+- **What is redacted now** is a string that nothing closes on its line, whatever follows its
+  quotes, unless its quote closes the string that holds the label. The label's line is read from its
+  start, string by string, each as far as its own closing quote, and a quote right after a letter, as
+  in `don't` or `users'`, opens none. Then:
+  - where the label is in no string, or in one that closed before the value, the value goes as far
+    as its line: `x = 'a'; password = ' …`;
+  - where the value's quote is the one that closes the label's string, the quote alone is redacted,
+    as before: `'token=' in url`, `prompt='Password: '`;
+  - where the label's string is of the other kind and closes later on the line, the value goes as
+    far as that string's closing quote: `"if password == ' a b" + c`. Read to the line's end, as
+    first written, it took that quote and what follows it in what a document shows, where the
+    patterns do not take it in the document's own text. The check that withholds a value whole where
+    the two disagree then passed where it had failed, and 45 of 19,000 random documents showed a
+    marker that had been withheld. Now none does.
+- **The rules weighed**, on the Python files of the 35 projects at the commits of `projects.txt`,
+  the standard library, and the installed packages. In 7,361 production files, 169 lines and 65
+  statements over several lines give a sensitive name a value that starts with a quote that no word
+  follows, and in 2,648 test files 99 lines and 28 statements do. What each rule redacts there that
+  the patterns did not:
+
+  | Rule | Production lines | Production statements | Test lines | Test statements |
+  | --- | --- | --- | --- | --- |
+  | Any quote opens a string as far as its line | 10 | 2 | 16 | 0 |
+  | A quote that a blank precedes opens one | 6 | 0 | 1 | 0 |
+  | The quotes of its kind before it on its line are even | 0 | 0 | 0 | 0 |
+  | The line's strings, read from its start (chosen) | 0 | 0 | 0 | 0 |
+
+  Each text that the first two redact is a quote that closes the string of its label, as
+  `assert "access_token=" in rv.location` or `def unix_getpass(prompt='Password: ', stream=None):`,
+  and they would hide code that a finding rests on. The last two agree on those files, and the
+  strings of the line also tell an apostrophe from a quote, and where the label's string ends.
+- **What changes**, on those files and wider ones: the same projects' Markdown, reStructuredText,
+  and text files, and 20 public repositories at their heads, among them the OpenAPI directory of
+  APIs.guru, SchemaStore, Airflow, GitLab, and Keycloak.
+  - Of 150,765 lines of production Python with a sensitive word, in 13,694 files, one more is
+    redacted: the first line of mypy's `JUNIT_TESTCASE_PASS_TEMPLATE: Final = """  <testcase …`, a
+    template whose string opens with blanks. None of their 29,109 statements over several lines is,
+    nor any of the 99,780 lines and 21,523 statements of 8,020 test files, nor of the 167,774 lines
+    of 17,166 Markdown, reStructuredText, and text files.
+  - None of the 1,562,230 texts of 5,607 API schemas is, nor of the 176,146 of 3,252 configuration
+    files: each document added whole and removed whole, and each part of it shown by itself, as
+    `deltas.shown` writes them.
+  - The 270 analyses of 60 commits here, up to `9c7a0bd`, and of the 210 benchmark cases give the
+    same findings, obligations, and texts, and send a model the same.
+- **What holds it.** The new reading only adds what it takes to what the others took, so
+  `redact_text` shows nothing that was redacted: of 80,000 texts of random pieces of every pattern,
+  2,893 are redacted otherwise, and none shows a word more. A document is another matter. Where the
+  patterns read a value one way in the document's own text and another in what is shown, the value
+  is withheld whole, and the new reading makes the two agree more often; the value is then shown as
+  they leave it. Of 19,000 random documents, read and cut as `deltas.shown` does, 246 show a word
+  more, each one that the patterns leave in the document's own text: in 242 the name of the place
+  itself, as the `token` of a place `token='}orange` whose value is withheld, and in 4 what they
+  leave of a value that was withheld whole or cut sooner. No word that they redact in the document's
+  own text is shown. `test_a_place_is_shown_as_the_patterns_leave_it_where_its_value_is_not` pinned
+  that place withheld whole; it now shows `token=[REDACTED]`, and another place holds the value
+  withheld whole. `tests/unit/test_path_policy.py` holds each form redacted now and each quote that
+  closes its label's string, and `tests/unit/test_schema_withheld.py` a value cut short.
+  `tests/security/test_secret_literals.py` follows three forms from a commit to all that an analysis
+  gives: a line of a help text that no test ran, the first line of one, and a document's value cut
+  short. Each test of a form redacted now fails on `68203c4`.
+- **Time and memory.** A label's line is read only for a value that its line leaves open, and a line
+  leaves few: a value's quote follows no backslash, so it closes any string of its kind that opens
+  before it on the line, and only a triple quote can be left open besides. The line's start is
+  looked for from where the last one was found. Looked for from the text's start, as first written,
+  4.8 million characters of `password = ' x` lines took 94 billion instructions, where they take 30
+  now, and the gap grew with the text. `tests/security/test_redaction_inputs.py` holds eight hostile
+  texts, on each of which the instructions of `redact_text` now grow 2.00 and 4.00 times with twice
+  and four times the text, and are 0.86 to 1.50 times those of `68203c4`. On the 35 projects' Python
+  files it takes 0.1% more instructions, 1.6% more on their 92,507 lines with a sensitive word, and
+  0.3% more on their 14,445 statements over several lines, which it redacts as `68203c4` does. No
+  quantifier is possessive, and seven Python versions from 3.11.1 to 3.14.6 redact 191,109 texts
+  alike: the random ones and those of the projects.
+- **What stays as it was.** A value whose quote closes a string that a quote after a blank opened,
+  as an apostrophe can: in `the '90s password = ' …`, `'90s password = '` reads as one string, and
+  the quote alone is redacted. And a string that closes on its line ends where Python ends it, so
+  `password: ' the user's key` redacts `' the user'`, as before.
+
 ## A configuration file's values are compared in a tree of their names (2026-12-18)
 
 `schema_diff/settings.py` compared two revisions of a configuration file as two dicts from each

@@ -121,6 +121,40 @@ HOSTILE = {
         "password='''a " * (LENGTH // 14 // 2 * 2),
         "password=[REDACTED] " * (LENGTH // 14 // 2),
     ),
+    # A string that nothing closes is read as far as its line's end, whatever follows its quote, and
+    # the label's line from its start, to tell whether that quote closes a string instead.
+    "a bare quote after a label, then a long line": (
+        "password = ' " + "a " * (LENGTH // 2),
+        "password = [REDACTED]",
+    ),
+    "bare quotes after labels, each closing the last one's string": (
+        "password = ' " * (LENGTH // 26 * 2),
+        "password = [REDACTED] " * (LENGTH // 26),
+    ),
+    "labels within strings that their quotes close, over and over": (
+        "'token=' in " * (LENGTH // 12),
+        "'" + "token=[REDACTED]" * (LENGTH // 12) + " in ",
+    ),
+    "lines of a label and a bare quote": (
+        "password = ' x\n" * (LENGTH // 15),
+        "password = [REDACTED]\n" * (LENGTH // 15),
+    ),
+    "the same, each line ended by a carriage return": (
+        "password = ' x\r" * (LENGTH // 15),
+        "password = [REDACTED]\r" * (LENGTH // 15),
+    ),
+    "strings, then a label and a bare quote": (
+        "'a' " * (LENGTH // 4) + "password = ' x",
+        "'a' " * (LENGTH // 4) + "password = [REDACTED]",
+    ),
+    "a long annotation, then a bare quote": (
+        "password: " + "a" * LENGTH + " = ' x",
+        "password: [REDACTED]",
+    ),
+    "a bare quote within a long string of the other kind": (
+        '"' + "a " * (LENGTH // 2) + "password = ' x\" + y",
+        '"' + "a " * (LENGTH // 2) + "password = [REDACTED] + y",
+    ),
     "brackets that open in an annotation, over and over": (
         "password: a" + "[" * LENGTH,
         "password: [REDACTED]",
