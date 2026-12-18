@@ -747,6 +747,20 @@ text of a delta is written, and puts `[REDACTED]` for what a sensitive one is gi
   - what a `description`, or another word that describes, says, and what stands under a key of the
     document's own that is one of those words, as `credentials.name` or `credentials.type`;
   - `{key: DB_PASSWORD, value: …}`, since only an object's `name` is read as one.
+- **A name that is itself a secret was counted, and none was found** (2026-12-18). Such a name is
+  quoted as it is, though the patterns would redact it in a text: a configuration key such as
+  `postgres://admin:…@db/prod` or `Bearer …` in a finding's `symbol`, and a parameter's or a
+  property's name such as `password=…` in its obligations. The same 20 repositories were cloned
+  again as deep, and every version of an API schema or a configuration file in those clones was
+  read, 8,581 and 8,999 of them. Counted in each version that has it, they hold 24.2 million keys
+  and names, among them 2.77 million property names, 554,845 parameter names, 174,827 paths, and
+  1.18 million configuration keys. The patterns change one: the path `/v1beta/authorization:reset`
+  of a Google API, where `authorization:` reads as a label. The 9.2 million at the heads give the
+  same one. A dictionary's key in Python code, which a finding quotes as a route or an entry of a
+  table, is quoted with its quotes and redacted already. To redact a document's name only where it
+  is shown, findings would have to be told apart, grouped, joined, and ordered by what is not
+  shown: otherwise two names that read alike would make one finding, and a renamed key would tell
+  which of two secrets sorts first. With none found, the names stay shown.
 - **What holds it.** A marker was put in each value that 396 real documents, 255 of them API
   schemas, give a sensitive name, and three changes of each were analyzed: every marker becomes
   another, the file is added, and it is removed. Of 1,188 analyses, 435 showed a marker before, in a
