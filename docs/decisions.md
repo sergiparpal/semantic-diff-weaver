@@ -775,6 +775,63 @@ alike.
   takes 0.85 seconds with its memory traced and the largest 37.5 bytes a character, where the test
   allows 5 seconds and 100 bytes.
 
+## A test that gets its object from a fixture of `conftest.py`, counted (2026-12-18)
+
+A pytest test that asks for a fixture by naming it as a parameter gets what the fixture returns.
+When a `conftest.py` defines that fixture, nothing in the test's own file imports, calls, or names
+the module the object comes from, so the test is a candidate for no change it catches, even with the
+cap of five tests lifted. "Where a repository keeps its packages, found from what its tests import"
+and "Up to three places for the tests a change adds or edits" each met such a test in burgess.
+Before any rule that follows such fixtures was built, the tests it hides were counted. They are few,
+and no unseen commit could measure a rule, so none was built.
+
+- **The count.** It used the functions that the earlier measures labelled by putting the old code
+  back ("Whether a test pins a change, measured by putting the old code back"): 1,051 functions that
+  some test catches, each with an obligation, in burgess, this repository, and seven more of the
+  author's repositories.
+  - For 62 of them, no obligation lists a test that catches the change, cap lifted. Seven of those
+    labels name a test file rather than a test, and a test of that file is listed.
+  - Of the other 55, the catching test loads the module from its file path or runs it as a program
+    in 27. It gets the object it calls from a fixture of `conftest.py` in 13. It reads the code as
+    text in 8. In the last 7 it imports the module, but the call graph follows no call from it to
+    the change: four go through a dict of tools or an object made inside another call, and three are
+    private helpers that no test reaches or names.
+  - A second count, sharing no code with the first, finds the same 62. So does a count with the rule
+    of "Up to three places for the tests a change adds or edits", which changes which tests are
+    shown and no score.
+- **The 13.** 8 are of burgess's 541 functions, in four commits, and 5 of 40 in one private
+  repository, in five commits. None is among the other 470.
+  - In burgess, the test calls a method of the engine the fixture makes, such as
+    `engine.kg_ground(...)`, and that method runs the changed code.
+  - In the other repository, the test calls the methods of the service that
+    `runtime.begin_turn(...)` returns, with `runtime` the fixture's object.
+  - For 5 of the 13, another test of a catching file is listed.
+- **Nothing unseen to measure a rule on.** Apart from an autouse fixture of this repository that
+  every test gets (below), only those two repositories have tests that get the project's code from
+  such a fixture alone: 150 of burgess's 2,852 tests and 16 of the other's 364.
+  - The other repository's clone has no commit after those counted.
+  - burgess has three later commits that change its code, and one adds a test that asks for such a
+    fixture while importing the changed modules itself.
+  - A rule designed on the 13 could only be measured on the same 13. Four of the five changes judged
+    in "The changes of 0.31.0 to 0.35.0, judged out of sample" had shipped on measures in sample and
+    failed their criterion out of it.
+- **Red runs.** Of the 53 red runs measured in "The selection's order, measured against real red
+  runs", 13 list no test of a file that failed, cap lifted. 9 of those have no finding, and one
+  names only the files that failed. In the other three, the failing tests ask for pytest's own
+  `testdir` or `request`, or for `family`, a fixture of the test's own file, and none for a fixture
+  of `conftest.py`.
+- **What a later rule would need.**
+  - It would follow a test's parameters and `usefixtures` to the fixture pytest resolves: the test's
+    file first, then each `conftest.py` from its directory up, nearest first.
+  - It would give the test the names that fixture binds, so that a method it calls on the object
+    reaches the change as a call on an instance does. Crediting the test with the imports of the
+    `conftest.py` instead would match it to every symbol of the modules they import.
+  - It would leave autouse fixtures out. This repository's `tests/conftest.py` has one that names a
+    constant of `path_policy.py` for every test.
+  - It would read the fixtures within the bounds of "A hostile file is bounded wherever it is read".
+  - The private repository's five would also need the object that a method returns followed to its
+    class.
+
 ## A configuration file's values are compared in a tree of their names (2026-12-18)
 
 `schema_diff/settings.py` compared two revisions of a configuration file as two dicts from each
