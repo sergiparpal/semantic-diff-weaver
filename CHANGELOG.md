@@ -11,7 +11,9 @@
   revision took nine Git processes, two of them the maintenance that a commit starts, and the
   tests' own Git commands now start no maintenance. With the head commit listed once, a run of the
   suite starts about 14,300 Git processes rather than 21,300. Each costs about 20 ms more on CI's
-  macOS runner than on Ubuntu, and about 35 ms more on Windows.
+  macOS runner than on Ubuntu, and about 35 ms more on Windows. On CI the Windows legs' pytest step
+  takes about 10 and 11 minutes rather than 16, and on every slow leg `test_secret_literals.py`,
+  which builds the most repositories, takes about half the time it took.
 - **Security:** what an API schema or a configuration file gives a sensitive name is redacted at any
   depth under it. Redaction tells a secret by the name right beside it in the same text, and a
   document keeps the two apart, so three forms reached the brief, the JSON, and a model's input: the
