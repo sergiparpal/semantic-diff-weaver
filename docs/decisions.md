@@ -666,6 +666,115 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A name in camel case is sensitive where its last word is (2026-12-18)
+
+The patterns tell a sensitive name by a word that starts it or follows a `_` or a `-`. `db_password`
+has one, and so do `apiKey`, `accessToken`, `clientSecret`, and `authToken`, whose words may be
+written without either. A sensitive word after a small letter did not count, so `dbPassword = '…'`,
+`refreshToken: '…'`, and `os.getenv('adminPassword', '…')` reached the brief, the JSON, and what a
+model is sent as they were written, from Python code and from an API schema or a configuration file
+alike.
+
+- **What is redacted now** is what a name in camel case is given where its last word is sensitive:
+  `dbPassword`, `DbPassword`, `adminPassword`, `refreshToken`, `webhookSecret`, `sshPrivateKey`,
+  `openaiApiKey`, `awsCredentials`, `proxyAuthorization`. A word starts at a capital after a small
+  letter or a digit, or at the last capital of a run that a small letter follows, so `DBPassword`
+  and `githubAPIToken` are such names too. Each form in which the patterns redact what
+  `db_password` is given holds for them: an assignment, an annotation, a key, a keyword, a
+  comparison, and what a lookup falls back on. In Python code the syntax tree tells them as well,
+  and in a document the names on the way to a value.
+- **What stays shown.** Where another word follows the sensitive one, the name says something of a
+  secret and holds none: `tokenUrl`, `authorizationUrl`, `passwordPolicy`, `tokenType`,
+  `authorizationMethods`, `StemmerTokenFilterLanguage`. `secretKey`, `SecretAccessKey`, and
+  `existingSecretPasswordKey` are such names too, though `secret_key` is redacted: in the documents
+  counted below, the rule that takes them adds 72 strings in configuration files, most of them the
+  names of the keys a Helm chart reads a secret from, and 19 in API schemas. So a test of kombu
+  still shows the example key that AWS documents, under `SecretAccessKey`. A name in snake case
+  stays sensitive where its first word is, as `token_url` and `password_policy` are. A name of
+  capitals alone or of small letters alone has no word to start at, as `DBPASSWORD` and
+  `dbpassword`.
+- **Counted first.** Three rules were counted against main: the last word after a small letter or a
+  digit; the same, or after a run of capitals, which is the rule taken; and either, or followed by
+  `Key` or `AccessKey`. They were counted in 21,469 files of real Python code, of the standard
+  library, of installed packages, of the benchmark's 35 repositories, and of 20 public ones, in
+  production code and in tests, 1,292,470 and 1,006,424 statements, and in the 2,975,231 lines of
+  their 12,402 Markdown files:
+
+  | The rule | Statements redacted anew | Literals withheld anew | Lines of Markdown |
+  | --- | --- | --- | --- |
+  | After a small letter or a digit | 132 and 234 | 10 and 128 | 331 and 1 |
+  | Or after a run of capitals, the rule taken | 141 and 242 | 11 and 128 | 336 and 1 |
+  | Or followed by `Key` | 142 and 252 | 11 and 149 | 360 and 1 |
+
+  No rule redacts less than main anywhere. What the rule taken adds in production code is mostly no
+  secret, as `RefreshToken = get_refresh_token_model()`, `nextToken`, and `pageToken`, and some is
+  near one, as `hashedPassword` and `resetPass`.
+- **In documents**, the 20 public repositories that "What a document gives a sensitive name is
+  withheld as its text is written" (2026-12-17) counted, cloned again, hold 5,605 API schemas and
+  3,108 configuration files. Were each added whole, these strings would be withheld:
+
+  | Names read as sensitive | In API schemas (schemas) | In configuration files (files) |
+  | --- | --- | --- |
+  | As main reads them | 2,905 (343) | 4,108 (1,026) |
+  | The last word, after a small letter or a digit | 3,663 (447) | 4,339 (1,045) |
+  | Or after a run of capitals, the rule taken | 3,663 (447) | 4,347 (1,045) |
+  | Or followed by `Key` | 3,682 (450) | 4,419 (1,068) |
+  | Every word of a name, as if `_` stood between them | 7,069 (681) | 4,654 (1,089) |
+
+  The rule taken adds 758 strings in schemas, under 118 names, as `ChangeToken`, `JoinToken`,
+  `IdentityToken`, and `InvalidToken`, and 239 in configuration files, under 43, as `keySecret`,
+  `SyncToken`, `passwordSecret`, and `existingSecret`. Many of the last are the names of Kubernetes
+  secrets, which a key `existing_secret` was withheld for already. Reading every word would add
+  3,406 more in schemas, under names such as `StemmerTokenFilterLanguage` (378),
+  `bearerTokenSendingMethods` (241), `tokenService` (239), and `authorizationMethods` (193), and 311
+  in configuration files, 139 of them under `authorizationSettings`. The numbers withheld, 9 and 1,
+  are the same under every rule.
+- **What it costs.** In the histories of 13 of those repositories, 9,683 changes of such files make
+  57,831 deltas, 44,789 findings, and 42,791 obligations. No delta, finding, or obligation comes or
+  goes, and 118 deltas of 45 changes show less. Six obligations of API schemas read otherwise, as
+  `"allowedCredentials": [REDACTED] "boolean"}`, since the patterns redact what follows a label in
+  camel case as they do after one in snake case. In five deltas of two Helm charts, where
+  `automountServiceAccountToken` changes between `true` and `null`, both sides now read alike, as
+  they do for `automount_service_account_token`. On the last 60 commits here and the 210 benchmark
+  cases, every analysis is the same. Of the 17,011,590 names that 34,047 documents of those
+  repositories hold at their heads, each key at any depth, each object's `name`, and each setting's
+  dotted key, the patterns change 20 more than main. All are built from one path of a Google API,
+  `/v1/{parent}/idpCredentials:add`, where `idpCredentials:` reads as a label, as `authorization:`
+  does in that entry's count of names.
+- **What was redacted stays redacted.** Labels in camel case, and lookups by such names, are
+  searched for apart from the others, and only add to what those find. Searched for together, the
+  value read for `dbToken` in `dbToken = f(password='a b` would end at the blank and take the label
+  `password` with it, whose own value goes on past the blank. Of 399,996 texts made at random of
+  every pattern's pieces and of names in camel case, 26,760 are redacted more and none shows a word
+  that main redacts; of as many statements, 124,753 withhold more in the syntax tree and none less;
+  of as many names, 45,914 more are sensitive and none fewer. Of 48,000 random documents, read
+  whole, none shows a value that main withholds. Cut at the 1,200 characters that a finding reads,
+  281 values that main hid are shown. Main hid 279 of them by accident, where a pattern read on from
+  one value into the next, as one for a URI does as far as a later `@`, at times withholding the
+  whole value for it, and neither its names nor its patterns on the value's own text hide them. The
+  other 2 are strings that the cut leaves open after a long value withheld, which main shows after a
+  `db_password` as well.
+- **What holds it.** A marker was put in each literal that 16 real files give a name in camel case,
+  79 in all, and five changes of each were analyzed: every marker becomes another, the file is
+  added, it is removed, every function gains a statement around them, and the markers change in
+  the file's own layout with a coverage report that ran no line. Main showed a marker in 51 of the
+  80 envelopes, in 51 briefs, and in 47 of what a model is sent, and none does now; every finding
+  is the same. `tests/unit/test_path_policy.py` holds eleven forms for each of twelve names, and
+  fourteen names that tell no secret; `tests/unit/test_withheld.py` and
+  `tests/unit/test_schema_withheld.py` hold those of the syntax tree and of documents; and
+  `tests/security/test_secret_literals.py` follows eight forms of code and five documents from a
+  commit to a model's input.
+- **Time.** A label in camel case starts with the capital it takes, which `re` looks for quickly,
+  where a pattern that starts by looking back is tried at every character, and its two searches run
+  only in a text that has such a name. Redacting the 1,082,565 lines of the 4,168 Python files of
+  the benchmark's 35 repositories takes 3.7% more instructions than main, where the first form of
+  the rule took 27.7% more, and withholding in those files takes 21.8% fewer, since only the lines
+  in which a sensitive word is quickly found are searched further. A whole analysis of 10 commits
+  here and 14 benchmark cases takes from 0.1% fewer instructions to 0.4% more. Of the hostile texts
+  in camel case of `tests/security/test_redaction_inputs.py`, of 300,000 characters, the slowest
+  takes 0.85 seconds with its memory traced and the largest 37.5 bytes a character, where the test
+  allows 5 seconds and 100 bytes.
+
 ## A configuration file's values are compared in a tree of their names (2026-12-18)
 
 `schema_diff/settings.py` compared two revisions of a configuration file as two dicts from each
@@ -906,7 +1015,9 @@ text of a delta is written, and puts `[REDACTED]` for what a sensitive one is gi
   - a name, wherever it is quoted: a key, or a parameter's name, that is itself a secret;
   - what is given to a name in camel case, as `dbPassword`, which the patterns do not know. If such
     names were read too, 3,864 strings more would be withheld in those schemas, most of them for a
-    name such as `StemmerTokenFilterLanguage`, so they need a count and a rule of their own;
+    name such as `StemmerTokenFilterLanguage`, so they need a count and a rule of their own. Since
+    2026-12-18 such a name is sensitive where its last word is: see "A name in camel case is
+    sensitive where its last word is";
   - a number under another name, as in `credentials.pin: 8412` or `passwords.alice: 1234`;
   - what a `description`, or another word that describes, says, and what stands under a key of the
     document's own that is one of those words, as `credentials.name` or `credentials.type`;
