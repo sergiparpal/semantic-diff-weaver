@@ -183,7 +183,12 @@ import.
   to a change is cut as it is built, keeping the start of its parent's and its own name: a long name,
   or one that aliases repeat at many levels, costs each property and each delta below it that much
   at most, not its whole length. A name that opens a place is kept as far again past its leading
-  blanks, which the place strips, so redaction reads what it read of the whole. Telling a schema
+  blanks, which the place strips, so redaction reads what it read of the whole. An alias repeats a
+  value without repeating its text, so no text is made of all that it repeats: a parameter is
+  matched across revisions by where it goes and its name, as the strings the document holds, and an
+  `in` or a `name` that is no string is written as far as a place is read, each string within it
+  too, and once for all the operations that share it; and the JSON a delta shows, a security
+  requirement's included, is written a part at a time, as far as is read of it. Telling a schema
   that does not parse from a file of no interest searches its text in time linear in its length.
   `tests/security/test_schema_inputs.py` holds the adversarial regressions.
 - A configuration file `paths.config_files` names is read the same way, a TOML one with the

@@ -19,6 +19,7 @@ from tests.conftest import git
 HEAD = "openapi: 3.0.3\ninfo: {title: Shop, version: '1'}\n"
 SIMPLE = HEAD + "paths:\n  /orders:\n    get: {responses: {'200': {description: ok}}}\n"
 META = "https://json-schema.org/draft/2020-12/schema"
+METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 
 
 def _long_name(kind: str) -> str:
@@ -40,6 +41,47 @@ def _aliased_name(kind: str) -> str:
         f"x-l{level}: &l{level} {{properties: {{*k : *l{level - 1}}}}}" for level in range(1, 26)
     ]
     return "\n".join([*lines, "properties: {*k : *l25}"]) + "\n"
+
+
+def _aliased_parameter(required: bool) -> str:
+    """A parameter whose `in` holds 200,000 characters, which aliases give each of the eight
+    methods of 90 paths: 202 KB of YAML."""
+    item = ", ".join(f"{method}: {{parameters: [*p]}}" for method in METHODS)
+    lines = [
+        HEAD + "x-in: &in " + "q" * 200_000,
+        f"x-p: &p {{in: *in, name: id, required: {str(required).lower()}}}",
+        f"x-item: &item {{{item}}}",
+        "paths:",
+        *(f"  /p{index}: *item" for index in range(90)),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _listed_parameters(route: str = "") -> str:
+    """160 parameters whose `in` is a list that holds 1,200 characters, which aliases give each of
+    the eight methods of 20 paths, and a route: 196 KB of YAML."""
+    parameters = ", ".join(f"{{in: [{'q' * 1_200}], name: n{index}}}" for index in range(160))
+    item = ", ".join(f"{method}: *o" for method in METHODS)
+    lines = [
+        HEAD + f"x-o: &o {{parameters: [{parameters}]}}",
+        f"x-item: &item {{{item}}}",
+        "paths:",
+        *(f"  /p{index}: *item" for index in range(20)),
+    ]
+    return "\n".join(lines) + f"\n{route}"
+
+
+def _aliased_scopes(scheme: str) -> str:
+    """A security requirement whose aliases repeat a scope of 100,000 characters 1,000 times, at
+    three levels of ten: 100 KB of YAML."""
+    lines = [
+        HEAD + "paths: {}",
+        "x-s: &s " + "s" * 100_000,
+        f"x-l1: &l1 [{', '.join(['*s'] * 10)}]",
+        f"x-l2: &l2 [{', '.join(['*l1'] * 10)}]",
+        f"security: [{{{scheme}: [{', '.join(['*l2'] * 10)}]}}]",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def _envelope(repo_factory, old: dict[str, str], new: dict[str, str]) -> dict:
@@ -238,6 +280,64 @@ def test_a_long_name_above_many_properties_is_compared_in_memory_linear_in_the_s
     # which opens with the long name as far as a quote goes.
     titles = [item["title"] for item in analysis["test_obligations"]]
     assert titles and all(f"`{'k' * 100}" in title for title in titles)
+
+
+def _traced(repo_factory, old: str, new: str) -> tuple[dict, int]:
+    """The analysis of one schema's change, and the most memory it took."""
+    repo, base, head = repo_factory({"api.yaml": old}, {"api.yaml": new})
+    tracemalloc.start()
+    try:
+        envelope = analyze({"repo_path": str(repo), "base_ref": base, "head_ref": head})
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert envelope["success"] is True
+    return envelope, peak
+
+
+def test_a_parameter_that_aliases_give_every_operation_is_keyed_in_memory_linear_in_the_schema(
+    repo_factory,
+) -> None:
+    """Each operation keyed its parameters by the text of where each goes and its name, so a
+    parameter whose `in` holds 200,000 characters, which aliases give the 720 operations of a
+    schema of 202 KB, took the analysis 291 MB."""
+    envelope, peak = _traced(repo_factory, _aliased_parameter(False), _aliased_parameter(True))
+    assert peak < 40_000_000
+    analysis = envelope["analysis"]
+    warning = "Only the first changes of the API schema 'api.yaml' were compared."
+    assert warning in analysis["warnings"]
+    # Each operation's parameter became required, and is named as far as a quote goes.
+    evidence = [item["evidence"][0] for item in analysis["behavior_changes"]]
+    assert evidence and all(item["kind"] == "api_parameter_required_change" for item in evidence)
+    titles = [item["title"] for item in analysis["test_obligations"]]
+    assert titles and all(f"`parameter {'q' * 100}" in title for title in titles)
+
+
+def test_parameters_that_are_no_strings_are_keyed_in_memory_linear_in_the_schema(
+    repo_factory,
+) -> None:
+    """What is no string is written as text, and one copy of it serves every operation that aliases
+    give it. One for each, in a schema of 196 KB, took the analysis 81 MB."""
+    added = "  /added: {get: {responses: {'200': {description: ok}}}}\n"
+    envelope, peak = _traced(repo_factory, _listed_parameters(), _listed_parameters(added))
+    assert peak < 40_000_000
+    (behavior,) = envelope["analysis"]["behavior_changes"]
+    assert behavior["evidence"][0]["kind"] == "api_operation_added"
+
+
+def test_a_security_requirement_that_aliases_fill_is_shown_in_memory_linear_in_the_schema(
+    repo_factory,
+) -> None:
+    """A value that holds names alone, as what an operation requires of its callers does, was
+    written whole as JSON before it was cut to what is shown, so a security requirement whose
+    aliases repeat a scope of 100,000 characters 1,000 times, in a schema of 100 KB, took the
+    analysis 200 MB."""
+    envelope, peak = _traced(repo_factory, _aliased_scopes("basic"), _aliased_scopes("oauth"))
+    assert peak < 40_000_000
+    (behavior,) = envelope["analysis"]["behavior_changes"]
+    evidence = behavior["evidence"][0]
+    assert evidence["kind"] == "api_security_change"
+    assert evidence["new"] == 'global security: [{"oauth": [[["' + "s" * 268
 
 
 def test_the_search_for_a_schema_marker_is_linear() -> None:

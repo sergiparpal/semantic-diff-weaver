@@ -9,8 +9,7 @@ from typing import Any
 
 from ..ast_diff import StructuralDelta
 from ..ast_diff.withheld import REDACTED
-from ..path_policy import redact_text
-from .withheld import MAX_READ_CHARS, Way, redacted_json
+from .withheld import MAX_READ_CHARS, NAMES_ALONE, Way, redacted_json
 
 MAX_DOCUMENT_DELTAS = 500
 MAX_SHOWN_CHARS = 300
@@ -37,20 +36,16 @@ class _Absent:
 ABSENT: Any = _Absent()
 
 
-def shown(location: str, value: Any, way: Way | None) -> str | None:
+def shown(location: str, value: Any, way: Way) -> str | None:
     """The value as evidence text: where it is, then its JSON, bounded and redacted, without what
-    the names on the `way` to it, and its own, tell to be a secret. Without a way, the value holds
-    names alone, which tell none."""
+    the names on the `way` to it, and its own, tell to be a secret. A value that holds names alone
+    is shown on `NAMES_ALONE`, since they tell none."""
     if value is ABSENT:
         return None
-    # Cut well past what is shown before redacting: a large subtree then costs no more to redact
-    # than a small one, and a credential that starts within what is shown stays whole enough for
-    # its pattern to match.
-    place = f"{location}: "[:MAX_READ_CHARS]
-    if way is None:
-        text = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(", ", ": "))
-        return redact_text(f"{place}{text}"[:MAX_READ_CHARS], max_chars=MAX_SHOWN_CHARS)
-    return redacted_json(place, value, way)[:MAX_SHOWN_CHARS]
+    # Written and redacted as far as well past what is shown: a large subtree, or one that aliases
+    # repeat, then costs no more than a small one, and a credential that starts within what is
+    # shown stays whole enough for its pattern to match.
+    return redacted_json(f"{location}: "[:MAX_READ_CHARS], value, way)[:MAX_SHOWN_CHARS]
 
 
 def _apart(old: Any, new: Any, way: Way) -> dict[str, list[str]]:
@@ -91,7 +86,7 @@ class Deltas:
         if len(self.items) >= MAX_DOCUMENT_DELTAS:
             self.truncated = True
             return
-        way = None
+        way = NAMES_ALONE
         if kind not in NAMING_KINDS:
             way = Way().into(symbol if context in NAMED_CONTEXTS else "").into(location)
             if kind in LISTED_KINDS and way.secret:
