@@ -30,9 +30,10 @@
   revision took nine Git processes, two of them the maintenance that a commit starts, and the
   tests' own Git commands now start no maintenance. With the head commit listed once, a run of the
   suite starts about 14,300 Git processes rather than 21,300. Each costs about 20 ms more on CI's
-  macOS runner than on Ubuntu, and about 35 ms more on Windows. In two CI runs the pytest step took
-  about 10 minutes on Windows 3.11 and 11 on Windows 3.14, where it had taken about 16 on both, and
-  10 and 11 on macOS, where three earlier runs had taken 12, 15, and 15.
+  macOS runner than on Ubuntu, and about 35 ms more on Windows. In three CI runs the pytest step
+  took 10 to 12 minutes on Windows, where three earlier runs had taken 15 to 16. On macOS the
+  runner's speed varied too much from run to run to tell: 10, 11, and 17 minutes, against 12, 15,
+  and 15 before.
 - **Tests:** CI tests Hermes v1.0.7, the current release, which came out on 2026-12-18. The
   `hermes-current` job builds it from its tag, pinned to commit `364f6582`, with uv 0.13.5, which
   its installer still pins. From 2026-12-16 it tested v1.0.5, and it skips v1.0.6, which came out
