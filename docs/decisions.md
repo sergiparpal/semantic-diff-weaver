@@ -838,18 +838,19 @@ time budgets hold inside a file" (2026-12-16) came first, so this limit is not w
   The other six are redis-py's, whose `redis/commands/core.py` has 52,362 nodes. They no longer warn
   that a module could not be read for following calls, and the rest of each is the same.
 - **What it costs.** A commit of `server.py`, with the file grown to each size by functions of its
-  own, was analyzed five times on a quiet machine. The medians are 4.5 seconds and 144 MB at 57,879
-  nodes, 5.5 and 168 at 99,979, and 7.7 and 202 at 149,979. The AST stage takes 1.5, 2.4, and 4.1 of
+  own, was analyzed five times on a quiet machine. The medians are 4.5 seconds and 143 MB at 57,879
+  nodes, 5.5 and 167 at 99,979, and 7.7 and 201 at 149,979. The AST stage takes 1.5, 2.4, and 4.1 of
   those seconds, and the call graph 0.6, 0.6, and 0.9.
 - **Why 100,000.** At 60,000 burgess would have been past it again in days. In the 10 seconds the
   AST stage had then, 100,000 leaves room for a machine three times slower. 150,000 leaves room for
   one twice as slow and gains nothing here: 100,000 nodes written as `server.py`'s are 1,009,302
   bytes, and the analysis reads 1,000,000 of a file.
 - **Reading only the changed symbols of a larger module was rejected.** On the 23 commits it finds
-  the same in 22 and saves about a second. But the call graph still lacks the module: 15 commits
-  lose a group of connected findings, and 13 change obligations, most of which then name a private
-  method where the whole reading names the caller to go through. It would be a second way to read a
-  file, kept for the few past the limit.
+  the same in 22 and saves about a second. But the call graph still lacks the module. In 15 commits
+  the groups of connected findings differ: 14 have fewer, and one has two where the whole reading
+  has one. 13 change obligations, most of which then name a private method where the whole reading
+  names the caller to go through. It would be a second way to read a file, kept for the few past the
+  limit.
 - **The other ceilings stay.** `server.py` has about 350 of the 2,000 symbols. The 1,000,000 bytes
   bound Python's parser, which no deadline interrupts and which takes over 900 MB on the densest
   megabyte. The file holds 661,145, and at the pace of its last two weeks reaches them in late
@@ -1054,7 +1055,7 @@ hundred variables each copied from the one before ended the analysis at Python's
 - **The graph's links have a ceiling, 2,000,000, and linking a time of its own.** The graph's
   memory goes to its links, a hundred bytes each or more, and they grow with the square of the
   symbols. SQLAlchemy needs the most of 13 large projects, 670,000. A million was tried first, with
-  what each symbol knows counted and kept: that took SQLAlchemy 1,720,000 links and 5.4 seconds on a
+  what each symbol knows counted and kept: that took SQLAlchemy 1,720,000 links and 5.8 seconds on a
   loaded machine, so the graph now finds methods by name and keeps that knowledge for a class alone.
   Linking has 5 seconds after the 5 to read, or a repository that takes all the time to read would
   have none of it linked. Past either, the graph keeps the links it has and is incomplete, which
