@@ -666,6 +666,107 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Up to three places for the tests a change adds or edits (2026-12-18)
+
+An obligation lists up to five existing tests, the best ranked. A test file the analyzed change adds
+has no history, so it cannot earn what an older one gets for having changed with the module, 0.35 to
+0.45, and the cap cut it, even where its test names the changed symbol. "Where a repository keeps
+its packages", below, left this as what still hid burgess's tests. Up to three of the five places
+now go to the change's own tests, and no score changes. On commits the rule had not seen, against a
+criterion written before any rule was compared, it holds, with the code it was designed on and again
+with `main`.
+
+- **What hid them.** By the label of "Whether a test pins a change", below, a test that fails when a
+  changed function is put back to its old code was a candidate past the fifth place for 143
+  functions of the commits already looked at, 130 of them burgess's. With nothing given for history
+  one comes within the five for 96 of them, and with nothing for a mirrored file name for 14 more;
+  either would do for 4, and 4 need both. The other 25 are hidden by neither: older tests that name
+  the symbol, or that import the module the new test reaches through another, fill the places. The
+  change adds the file that catches it for 129 of them, and edits it for 12.
+- **The rule.** The five best ranked are taken as before. While fewer than three of them are the
+  change's own, the next of those takes the place of the last older test: first the tests of files
+  the change adds, then those it adds or edits in others. The first place never changes hands, and
+  the last test shown for naming the symbol gives its place only to another that names it. An
+  obligation that pools the tests of several findings gives out its places by the same function. A
+  whole test file, listed as `<module>`, is never the change's own.
+- **Why places and not scores.** An obligation's coverage status, and a finding's test gap and risk,
+  read whether there is a candidate and the first one's score, so with the scores and the first
+  place left alone none of them can move. Nor does the order of "A change's own tests come before
+  older ones of equal score", below, change: placed before the tests that name the symbol, own tests
+  had pushed out the one useful test of `judge`, which stays here.
+- **Why three.** 63 rules were compared on the 417 functions of those commits: one to four places,
+  for the best tests or for the best of each file, with and without each clause above, and the
+  ranking without history. Today's lists name a test that catches the change for 197. One place
+  makes it 293, two 325, three 338, and four 339, but the fourth loses one and takes 950 more places
+  from older tests. Without the clause on the last test that names the symbol, three lists of the
+  180 development cases lose theirs. Ranking without history reaches 231 and loses two.
+- **With a coverage report.** Where its contexts say which tests ran the changed lines, only those
+  count as the change's own. On claim-ledger's 20 commits, with each suite's report, the rule
+  without this puts out of 18 of the 222 lists a test known to have run the change, for one that did
+  not; with it, of none. The measure below has no coverage reports, so it says nothing of this.
+- **The measure.** The label is that of "Whether a test pins a change". *Shown* counts the functions
+  whose obligations list a test of a file that catches them, *caught* those whose obligations list a
+  test that catches them, or the whole of such a file, and *matched* those that would be shown with
+  no cap. The rule was designed on the commits already looked at, burgess's and those of two more of
+  the author's repositories, both private. It was measured on 47 burgess commits it had not seen, 27
+  of one of those two, and 41 later commits of five repositories: this one, burgess, meal-manager,
+  adaptive-policy-compilation, and another of the author's. Four of them are past the tool's limits
+  for a diff, with the rule or without, and are in no count. While the measure was prepared, `main`
+  took in "A module of up to 100,000 nodes is read", below, which reads burgess's `server.py`, so
+  the criterion had to hold twice, with the same thresholds: added to #227's head, on which the rule
+  was designed, and added to `main`.
+
+| Functions caught, with an obligation | Number | Matched | Shown before | Shown after | Caught before | Caught after |
+| --- | --- | --- | --- | --- | --- | --- |
+| burgess, not seen | 162 | 156 | 94 | 155 | 89 | 148 |
+| burgess, not seen, on `main` | 177 | 173 | 96 | 171 | 89 | 158 |
+| A private repository, not seen | 49 | 48 | 47 | 48 | 46 | 47 |
+| Five repositories, later commits | 150 | 148 | 125 | 147 | 109 | 134 |
+| The same, on `main` | 152 | 150 | 126 | 149 | 109 | 135 |
+
+- **What it loses.** On `main`, one burgess function shown before is not, `KGEngine._new_text_view`.
+  Its commit adds a test file whose tests do not catch that function, and they took three places
+  from older tests, one of them of a file that catches it. One function stays hidden either way: its
+  commit's own tests are not among its candidates at all. The tests listed that catch the change go
+  from 351 to 541 in burgess, and from 344 to 577 on `main`; from 522 to 620 in the later commits;
+  and from 250 to 249 in the private repository.
+- **A label that favors the rule.** What fails when a change is undone is mostly what its commit
+  wrote to pin it, so any rule that lists a change's own tests gains by this label. The criterion
+  counts the tests that catch, not only their files, for this reason, and it asks for failures and
+  notes that nobody wrote for it. Of the functions that none of the change's own tests catch, 26
+  are shown and 14 caught, with the rule or without; on `main`, one of 27 is lost, the one above.
+  Of the 54 red pull-request runs of "The selection's order, measured against real red runs",
+  below, 53 are analyzed. A list names a test of a file that failed in 22 rather than 20, and a test
+  that failed in 12 rather than 11: two more, in Django REST framework's pull request 9879 and
+  anyio's 1329, and one fewer, in rich's 4251, where the test that failed was fifth among tests of
+  equal score, in the order of their names, and the pull request's own tests took its place.
+- **No other result is worse.** The 208 functions of claim-ledger, meal-manager, and distiller keep
+  a test that catches them, and claim-ledger and distiller catch as many as before. The 180
+  development cases of the benchmark give the same findings and obligations: 76 of their 450
+  candidate lists change, 120 tests leave them, and none gets shorter or loses its first test, a
+  test of the change's own, or its last test that spells the symbol. Of the 25 analyses the author
+  judged in the field, 49 lists change, and each of the 38 findings whose list showed the test its
+  note names still shows it. In every analysis of the measure, nothing but the candidate lists
+  differs: no score, coverage status, test gap, risk, finding, obligation, warning, or test
+  selection, and every test that enters a list is the change's own. On the commits already looked
+  at, 2 of 1,196 are not: in a list that pools the tests of several findings, an older test of one
+  takes the place that another's left once each finding's own list changed.
+- **What it costs.** Little. Giving out the places takes at most 0.23% of an analysis's processor
+  time, 30 milliseconds of 13 seconds on a burgess commit. The whole analysis, run five times with
+  each version, in turns, on this repository's v0.35.1..v0.35.2 and three burgess commits, grows by
+  at most 2.2% of its median time with #227's head, and by at most 4.2% of its least processor time
+  with `main`, which others were loading. In instructions, a count that the load hardly moves, it
+  runs 0.1 to 0.3% more, on #227's head, on `main` as measured, and on the `main` it is merged into.
+- **Merged with what came after.** The four entries below came in after the measure. Merged with
+  them, on the 389 commits already looked at, the rule's 778 reports, with the cap and without, are
+  those it gave on `main` wherever `main`'s are as they were, 732 of them, and differ from those
+  only as `main`'s do in the other 46.
+- **What it does not do.** It cannot tell, with no coverage report, a test of the change's own that
+  exercises the changed function from one that does not: `KGEngine._new_text_view`'s places went to
+  such tests. A test that gets what it tests from a fixture of `conftest.py` is no candidate at all,
+  with the cap lifted too, so no place can go to it. Among older tests the order is as it was, and
+  history still ranks them.
+
 ## What a document gives a sensitive name is withheld as its text is written (2026-12-17)
 
 Redaction tells a secret by the name right beside it in the same text, and a document keeps the two

@@ -221,7 +221,13 @@ another case, as a variable `handler` for a function `HANDLER`, is still a menti
 spell it), then one the analyzed change adds or edits, then one whose name shares more words with
 the symbol's class, function, or module, each weighed by how few symbols of the modules beside it
 name it too, then one reaching the symbol through calls rather than only by loading a module whose
-top-level code names it. Category terminology adds only to a test named
+top-level code names it. Up to three of the places the cap leaves are for the tests the change adds
+or edits (`with_own_tests`): a file it adds has no history, and older files that kept changing with
+the module score above it. While fewer than three show, the next one takes the place of the last
+older test, those of added files first. The first place never changes hands, so no coverage status,
+test gap, or risk moves, and the last test shown for naming the symbol gives its place only to
+another that names it. Where a coverage report says which tests ran the changed lines, only those
+count as the change's own. Category terminology adds only to a test named
 after the symbol or its module, one that calls the symbol itself, or one only its file ties to the
 change. A private, undecorated helper that no test reaches or names gets no candidate from a test
 file, since only its module calls it, unless the graph was cut short by its bounds. A change to an
@@ -363,7 +369,8 @@ behaviors while its status and candidate tests hold for each of them. Once every
 joined, their candidates are pooled from each behavior's own mapping and cut to the per-obligation
 cap. Among equal scores the test files take turns, so one file's tests cannot fill every place.
 Within a file, and among the files of one turn, each mapping's first choice comes before any
-mapping's second, so the order the mapper gave each behavior's tests holds. The obligation that
+mapping's second, so the order the mapper gave each behavior's tests holds. The change's own tests
+keep places in the pool as they do in each mapping. The obligation that
 groups high-risk overflow past the global cap reports its least-tested behavior's status. With a
 report, each finding's first obligation that asks for a test also names, in its Given, the changed
 lines of the finding's own code that no test ran (`service._unrun_lines`,
