@@ -18,7 +18,10 @@
   the performance tests alone in one process, so that no other test loads the processors while
   their ceilings are timed; the macOS leg still leaves those out. A worker that dies ends the run,
   as the one process's death did, rather than leaving its test to a new worker. Development needs
-  two more packages, `pytest-xdist` and `execnet`.
+  two more packages, `pytest-xdist` and `execnet`. The five-second ceiling on reading a flood of
+  test labels is a performance test of its own now: with three other workers loading the
+  processors, the read took 5.7 to 9.0 seconds on three of CI's seven legs. What the read finds is
+  still checked on every leg.
 
 ## 0.36.0 - 2026-12-18
 
