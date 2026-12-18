@@ -7,12 +7,13 @@ from semantic_diff_weaver.ast_diff import StructuralDelta, module_references
 from semantic_diff_weaver.call_graph import CallGraph
 from semantic_diff_weaver.errors import ErrorCode, WeaverError
 from semantic_diff_weaver.git_diff import ChangeHistory, GitTreeEntry
-from semantic_diff_weaver.models import LineRange, MappingRule, WeaverConfig
+from semantic_diff_weaver.models import CandidateTest, LineRange, MappingRule, WeaverConfig
 from semantic_diff_weaver.semantic_candidates import build_candidates
 from semantic_diff_weaver.source_layout import importable_name, package_of, source_roots
 from semantic_diff_weaver.test_mapper import (
     MAX_TEST_CLASS_BASES,
     MAX_TEST_HELPERS,
+    NAMING_REASONS,
     Executed,
     IndexedTest,
     TestIndex,
@@ -22,7 +23,9 @@ from semantic_diff_weaver.test_mapper import (
     _subject_words,
     build_test_index,
     defines_tests,
+    executed_reason,
     map_candidate_tests,
+    with_own_tests,
 )
 
 
@@ -562,6 +565,9 @@ def symbol_reasons(
 
 SYMBOL_IN_NAME = "changed symbol token in test name"
 SYMBOL_IN_BODY = "changed symbol token in bounded test body"
+# As the tests of a changed module variable find them in a whole analysis.
+VARIABLE_IN_NAME = "changed module variable in test name"
+VARIABLE_IN_BODY = "changed module variable in bounded test body"
 
 
 def test_a_compound_symbol_name_matches_a_test_name_as_whole_words() -> None:
@@ -2117,6 +2123,143 @@ def test_changing_together_adds_to_what_else_ties_the_test_to_the_module() -> No
 def test_only_a_test_file_of_the_index_is_a_candidate() -> None:
     commits = [{"src/api.py", "tests/test_gone.py", "src/other.py"}] * 3
     assert history_candidates(commits, BILLING) == []
+
+
+def places(ranked: str, limit: int = 5) -> str:
+    """Which of the ranked tests `with_own_tests` lists. Each is a letter: `o` an older test, `e`
+    one the change edits, and `n` one of a file it adds, in capitals when it names the symbol, with
+    a number to tell it from the others, and a `+` when a coverage report says it ran the change."""
+    files = {"o": "tests/test_old.py", "e": "tests/test_kept.py", "n": "tests/test_new.py"}
+    items = [
+        CandidateTest(
+            path=files[name[0].lower()],
+            symbol=name,
+            match_score=0.5,
+            match_reasons=[
+                *([executed_reason(2, 4)] if name.endswith("+") else []),
+                SYMBOL_IN_BODY if name[0].isupper() else "mirrored source/test path",
+            ],
+        )
+        for name in ranked.split()
+    ]
+    own = {
+        (item.path, item.symbol): item.symbol[0].lower() == "n"
+        for item in items
+        if item.symbol[0].lower() != "o"
+    }
+    return " ".join(item.symbol for item in with_own_tests(items, limit, own))
+
+
+@pytest.mark.parametrize(
+    ("ranked", "expected"),
+    [
+        # Three of the five places, from the last older test up, and the ranked order kept.
+        ("o1 o2 o3 o4 o5 o6 n1 n2 n3 n4", "o1 o2 n1 n2 n3"),
+        ("o1 o2 o3 o4 o5 n1", "o1 o2 o3 o4 n1"),
+        # Those that show already count, whichever file they are in.
+        ("o1 n1 o2 o3 o4 o5 n2 n3 n4", "o1 n1 o2 n2 n3"),
+        ("o1 e1 o2 e2 o3 e3 n1", "o1 e1 o2 e2 n1"),
+        ("o1 e1 e2 e3 o2 n1 n2", "o1 e1 e2 e3 o2"),
+        # A file the change adds has no history to rank it, so its tests come before those of a
+        # file the change edits, which may.
+        ("o1 o2 o3 o4 o5 e1 e2 e3 n1", "o1 o2 e1 e2 n1"),
+        ("o1 o2 o3 o4 o5 e1 e2 e3 n1 n2 n3", "o1 o2 n1 n2 n3"),
+        # With every place for one, or nothing past the cap, the order stands.
+        ("o1 o2 n1", "o1 o2 n1"),
+        ("o1 o2 o3 o4 o5 o6", "o1 o2 o3 o4 o5"),
+        ("n1 n2 n3 n4 n5 o1", "n1 n2 n3 n4 n5"),
+    ],
+)
+def test_the_cap_keeps_places_for_the_changes_own_tests(ranked: str, expected: str) -> None:
+    assert places(ranked) == expected
+
+
+@pytest.mark.parametrize(
+    ("ranked", "expected"),
+    [
+        # `O5` alone names the symbol, so the older tests before it give their places.
+        ("o1 o2 o3 o4 O5 n1 n2 n3", "o1 O5 n1 n2 n3"),
+        # Not when the first test names it too, nor when the test that enters does.
+        ("O1 o2 o3 o4 O5 n1 n2 n3", "O1 o2 n1 n2 n3"),
+        ("o1 o2 o3 o4 O5 N1 n2 n3", "o1 o2 N1 n2 n3"),
+        # The one that names it enters last: by then no other place is left to give.
+        ("o1 O2 n1 o3 o4 n2 N3", "o1 O2 n1 n2 N3"),
+    ],
+)
+def test_the_last_test_naming_the_symbol_gives_way_only_to_one_naming_it(
+    ranked: str, expected: str
+) -> None:
+    assert places(ranked) == expected
+
+
+@pytest.mark.parametrize(
+    ("ranked", "expected"),
+    [
+        # Only the change's own test that ran the changed lines takes a place, from whichever other
+        # is last, its own included.
+        ("o1+ o2+ o3+ o4+ o5+ n1 n2+ n3", "o1+ o2+ o3+ o4+ n2+"),
+        ("o1+ o2+ o3+ n1 n2 e1+ n3", "o1+ o2+ o3+ n1 e1+"),
+        # None that did not run them takes the place of one that did.
+        ("o1+ o2+ o3+ o4+ o5+ n1 n2 n3", "o1+ o2+ o3+ o4+ o5+"),
+        # Without one that ran them, no report speaks of any.
+        ("o1 o2 o3 o4 o5 n1 n2 n3", "o1 o2 n1 n2 n3"),
+    ],
+)
+def test_a_coverage_report_says_which_of_the_changes_own_tests_take_a_place(
+    ranked: str, expected: str
+) -> None:
+    assert places(ranked) == expected
+
+
+@pytest.mark.parametrize(
+    ("limit", "expected"),
+    [
+        (0, ""),
+        (1, "o1"),
+        (2, "o1 n1"),
+        (3, "o1 n1 n2"),
+        (4, "o1 n1 n2 n3"),
+        (6, "o1 o2 o3 n1 n2 n3"),
+    ],
+)
+def test_the_first_place_is_never_given(limit: int, expected: str) -> None:
+    """It holds the highest score, which an obligation's coverage status and a finding's test gap
+    read, so neither can move."""
+    assert places("o1 o2 o3 o4 o5 o6 n1 n2 n3 n4", limit) == expected
+
+
+def test_no_place_is_given_where_only_the_first_and_the_one_naming_the_symbol_are_left() -> None:
+    assert places("o1 O2 o3 n1 n2", limit=2) == "o1 O2"
+
+
+def test_the_reasons_that_keep_a_place_are_those_the_mapper_gives() -> None:
+    assert NAMING_REASONS == {SYMBOL_IN_NAME, SYMBOL_IN_BODY, VARIABLE_IN_NAME, VARIABLE_IN_BODY}
+
+
+def test_a_test_file_the_change_adds_shows_beside_older_ones_that_changed_with_the_module() -> None:
+    """The older tests score for what their file changed with, which a new file never can. Each
+    test keeps its score, and the first its place."""
+    using = {"imports": {"src.api.allowed"}, "body_identifiers": frozenset({"allowed"})}
+    older = [plain_test("tests/test_limits.py", f"test_limit_{n}", **using) for n in range(7)]
+    added = [plain_test("tests/test_allowed.py", f"test_allowed_{n}", **using) for n in range(2)]
+    index = TestIndex(tests=[*older, *added], incomplete=False, warnings=[])
+    history = ChangeHistory(commits=(frozenset({"src/api.py", "tests/test_limits.py"}),) * 4)
+
+    def listed(own: dict[tuple[str, str], bool] | None, limit: int = 5) -> dict[str, float]:
+        config = WeaverConfig.model_validate(
+            {"rules": {"max_candidate_tests_per_obligation": limit}}
+        )
+        mapped = map_candidate_tests(
+            [boundary_candidate()], index, config, history=history, own=own
+        )
+        return {item.symbol: item.match_score for item in mapped[0]}
+
+    own = {(test.path, test.symbol): True for test in added}
+    every = listed(own, limit=25)
+    assert listed(None) == {f"test_limit_{n}": every[f"test_limit_{n}"] for n in range(5)}
+    shown = ["test_limit_0", "test_limit_1", "test_limit_2", "test_allowed_0", "test_allowed_1"]
+    assert list(listed(own).items()) == [(name, every[name]) for name in shown]
+    assert every["test_allowed_0"] < every["test_limit_6"]
 
 
 def executed_candidates(

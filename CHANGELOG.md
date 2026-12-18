@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Candidate tests:** up to three of the five tests an obligation lists are now the analyzed
+  change's own, the tests it adds or edits. A test file the change adds has no history, so it could
+  not earn the 0.35 to 0.45 that an older test gets for having changed with the module, and the cap
+  cut it, even where its test named the changed symbol. The five best ranked are taken as before,
+  and while fewer than three of them are the change's own, the next of those takes the place of the
+  last older test. The first place never changes hands, so no coverage status, test gap, or risk
+  moves, and the last test shown for naming the symbol gives its place only to another that names
+  it. Where a coverage report says which tests ran the changed lines, only those count as the
+  change's own. No score changes. On 45 burgess commits the rule had not seen, the lists name a test
+  that fails when a change is undone for 158 of the 177 changed functions that a test catches,
+  against 89, and on 39 later commits of five repositories for 135 of 152, against 109. The 180
+  development cases of the benchmark give the same findings and obligations, and 76 of their 450
+  candidate lists change. `docs/decisions.md` records the measure. No schema change.
 - **Security:** what an API schema or a configuration file gives a sensitive name is redacted at any
   depth under it. Redaction tells a secret by the name right beside it in the same text, and a
   document keeps the two apart, so three forms reached the brief, the JSON, and a model's input: the

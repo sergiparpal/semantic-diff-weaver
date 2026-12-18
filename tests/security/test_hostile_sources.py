@@ -133,9 +133,7 @@ def test_a_changed_test_whose_old_code_is_too_deep_is_not_called_new(
     assert ("tests/test_deep.py", "test_hostile") in {
         (item.path, item.symbol) for item in index.tests
     }
-    assert (
-        test_mapper.changed_tests(repo, base, head, index, changed, WeaverConfig()) == frozenset()
-    )
+    assert test_mapper.changed_tests(repo, base, head, index, changed, WeaverConfig()) == {}
     assert _analyzed(
         repo_factory,
         {"tests/test_deep.py": HOSTILE_TEST.format(top="", body=f"assert {expression}")},

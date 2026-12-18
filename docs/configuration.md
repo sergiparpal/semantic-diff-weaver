@@ -250,6 +250,12 @@ commits, and 0.45 for four or more; for a test that other evidence already ties 
 same weight adds to its score. Its reason says how many: "changed with src/shop/money.py in 4 of its
 last 20 commits".
 
+A test file the change itself adds has no history, so older ones could take every place of an
+obligation's list, `rules.max_candidate_tests_per_obligation`, 5 by default. Up to three of those
+places are for the tests the change adds or edits. Each that the order leaves out takes the place of
+the last older test, those of added files first, and never the first place. Every test keeps the
+score its reasons give it.
+
 Only the history up to the base is read, so the change under review is no evidence about itself,
 and merges are left out, since their files are their parents' changes again. A commit that changed
 more than 30 files — a reformat, a rename, a release — says nothing about which test goes with
@@ -322,8 +328,9 @@ lines are named once, in the obligation that comes first.
 
 A run measured with per-test contexts also records which test executed each line, and a test that
 executed a changed line is then a candidate test for that finding, whatever its name, imports, or
-calls show. Record the contexts with pytest-cov, and pass the `.coverage` data file the run leaves
-beside its report:
+calls show. Of the tests the change adds or edits, only those that did then have [places kept for
+them](#test-history). Record the contexts with pytest-cov, and pass the `.coverage` data file the
+run leaves beside its report:
 
 ```bash
 COVERAGE_CORE=ctrace python -m pytest --cov=src --cov-context=test --cov-report=json:coverage.json
