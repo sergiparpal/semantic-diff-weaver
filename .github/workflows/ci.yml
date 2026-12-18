@@ -129,9 +129,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      HERMES_TAG: "v1.0.5"
+      HERMES_TAG: "v1.0.7"
       # The commit the tag names when it was verified. A tag can be moved; this cannot.
-      HERMES_COMMIT: "e84079c39520fd83a678a41cbeaab2c01dc4c114"
+      HERMES_COMMIT: "364f6582025d4c9c85690e1030924699f175b02d"
       # The uv that Hermes's installer pins at that tag, in its scripts/install.sh.
       UV_VERSION: "0.13.5"
     steps:

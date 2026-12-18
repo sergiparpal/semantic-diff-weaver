@@ -151,6 +151,46 @@ validate registration without requiring Hermes or a live model.
   loads in Hermes's dependency environment with both tools and analyzes a change with Pydantic
   2.14.1 and PyYAML 6.0.3, and entry-point and directory discovery pass.
 
+## Compatibility snapshot (2026-12-18)
+
+- Hermes v1.0.6 came out on 2026-12-16, ten hours after v1.0.5, and v1.0.7 on 2026-12-18, 767
+  commits after v1.0.5 by GitHub's comparison. Release 0.36.0's check found both, and the release
+  went out tested on v1.0.5. `hermes-current` moves straight to v1.0.7: tag `v1.0.7`, commit
+  `364f6582025d4c9c85690e1030924699f175b02d`, and uv 0.13.5, which its installer still pins. CI does
+  not test v1.0.6.
+- Compared file by file between v1.0.5 and v1.0.7:
+  - Identical: `agent/plugin_llm.py`; the module `tools.plugin_guard` that forwards to the scanner;
+    the scanner, still `plugin-guard-v17` with the pattern set `skills-guard-v18`, and its step-down
+    of a finding in a test tree; the admission module; the record of the committed dependency
+    environment; the publication of a plugin selection; the modules of `hermes plugins install`,
+    `enable`, `update`, and `list --json`; the plugin manager's module; and the registration of
+    skills. In `PluginContext` only the registration of a dashboard sign-in provider changed, so the
+    signatures of `register_tool`, `register_skill`, `PluginManager.discover_and_load`, and
+    `list_plugins` are as before. Hermes's lock still resolves Pydantic 2.14.1 and PyYAML 6.0.3, and
+    Hermes still requires Python 3.11 to 3.14.
+  - The tag's `pyproject.toml` declares Hermes's version as 1.0.6, where the tags before it declared
+    the placeholder 0.0.0, so a Hermes built from v1.0.7 reports 1.0.6 as its distribution version.
+    Hermes still names itself from its checkout: `hermes --version` prints v1.0.7. The checks told a
+    build from a tag only by the placeholder, so run on the code this change started from, they
+    labelled their result "Hermes 1.0.6". `scripts/verify_hermes.py` now also tells such a build by
+    its install from a directory, which the installer records as `dir_info` in the distribution's
+    `direct_url.json`, and names it as Hermes names itself: "1.0.7 (source checkout 364f6582025d)".
+    A release installed from PyPI by name, as `hermes-compatibility` installs 0.14.0, has no such
+    record and is still named by its metadata.
+  - `hermes_cli/version_info.py` finds the release a checkout is on with `git describe` and an
+    ancestry check before it walks every tag. In the job's clone of the tag it names 1.0.7.
+  - What else changed is off this plugin's path: the host that runs a plugin in a process of its
+    own when `plugins.isolation` asks for one, where by default plugins load in Hermes's process;
+    the hosts the plugin catalog is fetched from; and a Nous Portal sign-in that a plugin may
+    declare with `requires_auth`, which this plugin does not.
+- The job's steps ran locally first, in a sandbox that hid the home directory and passed on no
+  variable of the shell's. The install enabled the plugin at the first try, and the scan gave
+  `caution` with the counts v1.0.5 gives in CI for the code this change started from: 1 high, in
+  `tests/security/test_hidden_changes.py`, 170 medium, and 15 low. The plugin loaded with both tools
+  and analyzed a change on Hermes's Pydantic and PyYAML, and entry-point and directory discovery
+  passed. Both checks named the release "1.0.7 (source checkout 364f6582025d)", and the scanner
+  found the same findings in this change as in its parent.
+
 ## Compatibility snapshot (2026-12-16)
 
 - The weekly `hermes-release` workflow opened issue 222 for Hermes v1.0.4, of 2026-12-14, and
