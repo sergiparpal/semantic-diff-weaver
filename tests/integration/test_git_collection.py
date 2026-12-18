@@ -1,8 +1,41 @@
 from __future__ import annotations
 
+import semantic_diff_weaver.git_diff.repository as repository_module
 from semantic_diff_weaver.ast_diff import analyze_ast
 from semantic_diff_weaver.git_diff import GitRepository, collect_diff
+from semantic_diff_weaver.git_diff.process import run_bounded_process
 from semantic_diff_weaver.models import WeaverConfig
+from semantic_diff_weaver.service import analyze
+
+
+def test_an_analysis_lists_its_head_commit_once(repo_factory, monkeypatch) -> None:
+    """Test selection, the test index, the call graph, and the README lookup each list it, and
+    each Git process costs tens of milliseconds on macOS and Windows."""
+    repo_path, base, head = repo_factory(
+        {
+            "README.md": "# Shop\n",
+            "shop/__init__.py": "",
+            "shop/money.py": "def total(items):\n    return sum(items)\n",
+            "tests/test_money.py": (
+                "from shop.money import total\n\n\ndef test_total():\n    assert total([1]) == 1\n"
+            ),
+        },
+        {"shop/money.py": "def total(items):\n    return sum(items) + 1\n"},
+    )
+    commands: list[list[str]] = []
+
+    def spy(*args, **kwargs):
+        commands.append(args[0])
+        return run_bounded_process(*args, **kwargs)
+
+    monkeypatch.setattr(repository_module, "run_bounded_process", spy)
+    envelope = analyze({"repo_path": str(repo_path), "base_ref": base, "head_ref": head})
+    assert envelope["success"] is True
+    assert [test["path"] for test in envelope["analysis"]["test_selection"]["tests"]] == [
+        "tests/test_money.py"
+    ]
+    listings = [command for command in commands if "ls-tree" in command and "-r" in command]
+    assert listings == [listings[0]] and head in listings[0]
 
 
 def test_add_delete_and_no_change_paths(repo_factory) -> None:
