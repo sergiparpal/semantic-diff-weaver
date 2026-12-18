@@ -706,6 +706,71 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## An API schema's places are written as far as a place is read (2026-12-18)
+
+`schema_diff/compare.py` records up to 500 changes of an API schema, and each kept its whole place,
+the `location` that redaction and the shown text read, and the path of property names down to the
+change, the JSON `pointer` that a scenario quotes as the field a test sends or reads. A place
+repeats every key above it, so a long name was kept once for each change below it. One property name
+of 400,000 characters above 5,000 properties whose type changed, a JSON Schema of 549 KB, took
+402 MB and 2.4 seconds to compare, and one of 1 MB took 903 MB. A parameter's name did the same to
+the changes in its schema: 400,000 characters above 5,000 properties took 203 MB. An alias repeats a
+name without repeating its text, so a YAML schema of 35 KB that sets a name of 20,000 characters at
+each of 26 levels above 600 properties took 529 MB, and a whole analysis of it 536 MB. Building each
+property's path also copied the whole path above it, even where nothing changed, so a schema of
+958 KB whose 9,000 properties under a name of 500,000 characters changed only their descriptions
+took 4.9 seconds. A pull request could end a CI runner or the MCP server's process this way.
+
+- **Each name is written as far as a place is read.** Redaction (`withheld.Way`) and the shown text
+  read the first 1,200 characters of a place (`withheld.MAX_READ_CHARS`), and a scenario quotes 120
+  characters of one. A property's, a parameter's, a media type's, a response's, and a security
+  scheme's name, and an unknown keyword, are written into a place that far. The symbol is cut at
+  200 characters, as it was.
+- **A path keeps the start of its parent's and of its own name.** The path down to a property is cut
+  as it is built: its parent's path as far as a place is read, then the property's own name as far.
+  The start says where the property sits, which a scenario quotes as the field a test sends or
+  reads, and the end is the property's own name, which a scenario takes off its place to say what
+  the property sits in. A place then holds a few such cuts however long or deep the names above it,
+  and building a property's path copies no more than that.
+- **A name that opens a place keeps its start past its blanks too.** A place that ends with a
+  keyword is written without the blanks it opens with, so where a path or a keyword opens it,
+  redaction reads the 1,200 characters after them: a property named with 2,000 blanks and
+  `password` has its `default` withheld. Such a name keeps as many again past its blanks, and
+  redaction reads them still.
+- **Cutting each place as a change is recorded was rejected.** It bounds what the changes keep, but
+  each place and each property's path would still be built whole: the 958 KB schema whose
+  descriptions alone changed would still take 4.9 seconds. Keeping only a path's start would lose
+  its last name, which says where in its place a property sits.
+- **What is the same.** Every place keeps its first 1,200 characters, with and without the blanks it
+  opens with, so redaction and the shown text read what they read. A scenario quotes a place, a
+  path, or a keyword with its blanks collapsed, as far as 120 characters, so it quotes the same of
+  every name of up to 1,200 characters, and of a longer one where those hold what it quotes. A
+  longer name that is mostly blanks there, or that holds a dot only past them, which a scenario took
+  for a level, is read as its first 1,200 characters. No place or path reaches the JSON output or a
+  model's input, and evidence IDs follow the order of the changes, which does not change. Every
+  revision of an API schema under 1 MB in the histories of 24 public repositories was compared with
+  the one before it, or with nothing where it is the first one cloned, both ways, by the old code
+  and the new: 11,788 pairs of 6,792 files and 727,113 changes, with every field of every
+  change, its metadata included, and their order the same, and the 90 comparisons that stop at 500
+  changes stop at the same one. No place or path in them is longer than 92 characters, so none was
+  cut.
+  `tests/unit/test_schema_diff.py` compares the two ways on a JSON Schema and an OpenAPI document
+  with long names at each place a name is written, the old way being the new with no bound, and
+  `tests/security/test_schema_inputs.py` bounds a whole analysis of the 549 KB and the 35 KB schemas
+  under 40 MB, where they took 407 MB and 536 MB.
+- **What it costs.** The 549 KB schema takes 1.8 MB and 0.03 seconds to compare, the 1 MB one
+  1.8 MB, the parameter's 2.0 MB, the 35 KB one 1.9 MB and 0.01 seconds, and the 958 KB one
+  0.04 seconds. Real schemas cost what they did but for a call or two more for each property: the
+  eight largest revisions of each of nine of the repositories above, 72 of 32 MB, take 1.2 percent
+  more instructions to compare, and none more than 6.5 percent.
+- **What is left.** Two shapes outside the places still take memory that grows with a name's or a
+  value's length times what repeats it. A parameter is matched across revisions by a key of where
+  it goes and its name, written for each operation, so a YAML schema of 502 KB whose aliases give
+  720 operations a parameter whose `in` holds 500,000 characters takes 721 MB with nothing changed.
+  A value that holds names alone, as a security requirement does, is written whole as JSON before
+  it is cut, so one whose aliases repeat a scope of 100,000 characters 10,000 times, in 100 KB,
+  takes 2.0 GB and 9 seconds.
+
 ## A name in camel case is sensitive where its last word is (2026-12-18)
 
 The patterns tell a sensitive name by a word that starts it or follows a `_` or a `-`. `db_password`
@@ -930,10 +995,11 @@ own configuration files, so a pull request could end a CI runner or the MCP serv
   a dot, empty keys, depths past 32, and more than 500 changes.
   `tests/security/test_config_inputs.py` bounds a whole analysis of the long key and of the aliases
   under 40 MB, where they took 402 MB and 597 MB.
-- **What is left.** `schema_diff/compare.py` compares API schemas and writes no path for each value,
-  but each of the 500 changes it may record keeps its whole location and JSON pointer: one property
-  name of 400,000 characters above 5,000 properties, a schema of 549 KB, takes 402 MB and 2.2
-  seconds.
+- **What was left** is fixed. `schema_diff/compare.py` compares API schemas and writes no path for
+  each value, but each of the 500 changes it may record kept its whole location and JSON pointer:
+  one property name of 400,000 characters above 5,000 properties, a schema of 549 KB, took 402 MB
+  and 2.2 seconds. Each name is now written there as far as a place is read, as the entry above, "An
+  API schema's places are written as far as a place is read", records.
 
 ## Up to three places for the tests a change adds or edits (2026-12-18)
 

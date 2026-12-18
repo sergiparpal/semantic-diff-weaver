@@ -13,6 +13,12 @@ response, a reusable component, or a standalone JSON Schema: one change means di
 there, so the classification reads it. A delta within a schema also names the path of keys down
 to what changed, `status` or `address.city`, which is the field a test sends or reads (see
 `schema_scenarios`).
+
+A key may be as long as the document, and a place repeats the keys above it, so each key is written
+into a place as far as a place is read (`withheld.MAX_READ_CHARS`), and the path down to a property
+is cut as it is built, to the start of its parent's path and of its own name, which say where the
+property sits and which it is. A place then holds a few such cuts however long the names above it,
+where each change once kept them whole.
 """
 
 from __future__ import annotations
@@ -23,6 +29,7 @@ from typing import Any
 from ..ast_diff import StructuralDelta
 from .deltas import ABSENT, Deltas
 from .load import JsonValue
+from .withheld import MAX_READ_CHARS
 
 HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 # Words for people and for tooling: none changes what an API accepts or returns.
@@ -128,8 +135,29 @@ def _location(prefix: str, pointer: str, keyword: str = "") -> str:
     return f"{place} {keyword}".strip() if keyword else place or "schema"
 
 
-def _child(pointer: str, name: str) -> str:
-    return f"{pointer}.{name}" if pointer else name
+def _cut(key: str) -> str:
+    """A key as a place names it: as far as what is read of a place, past which no name, quote,
+    or redaction reads."""
+    return key[:MAX_READ_CHARS]
+
+
+def _opening(text: str) -> str:
+    """A key, or a path of keys, where it opens a place: cut as `_cut` cuts it, and as far again
+    past the blanks it opens with, which `_location` strips from a place that ends with a keyword.
+    The place then reads what it read of the whole."""
+    if len(text) <= MAX_READ_CHARS:
+        return text
+    blanks = len(text) - len(text.lstrip())
+    return text[:MAX_READ_CHARS] + text[max(blanks, MAX_READ_CHARS) : blanks + MAX_READ_CHARS]
+
+
+def _child(pointer: str, name: str, *, opening: bool) -> str:
+    """The path of keys down to a property, as far as what is read of one: the start of its
+    parent's, and of its own name, which a property's place ends with. Its first name opens the
+    place where nothing comes before the path in it."""
+    if pointer:
+        return f"{_opening(pointer)}.{_cut(name)}"
+    return _opening(name) if opening else _cut(name)
 
 
 def _compare_schema(
@@ -176,17 +204,22 @@ def _compare_schema(
         )
         return
 
+    # The path opens the place where no prefix comes before it, and a keyword does where no path
+    # does either.
+    opening = not prefix
+
     def keyword_delta(keyword: str, kind: str) -> None:
         before, after = old.get(keyword, ABSENT), new.get(keyword, ABSENT)
         if before != after:
+            written = _opening(keyword) if opening and not pointer else _cut(keyword)
             deltas.add(
                 symbol,
                 kind,
                 before,
                 after,
-                location=_location(prefix, pointer, keyword),
+                location=_location(prefix, pointer, written),
                 context=context,
-                keyword=keyword,
+                keyword=written,
                 pointer=pointer,
             )
 
@@ -217,25 +250,27 @@ def _compare_schema(
         _mapping(new.get("properties")),
     )
     for name in sorted(old_properties.keys() - new_properties.keys()):
+        child = _child(pointer, name, opening=opening)
         deltas.add(
             symbol,
             "schema_property_removed",
             old_properties[name],
             ABSENT,
-            location=_location(prefix, _child(pointer, name)),
+            location=_location(prefix, child),
             context=context,
-            pointer=_child(pointer, name),
+            pointer=child,
             required=name in old_required,
         )
     for name in sorted(new_properties.keys() - old_properties.keys()):
+        child = _child(pointer, name, opening=opening)
         deltas.add(
             symbol,
             "schema_property_added",
             ABSENT,
             new_properties[name],
-            location=_location(prefix, _child(pointer, name)),
+            location=_location(prefix, child),
             context=context,
-            pointer=_child(pointer, name),
+            pointer=child,
             required=name in new_required,
         )
     for name in sorted(old_properties.keys() & new_properties.keys()):
@@ -244,14 +279,14 @@ def _compare_schema(
             old_properties[name],
             new_properties[name],
             prefix=prefix,
-            pointer=_child(pointer, name),
+            pointer=_child(pointer, name, opening=opening),
             context=context,
             deltas=deltas,
             depth=depth + 1,
         )
     for keyword, nested in (
-        ("items", f"{pointer}[]"),
-        ("additionalProperties", _child(pointer, "*")),
+        ("items", f"{_opening(pointer)}[]"),
+        ("additionalProperties", _child(pointer, "*", opening=opening)),
     ):
         before, after = old.get(keyword, ABSENT), new.get(keyword, ABSENT)
         if before == after:
@@ -323,7 +358,7 @@ def _compare_content(
             "api_media_type_removed",
             old_media[media],
             ABSENT,
-            location=f"{prefix} {media}",
+            location=f"{prefix} {_cut(media)}",
             context=context,
         )
     for media in sorted(new_media.keys() - old_media.keys()):
@@ -332,7 +367,7 @@ def _compare_content(
             "api_media_type_added",
             ABSENT,
             new_media[media],
-            location=f"{prefix} {media}",
+            location=f"{prefix} {_cut(media)}",
             context=context,
         )
     for media in sorted(old_media.keys() & new_media.keys()):
@@ -341,7 +376,7 @@ def _compare_content(
             symbol,
             before.get("schema", ABSENT),
             after.get("schema", ABSENT),
-            prefix=f"{prefix} {media}",
+            prefix=f"{prefix} {_cut(media)}",
             pointer="",
             context=context,
             deltas=deltas,
@@ -398,7 +433,7 @@ def _compare_parameters(
             "api_parameter_removed",
             old[key],
             ABSENT,
-            location=f"parameter {key}",
+            location=f"parameter {_cut(key)}",
             context="request",
             required=old[key].get("required") is True,
         )
@@ -408,19 +443,20 @@ def _compare_parameters(
             "api_parameter_added",
             ABSENT,
             new[key],
-            location=f"parameter {key}",
+            location=f"parameter {_cut(key)}",
             context="request",
             required=new[key].get("required") is True,
         )
     for key in sorted(old.keys() & new.keys()):
         before, after = old[key], new[key]
+        place = f"parameter {_cut(key)}"
         if (before.get("required") is True) != (after.get("required") is True):
             deltas.add(
                 symbol,
                 "api_parameter_required_change",
                 before.get("required", False),
                 after.get("required", False),
-                location=f"parameter {key} required",
+                location=f"{place} required",
                 context="request",
                 keyword="required",
                 required=after.get("required") is True,
@@ -429,7 +465,7 @@ def _compare_parameters(
             symbol,
             _parameter_schema(before),
             _parameter_schema(after),
-            prefix=f"parameter {key}",
+            prefix=place,
             pointer="",
             context="request",
             deltas=deltas,
@@ -438,7 +474,7 @@ def _compare_parameters(
             symbol,
             before.get("content"),
             after.get("content"),
-            prefix=f"parameter {key}",
+            prefix=place,
             context="request",
             deltas=deltas,
         )
@@ -481,7 +517,7 @@ def _compare_responses(symbol: str, old: Any, new: Any, deltas: Deltas) -> None:
             "api_response_removed",
             old_responses[status],
             ABSENT,
-            location=f"response {status}",
+            location=f"response {_cut(status)}",
             context="response",
         )
     for status in sorted(new_responses.keys() - old_responses.keys()):
@@ -490,25 +526,25 @@ def _compare_responses(symbol: str, old: Any, new: Any, deltas: Deltas) -> None:
             "api_response_added",
             ABSENT,
             new_responses[status],
-            location=f"response {status}",
+            location=f"response {_cut(status)}",
             context="response",
         )
     for status in sorted(old_responses.keys() & new_responses.keys()):
         before, after = old_responses[status], new_responses[status]
         if before == after:
             continue
+        prefix = f"response {_cut(status)}"
         if not isinstance(before, dict) or not isinstance(after, dict):
             deltas.add(
                 symbol,
                 "schema_keyword_change",
                 before,
                 after,
-                location=f"response {status}",
+                location=prefix,
                 context="response",
                 keyword="response",
             )
             continue
-        prefix = f"response {status}"
         _compare_ref(symbol, before, after, location=prefix, context="response", deltas=deltas)
         _compare_content(
             symbol,
@@ -583,7 +619,7 @@ def _compare_document_level(old: Any, new: Any, kind: str, deltas: Deltas) -> No
                 "api_security_change",
                 before,
                 after,
-                location=f"security scheme {name}",
+                location=f"security scheme {_cut(name)}",
                 context="request",
             )
     for name in SERVER_FIELDS:

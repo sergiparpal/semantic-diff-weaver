@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Security:** an API schema is compared in memory that grows with the document, not with a
+  name's length times the changes below it. Each of the 500 changes a schema may record kept its
+  whole place and the path of names down to it, so one property name of 400,000 characters above
+  5,000 properties whose type changed, a JSON Schema of 549 KB, took 402 MB to compare, one of
+  1 MB took 903 MB, and a YAML schema of 35 KB whose aliases set a name of 20,000 characters at 26
+  levels above 600 properties took 529 MB. Building each property's path copied the path above it
+  too, so a schema of 958 KB whose properties under a long name changed only their descriptions
+  took 4.9 seconds. A pull request could end a CI runner or the MCP server's process this way. Each
+  name is now written into a place as far as the 1,200 characters that redaction and a finding read
+  of one, and the path down to a property keeps the start of its parent's and of its own name: those
+  schemas take about 2 MB, and at most 0.04 seconds. Redaction and the shown text read the same, and
+  a name longer than 1,200 characters is quoted no further than those. In the histories of 24 public
+  repositories, 11,788 pairs of revisions of 6,792 API schemas, compared both ways, give the same
+  changes, field by field, in the same order; none holds a name or path long enough to be cut.
+  `docs/decisions.md` records the limit and two shapes it leaves. No error code, evidence ID, or
+  schema changes.
 - **Security:** what a name in camel case is given is redacted where its last word is sensitive, as
   in `dbPassword`, `adminPassword`, `refreshToken`, `DBPassword`, and `githubAPIToken`. A sensitive
   word was told only at the start of a name or after a `_` or a `-`, so `dbPassword = '…'`,
