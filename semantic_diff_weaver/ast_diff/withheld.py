@@ -33,7 +33,7 @@ _WORD = re.compile(r"\w")
 # The end of a name that holds a secret itself, as `db_password` and `secret_access_key` do, where
 # `token_limit` and `password_min_length` hold something about one: only a name of the first kind
 # is given a number to withhold.
-_HOLDS_A_SECRET = re.compile(rf"(?ix)(?<![a-z0-9]){SENSITIVE_WORD}(?:(?:[_-]access)?[_-]key)?\Z")
+HOLDS_A_SECRET = re.compile(rf"(?ix)(?<![a-z0-9]){SENSITIVE_WORD}(?:(?:[_-]access)?[_-]key)?\Z")
 # The names of a keyword or a key that say nothing of what it holds, which is then still what the
 # name around it is given: `password=Field(default='…')`. Any other, as `algorithm` or
 # `description`, names what it holds, and that is no secret.
@@ -256,7 +256,7 @@ def _tells(value: object, part: _Part) -> bool:
     if isinstance(value, str):
         return _WORD.search(value) is not None
     number = type(value) in (int, float, complex)
-    return number and part.whole and _HOLDS_A_SECRET.search(part.owner) is not None
+    return number and part.whole and HOLDS_A_SECRET.search(part.owner) is not None
 
 
 @lru_cache(maxsize=1024)

@@ -5,8 +5,10 @@ and it ended a string at a quote of either kind. So the brief showed the literal
 after an apostrophe in it. And the analysis quoted some literals without the name beside which
 redaction finds them: a call within the argument it is passed as, a default, the value of two
 targets, a line of several. Nor did redaction read a comma between a name and its literal, as in
-`os.getenv('PASSWORD', 'x')`. Each form here is a commit, and the literal is looked for in all that
-an analysis gives: the JSON, the Markdown, and what a model is sent.
+`os.getenv('PASSWORD', 'x')`. A document keeps the two apart as well: the `default` of a property
+`password`, or what a configuration file nests under `credentials`. Each form here is a commit, and
+the literal is looked for in all that an analysis gives: the JSON, the Markdown, and what a model is
+sent.
 """
 
 from __future__ import annotations
@@ -184,16 +186,15 @@ FORMS = {
 }
 
 
-@pytest.mark.parametrize(("before", "after"), FORMS.values(), ids=FORMS)
-def test_a_changed_literal_is_shown_nowhere(repo_factory, before: str, after: str) -> None:
+def _assert_shown_nowhere(repo_factory, path: str, before: str, after: str, **files: str) -> None:
     """Nor does what is shown depend on it. The same change of two other secrets gives the same but
     for the ids of the analysis and the commits, so nothing tells a digest or a length, which a
     guess could be checked against."""
     first, second = (
         _leaves(
             repo_factory,
-            {"app.py": before.replace("SECRET", old).replace("KEPT", new)},
-            {"app.py": after.replace("SECRET", new).replace("KEPT", new)},
+            {**files, path: before.replace("SECRET", old).replace("KEPT", new)},
+            {**files, path: after.replace("SECRET", new).replace("KEPT", new)},
         )
         for old, new in ((OLD, NEW), OTHERS)
     )
@@ -203,6 +204,11 @@ def test_a_changed_literal_is_shown_nowhere(repo_factory, before: str, after: st
         re.sub(r"\bsdw_[0-9a-f]{32}\b|\b[0-9a-f]{40}\b", "", left) for left in (first, second)
     )
     assert first == second
+
+
+@pytest.mark.parametrize(("before", "after"), FORMS.values(), ids=FORMS)
+def test_a_changed_literal_is_shown_nowhere(repo_factory, before: str, after: str) -> None:
+    _assert_shown_nowhere(repo_factory, "app.py", before, after)
 
 
 def test_an_added_module_shows_no_literal(repo_factory) -> None:
@@ -289,3 +295,121 @@ def test_a_readme_sends_a_model_no_literal(repo_factory) -> None:
     )
     assert "# Greeter" in left and "PRIVATE_KEY=[REDACTED]" in left
     assert not [word for word in WORDS if word in left]
+
+
+def _api(body: str = "{}", *, operation: str = "", root: str = "") -> str:
+    """An OpenAPI document whose one operation takes a login with these properties."""
+    return (
+        f"openapi: 3.0.3\ninfo: {{title: Shop, version: '1'}}\n{root}paths:\n  /login:\n    post:\n"
+        "      requestBody:\n        content:\n          application/json:\n"
+        f"            schema: {{type: object, properties: {body}}}\n"
+        f"      {operation or 'responses: {default: {description: ok}}'}\n"
+    )
+
+
+def _responding(headers: str) -> str:
+    return f"responses: {{default: {{description: ok, headers: {headers}}}}}"
+
+
+def _swagger(default: str) -> str:
+    parameter = f"{{name: password, in: formData, type: string, default: {default}}}"
+    return (
+        "swagger: '2.0'\ninfo: {title: Shop, version: '1'}\npaths:\n  /login:\n    post:\n"
+        f"      parameters: [{parameter}]\n      responses: {{default: {{description: ok}}}}\n"
+    )
+
+
+def _json_schema(properties: str) -> str:
+    schema = "https://json-schema.org/draft/2020-12/schema"
+    return f'{{"$schema": "{schema}", "type": "object", "properties": {properties}}}'
+
+
+SETTINGS = "version: 1\npaths:\n  config_files: ['config/**']\n"
+# What an API schema and a configuration file that the repository names give a sensitive name, each
+# with the path it is committed to: SECRET and KEPT as in `FORMS`.
+DOCUMENTS = {
+    "default": ("api.yaml", *[_api("{password: {type: string, default: SECRET}}")] * 2),
+    "const": ("api.yaml", *[_api("{password: {const: SECRET}}")] * 2),
+    "enum": ("api.yaml", *[_api("{password: {enum: [SECRET, null]}}")] * 2),
+    "enum that lost one": (
+        "api.yaml",
+        _api("{password: {enum: [SECRET, KEPT]}}"),
+        _api("{password: {enum: [KEPT]}}"),
+    ),
+    "enum that gained one": (
+        "api.yaml",
+        _api("{password: {enum: [null]}}"),
+        _api("{password: {enum: [null, SECRET]}}"),
+    ),
+    "property of a sensitive object": (
+        "api.yaml",
+        *[_api("{credentials: {type: object, properties: {user: {default: SECRET}}}}")] * 2,
+    ),
+    "items of a list": ("api.yaml", *[_api("{api_keys: {items: {default: SECRET}}}")] * 2),
+    "any of several": ("api.yaml", *[_api("{password: {anyOf: [{const: SECRET}]}}")] * 2),
+    "property added": (
+        "api.yaml",
+        _api(),
+        _api("{password: {type: string, example: SECRET}}"),
+    ),
+    "property removed": (
+        "api.yaml",
+        _api("{login: {properties: {token: {examples: [SECRET]}}}}"),
+        _api(),
+    ),
+    "parameter": (
+        "api.yaml",
+        *[
+            _api(
+                operation="parameters: [{name: api_key, in: query, schema: {default: SECRET}}]",
+            )
+        ]
+        * 2,
+    ),
+    "parameter added": (
+        "api.yaml",
+        _api(),
+        _api(operation="parameters: [{example: SECRET, name: X-Api-Key, in: header}]"),
+    ),
+    "response header": (
+        "api.yaml",
+        *[_api(operation=_responding("{X-Auth-Token: {example: SECRET}}"))] * 2,
+    ),
+    "server variable": (
+        "api.yaml",
+        *[_api(root="servers: [{url: /, variables: {password: {default: SECRET}}}]\n")] * 2,
+    ),
+    "reusable schema": (
+        "api.yaml",
+        *[_api(root="components: {schemas: {Password: {default: SECRET}}}\n")] * 2,
+    ),
+    "reusable schema added": (
+        "api.yaml",
+        _api(),
+        _api(root="components: {schemas: {Password: {type: string, default: SECRET}}}\n"),
+    ),
+    "Swagger parameter": ("api.yaml", *[_swagger("SECRET")] * 2),
+    "JSON Schema": ("login.json", *[_json_schema('{"password": {"default": SECRET}}')] * 2),
+    "setting under a sensitive key": ("config/app.yaml", *["credentials: {value: SECRET}\n"] * 2),
+    "setting of any name under one": (
+        "config/app.yaml",
+        *["db: {credentials: {primary: {user: SECRET}}}\n"] * 2,
+    ),
+    "list of settings": ("config/app.yaml", *["passwords: [SECRET, KEPT]\n"] * 2),
+    "setting added": ("config/app.yaml", "tries: 1\n", "credentials: {value: SECRET}\n"),
+    "setting named beside its value": (
+        "config/app.yaml",
+        *["env: [{name: DB_PASSWORD, value: SECRET}]\n"] * 2,
+    ),
+    "setting of a table": ("config/app.toml", *["[credentials]\nvalue = SECRET\n"] * 2),
+    "setting in JSON": ("config/app.json", *['{"credentials": {"value": SECRET}}'] * 2),
+}
+
+
+@pytest.mark.parametrize(("path", "before", "after"), DOCUMENTS.values(), ids=DOCUMENTS)
+def test_what_a_document_gives_a_sensitive_name_is_shown_nowhere(
+    repo_factory, path: str, before: str, after: str
+) -> None:
+    _assert_shown_nowhere(
+        repo_factory, path, before, after, **{".semantic-diff-weaver.yaml": SETTINGS}
+    )

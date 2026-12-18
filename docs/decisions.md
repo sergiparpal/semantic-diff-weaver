@@ -666,6 +666,104 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## What a document gives a sensitive name is withheld as its text is written (2026-12-17)
+
+Redaction tells a secret by the name right beside it in the same text, and a document keeps the two
+apart. `schema_diff/` writes a value after its location, as in `password default: "…"`, so three
+forms were followed from a commit to the brief, the JSON, and what a model is sent:
+
+- the `default`, the `enum`, or the `const` of an API schema's property `password`;
+- what a configuration file nests under a sensitive key, as in `credentials: {value: …}`;
+- the list it gives a plural, `passwords: […]`, which the patterns do not know.
+
+The names on the way to a value tell what it is, so `schema_diff/withheld.py` follows them as the
+text of a delta is written, and puts `[REDACTED]` for what a sensitive one is given.
+
+- **What is withheld** is each string with a letter or a digit that has a sensitive name on the way
+  to it: a property's, a parameter's, a header's, a configuration key's, a component's or a
+  definition's own, and each name that one key holds, as `spring.mail.password` does. The patterns
+  say what a sensitive name is, as they do for Python code, and its plural is one too. An object's
+  own `name` is on the way to what stands beside it, as in `{name: DB_PASSWORD, value: …}`. `null`
+  and the booleans stay shown.
+- **What only describes the secret stays shown**, since a test needs it. Under a sensitive name, the
+  nearest name to the value decides:
+
+  | The nearest name | A string | A number |
+  | --- | --- | --- |
+  | The secret's own, as `password` or `db_password` | withheld | withheld |
+  | Any other, as `user`, `port`, `minLength`, or `token_limit` | withheld | shown |
+  | One of 21 that describe: `type`, `format`, `description`, `name`, `$ref`, … | shown | shown |
+
+  Twenty-two words say nothing of what they hold, `default`, `enum`, `const`, `example`, and `value`
+  among them, so there the name around them decides. The number that a plural is given is how many,
+  so `max_tokens: 4096` stays shown, and those of its list are withheld. What an operation requires
+  of its callers is written as before: it names schemes and scopes, where `api_key` or `password` is
+  the name of one.
+- **Counted first.** The benchmark has next to none: its 210 cases change 39 YAML, JSON, and TOML
+  files, one of them an API schema, and at their heads the 35 repositories hold 2 API schemas and
+  144 configuration files, with 24 values under a sensitive name, each right beside it and redacted
+  already. So 20 public repositories were read too, among them two collections of API schemas and
+  the configuration of several servers. Their 5,574 API schemas and 3,101 configuration files give
+  14,637 values to a sensitive name. Were each of those schemas added whole, 2,914 strings of 343
+  would be withheld:
+
+  | Where the string stands | Strings | Schemas |
+  | --- | --- | --- |
+  | In an `example` or `examples` | 817 | 152 |
+  | It is a `default` | 596 | 33 |
+  | Right beside the name, where the patterns read it | 474 | 101 |
+  | Under the schema's own name, and no other | 451 | 108 |
+  | Under another key, as in `credentials.connectionString` | 406 | 120 |
+  | In an `enum` or a `const` | 170 | 28 |
+
+  Sample credentials stand in every row but the last, and the names between them and the sensitive
+  one do not tell them from the rest, so any name on the way counts.
+- **What it costs.** Most of those strings are no secret: one API gives a header `Authorization` the
+  default `Auto` 389 times, and the schemas of that name allow `NONE`, `BASIC`, and `BEARER`. They
+  go all the same, as what is right beside the name always has. In the histories of 15 of those
+  repositories, 9,611 changes of such files make 57,439 deltas, 44,549 findings, and 47,728
+  obligations. No delta or finding comes or goes, and 282 deltas of 118 changes show less, 137 of
+  them in one repository's Compose files, which give the name and the file of one under `secrets`.
+  On the last 60 commits here and the 210 benchmark cases, every analysis is the same.
+- **Both sides may read alike**, as those of `password: …` always have in a configuration file. The
+  finding stays, and so do its obligations, which say what a test can still do: "`password` no
+  longer accepts the redacted value it lost", or "the default of `password` … differs from what it
+  read only in what is redacted". They give no value, and no digest or length of one, since a guess
+  could be checked against it. An `enum`'s obligations read what it gained and lost from the two
+  texts, so under a sensitive name the delta counts those values instead, up to 100 a side. In 4 of
+  those changes, all of Kratos's API, the lists are too long for a text, and "Verify the values `…`
+  accepts" is now "Verify `…` now accepts the redacted value it gained". To keep the first wording
+  for a list whose text does not fit would tell how long its values are.
+- **What was redacted stays redacted.** The patterns can read on past a value that is withheld, as
+  from the `token=` that one ends with, and redact what follows it. So they read the document's own
+  text as they did, and where a word that they redact there would be shown, the whole value is
+  withheld, `vault: [REDACTED]`. No value of those histories is.
+- **What stays shown**, beside what the patterns leave:
+  - a name, wherever it is quoted: a key, or a parameter's name, that is itself a secret;
+  - what is given to a name in camel case, as `dbPassword`, which the patterns do not know. If such
+    names were read too, 3,864 strings more would be withheld in those schemas, most of them for a
+    name such as `StemmerTokenFilterLanguage`, so they need a count and a rule of their own;
+  - a number under another name, as in `credentials.pin: 8412` or `passwords.alice: 1234`;
+  - what a `description`, or another word that describes, says, and what stands under a key of the
+    document's own that is one of those words, as `credentials.name` or `credentials.type`;
+  - `{key: DB_PASSWORD, value: …}`, since only an object's `name` is read as one.
+- **What holds it.** A marker was put in each value that 396 real documents, 255 of them API
+  schemas, give a sensitive name, and three changes of each were analyzed: every marker becomes
+  another, the file is added, and it is removed. Of 1,188 analyses, 435 showed a marker before, in a
+  model's input too, and 15 do now, in the properties that 10 schemas name `type`, `name`, or `$id`.
+  Of 996,595 values made at random of every pattern's pieces, none shows what a sensitive name is
+  given, nor a word that the patterns redact in the document's own text, and the 103,537 whose
+  secrets were changed for others of any length read the same. In 133,234 changes of random
+  documents, no finding comes or goes. `tests/unit/test_schema_withheld.py` holds each form, and
+  `tests/security/test_secret_literals.py` follows 25 from a commit to a model's input, each with
+  two pairs of secrets of other lengths, which must read the same. Breaking any one of 173 pieces of
+  the code that does this fails a test.
+- **Time.** On 400 real changes of five of those repositories, comparing the documents and writing
+  their findings takes 2.2 seconds of processor time rather than 1.8, beside the 2.2 of reading
+  them. Only the start of a value is read, about 1,200 characters, however large it is. Of 20
+  hostile documents, most with the 500 changes that are recorded of one at most, none takes over
+  2.1 seconds, where 0.7 was the most.
+
 ## What a lookup by a sensitive name falls back on is redacted (2026-12-17)
 
 "A literal beside a sensitive name is redacted whole" (2026-12-16) left a form shown that code often

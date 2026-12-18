@@ -34,13 +34,17 @@ import.
   errors. A string goes as far as its own closing quote. A secret is told by the name beside it or
   by its own form. In Python code the syntax tree also tells it, so it is withheld where the
   analysis quotes it apart from its name: a call within an argument, a changed default, one line of
-  several. A literal that none of these tells is shown, such as that of
-  `compare_digest(token, '…')`; `docs/decisions.md` lists the others. Where two texts read alike
-  once redacted, an obligation says that they differ only in what is redacted, and gives no digest
-  of it, which a guess could be checked against. The search takes time and memory linear in the
-  text, whatever the repository wrote there: no deadline can stop a regular expression that has
-  started. `tests/security/test_redaction_inputs.py` and `tests/security/test_secret_literals.py`
-  hold the adversarial regressions.
+  several. In an API schema or a configuration file, the names on the way to a value do, so it is
+  withheld at any depth under a sensitive one: the `default` and the `enum` of a property
+  `password`, and what stands under `credentials`. What only describes a secret, such as that
+  property's `type` or `minLength`, stays shown. A literal that none of these tells is shown, such
+  as that of `compare_digest(token, '…')`, and so is what a name in camel case is given, such as
+  `dbPassword`; `docs/decisions.md` lists the others. Where two texts read alike once redacted, an
+  obligation says that they differ only in what is redacted, and gives no digest or length of it,
+  which a guess could be checked against. The search takes time and memory linear in the text,
+  whatever the repository wrote there: no deadline can stop a regular expression that has started.
+  `tests/security/test_redaction_inputs.py` and `tests/security/test_secret_literals.py` hold the
+  adversarial regressions.
 - Decorator arguments are never retained as evidence; only bounded decorator names are recorded.
 - AST node count, depth, extracted symbols, similarity candidates, and a cooperative deadline
   covering parsing, matching, and comparison have immutable budgets; files exceeding a budget fail
@@ -171,17 +175,19 @@ import.
   failure. The result is copied under a budget of 200,000 nodes, a depth of 64, and 100 aliases,
   so an alias bomb or deep nesting is a schema left unread, never a hang. A symbolic link is never
   read. Nothing a document names is followed: `$ref` is compared as text, and no URL, file, or
-  server in it is fetched or opened. What a delta shows is redacted and cut to 300 characters, and
-  its symbol, a key of the document, to 200; the brief escapes both. Telling a schema that does
-  not parse from a file of no interest searches its text in time linear in its length.
+  server in it is fetched or opened. What a delta shows is redacted, without what the document gives
+  a sensitive name, and cut to 300 characters, and its symbol, a key of the document, to 200; the
+  brief escapes both. Telling a schema that does not parse from a file of no interest searches its
+  text in time linear in its length.
   `tests/security/test_schema_inputs.py` holds the adversarial regressions.
 - A configuration file `paths.config_files` names is read the same way, a TOML one with the
   standard library's `tomllib`, under the same budgets. Such files hold secrets more often than
-  any other, and every value a finding shows passes the same redaction, so a password, a
-  credential-bearing DSN, an `Authorization` value, or a token reaches no evidence, model input, or
-  output. The globs are repository-relative patterns, validated like `include`; they name files of
-  the diff, never a path outside the repository, and a named symbolic link is not read but counted
-  as `unreadable_config_file`, which leaves the analysis incomplete.
+  any other, and every value a finding shows passes the same redaction, so a password, what is nested
+  under a key such as `credentials`, a credential-bearing DSN, an `Authorization` value, or a token
+  reaches no evidence, model input, or output. The globs are repository-relative patterns, validated
+  like `include`; they name files of the diff, never a path outside the repository, and a named
+  symbolic link is not read but counted as `unreadable_config_file`, which leaves the analysis
+  incomplete.
   `tests/security/test_config_inputs.py` holds the adversarial regressions.
 - The commits up to the base are untrusted Git metadata, read for the test files that changed with
   the code: through the same Git boundary, with `git log --no-merges --no-renames --no-ext-diff
