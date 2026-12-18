@@ -666,6 +666,170 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A configuration file's values are compared in a tree of their names (2026-12-18)
+
+`schema_diff/settings.py` compared two revisions of a configuration file as two dicts from each
+value's whole dotted key path, so the memory it took grew with a key's length times the values under
+it. One key of 40,000 characters above 5,000 values, a JSON file of 99 KB, took 401 MB; one of
+60,000 above 10,000, 179 KB, took 1.2 GB; and one of 100,000 above 20,000, 349 KB, ran out of 3 GB.
+An alias repeats a key without repeating its text, so a YAML file of 10 KB, whose five levels of
+nine aliases put a key of 10,000 characters above 59,049 values, took 1.3 GB. A repository names its
+own configuration files, so a pull request could end a CI runner or the MCP server's process.
+
+- **Both revisions set their values in one tree.** The dots of each key divide it into names, and
+  each value is set at the place its names lead to, so `a.b: {c: 1}` and `a: {b.c: 1}` set one
+  place, where the last value read wins, as they set one path before. The tree is walked in the
+  order of the whole paths, which decides which 500 changes are recorded and, by their position,
+  the evidence IDs: a place's own value comes before what lies below it, and what lies below `log`
+  comes after `log-level` and before `log0`, since a dot sorts between the two. A path is written
+  only for a value that changed, as far as the 1,200 characters that redaction and the shown text
+  read of one. The symbol is cut at 200 characters, as it was, and the `location` a delta keeps,
+  which no output or model input holds, at 1,200.
+- **Walking the two documents side by side was not enough.** It writes a path only where a value
+  differs too, but a key may hold dots, so two levels can reach one path, and the keys of a level,
+  sorted, are not the order of the paths: `log` sorts before `log-level`, and `log.file` after it.
+  Keeping both took a structure of the names, which the tree is.
+- **Bounding a path's length was rejected.** The longest path in the real revisions measured below
+  has 133 characters, but a bound trims the product without ending it: 200,000 values, the most a
+  document may hold, under paths of 1,200 characters are 240 MB a revision. A bound low enough to
+  make that small would leave a file of long keys unread, as a translation file keyed by its
+  sentences, or compare as one two paths that differ past it.
+- **A way of several names.** A first tree, with a place for each name, took 81 MB for one key of
+  100,000 dots, and 47 MB for 66,666 keys such as `k1.v`, which the dicts held in 9. The names that
+  lead on to one place alone are now one way of the tree, divided where another key leaves them, and
+  a way of a single name is the place it leads to.
+- **A budget of names.** The keys of one revision may hold 200,000 names, as many as the nodes a
+  document may hold, counted each time a key is read, each dot one more, and before the key is
+  divided. A document of keys without dots never reaches it, and the most of any real revision
+  measured is 21,829, in a JSON file of 860 KB. Past it the file is left unread, as one past the
+  budgets of its reading is, with the same delta and warning. It bounds time more than memory: the
+  second revision walks each way the first one set, and an alias repeats a key without its text, so
+  a YAML file of 20 KB whose aliases repeat a key of 10,000 names 6,561 times took 7.6 seconds of
+  processor time to compare without the budget, and is left unread at once with it.
+- **What it costs.** Real files cost about what they did: the 860 KB file takes 2.7 MB to compare
+  where it took 2.4, and the one whose paths were longest in all, 658,080 characters in 458 KB,
+  takes 1.5 MB where it took 1.9. A generated file of 83,521 values four levels deep, 2.1 MB, takes
+  15 MB where it took 30. Keys with a dot and a value under each cost the most, since each is a way,
+  a place, and a tuple of its names: 66,666 of them, 989 KB, take 21 MB and 0.16 seconds where they
+  took 9 MB and 0.07, and reading their two revisions takes 10 MB. What aliases repeat still costs
+  as the documents read do: 59,049 values under a key of 2,500 characters, a file of 3 KB, take
+  24 MB to compare and 29 MB to read.
+- **What is the same.** Every YAML, JSON, and TOML revision under 1 MB in the histories of 17
+  repositories was compared with the one before it, both ways, by the old code and the new: 8,509
+  pairs of 7,143 files and 670,376 changes, with every symbol, kind, text, and order the same, and
+  the 156 comparisons that stop at 500 changes stop at the same one. 135 commits of three of them,
+  analyzed whole with every such file named as configuration, give the same analyses; 102 of them
+  have findings on those files, 2,193 in all. `tests/unit/test_settings_diff.py` compares the two
+  ways on generated documents built to collide: nestings that give one path, keys that sort around
+  a dot, empty keys, depths past 32, and more than 500 changes.
+  `tests/security/test_config_inputs.py` bounds a whole analysis of the long key and of the aliases
+  under 40 MB, where they took 402 MB and 597 MB.
+- **What is left.** `schema_diff/compare.py` compares API schemas and writes no path for each value,
+  but each of the 500 changes it may record keeps its whole location and JSON pointer: one property
+  name of 400,000 characters above 5,000 properties, a schema of 549 KB, takes 402 MB and 2.2
+  seconds.
+
+## Up to three places for the tests a change adds or edits (2026-12-18)
+
+An obligation lists up to five existing tests, the best ranked. A test file the analyzed change adds
+has no history, so it cannot earn what an older one gets for having changed with the module, 0.35 to
+0.45, and the cap cut it, even where its test names the changed symbol. "Where a repository keeps
+its packages", below, left this as what still hid burgess's tests. Up to three of the five places
+now go to the change's own tests, and no score changes. On commits the rule had not seen, against a
+criterion written before any rule was compared, it holds, with the code it was designed on and again
+with `main`.
+
+- **What hid them.** By the label of "Whether a test pins a change", below, a test that fails when a
+  changed function is put back to its old code was a candidate past the fifth place for 143
+  functions of the commits already looked at, 130 of them burgess's. With nothing given for history
+  one comes within the five for 96 of them, and with nothing for a mirrored file name for 14 more;
+  either would do for 4, and 4 need both. The other 25 are hidden by neither: older tests that name
+  the symbol, or that import the module the new test reaches through another, fill the places. The
+  change adds the file that catches it for 129 of them, and edits it for 12.
+- **The rule.** The five best ranked are taken as before. While fewer than three of them are the
+  change's own, the next of those takes the place of the last older test: first the tests of files
+  the change adds, then those it adds or edits in others. The first place never changes hands, and
+  the last test shown for naming the symbol gives its place only to another that names it. An
+  obligation that pools the tests of several findings gives out its places by the same function. A
+  whole test file, listed as `<module>`, is never the change's own.
+- **Why places and not scores.** An obligation's coverage status, and a finding's test gap and risk,
+  read whether there is a candidate and the first one's score, so with the scores and the first
+  place left alone none of them can move. Nor does the order of "A change's own tests come before
+  older ones of equal score", below, change: placed before the tests that name the symbol, own tests
+  had pushed out the one useful test of `judge`, which stays here.
+- **Why three.** 63 rules were compared on the 417 functions of those commits: one to four places,
+  for the best tests or for the best of each file, with and without each clause above, and the
+  ranking without history. Today's lists name a test that catches the change for 197. One place
+  makes it 293, two 325, three 338, and four 339, but the fourth loses one and takes 950 more places
+  from older tests. Without the clause on the last test that names the symbol, three lists of the
+  180 development cases lose theirs. Ranking without history reaches 231 and loses two.
+- **With a coverage report.** Where its contexts say which tests ran the changed lines, only those
+  count as the change's own. On claim-ledger's 20 commits, with each suite's report, the rule
+  without this puts out of 18 of the 222 lists a test known to have run the change, for one that did
+  not; with it, of none. The measure below has no coverage reports, so it says nothing of this.
+- **The measure.** The label is that of "Whether a test pins a change". *Shown* counts the functions
+  whose obligations list a test of a file that catches them, *caught* those whose obligations list a
+  test that catches them, or the whole of such a file, and *matched* those that would be shown with
+  no cap. The rule was designed on the commits already looked at, burgess's and those of two more of
+  the author's repositories, both private. It was measured on 47 burgess commits it had not seen, 27
+  of one of those two, and 41 later commits of five repositories: this one, burgess, meal-manager,
+  adaptive-policy-compilation, and another of the author's. Four of them are past the tool's limits
+  for a diff, with the rule or without, and are in no count. While the measure was prepared, `main`
+  took in "A module of up to 100,000 nodes is read", below, which reads burgess's `server.py`, so
+  the criterion had to hold twice, with the same thresholds: added to #227's head, on which the rule
+  was designed, and added to `main`.
+
+| Functions caught, with an obligation | Number | Matched | Shown before | Shown after | Caught before | Caught after |
+| --- | --- | --- | --- | --- | --- | --- |
+| burgess, not seen | 162 | 156 | 94 | 155 | 89 | 148 |
+| burgess, not seen, on `main` | 177 | 173 | 96 | 171 | 89 | 158 |
+| A private repository, not seen | 49 | 48 | 47 | 48 | 46 | 47 |
+| Five repositories, later commits | 150 | 148 | 125 | 147 | 109 | 134 |
+| The same, on `main` | 152 | 150 | 126 | 149 | 109 | 135 |
+
+- **What it loses.** On `main`, one burgess function shown before is not, `KGEngine._new_text_view`.
+  Its commit adds a test file whose tests do not catch that function, and they took three places
+  from older tests, one of them of a file that catches it. One function stays hidden either way: its
+  commit's own tests are not among its candidates at all. The tests listed that catch the change go
+  from 351 to 541 in burgess, and from 344 to 577 on `main`; from 522 to 620 in the later commits;
+  and from 250 to 249 in the private repository.
+- **A label that favors the rule.** What fails when a change is undone is mostly what its commit
+  wrote to pin it, so any rule that lists a change's own tests gains by this label. The criterion
+  counts the tests that catch, not only their files, for this reason, and it asks for failures and
+  notes that nobody wrote for it. Of the functions that none of the change's own tests catch, 26
+  are shown and 14 caught, with the rule or without; on `main`, one of 27 is lost, the one above.
+  Of the 54 red pull-request runs of "The selection's order, measured against real red runs",
+  below, 53 are analyzed. A list names a test of a file that failed in 22 rather than 20, and a test
+  that failed in 12 rather than 11: two more, in Django REST framework's pull request 9879 and
+  anyio's 1329, and one fewer, in rich's 4251, where the test that failed was fifth among tests of
+  equal score, in the order of their names, and the pull request's own tests took its place.
+- **No other result is worse.** The 208 functions of claim-ledger, meal-manager, and distiller keep
+  a test that catches them, and claim-ledger and distiller catch as many as before. The 180
+  development cases of the benchmark give the same findings and obligations: 76 of their 450
+  candidate lists change, 120 tests leave them, and none gets shorter or loses its first test, a
+  test of the change's own, or its last test that spells the symbol. Of the 25 analyses the author
+  judged in the field, 49 lists change, and each of the 38 findings whose list showed the test its
+  note names still shows it. In every analysis of the measure, nothing but the candidate lists
+  differs: no score, coverage status, test gap, risk, finding, obligation, warning, or test
+  selection, and every test that enters a list is the change's own. On the commits already looked
+  at, 2 of 1,196 are not: in a list that pools the tests of several findings, an older test of one
+  takes the place that another's left once each finding's own list changed.
+- **What it costs.** Little. Giving out the places takes at most 0.23% of an analysis's processor
+  time, 30 milliseconds of 13 seconds on a burgess commit. The whole analysis, run five times with
+  each version, in turns, on this repository's v0.35.1..v0.35.2 and three burgess commits, grows by
+  at most 2.2% of its median time with #227's head, and by at most 4.2% of its least processor time
+  with `main`, which others were loading. In instructions, a count that the load hardly moves, it
+  runs 0.1 to 0.3% more, on #227's head, on `main` as measured, and on the `main` it is merged into.
+- **Merged with what came after.** The four entries below came in after the measure. Merged with
+  them, on the 389 commits already looked at, the rule's 778 reports, with the cap and without, are
+  those it gave on `main` wherever `main`'s are as they were, 732 of them, and differ from those
+  only as `main`'s do in the other 46.
+- **What it does not do.** It cannot tell, with no coverage report, a test of the change's own that
+  exercises the changed function from one that does not: `KGEngine._new_text_view`'s places went to
+  such tests. A test that gets what it tests from a fixture of `conftest.py` is no candidate at all,
+  with the cap lifted too, so no place can go to it. Among older tests the order is as it was, and
+  history still ranks them.
+
 ## What a document gives a sensitive name is withheld as its text is written (2026-12-17)
 
 Redaction tells a secret by the name right beside it in the same text, and a document keeps the two

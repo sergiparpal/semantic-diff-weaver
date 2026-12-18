@@ -34,6 +34,7 @@ from .models import (
 from .schema_scenarios import SchemaChange, schema_scenarios
 from .scoring import obligation_priority
 from .taxonomy import CATEGORY_PROFILES, Scenario
+from .test_mapper import with_own_tests
 from .textutil import canonical_phrase, split_code_spans
 
 if TYPE_CHECKING:
@@ -46,7 +47,9 @@ REVIEW_SCENARIO_RELEVANCE = 80
 
 
 def _pooled_candidates(
-    mappings: Sequence[Sequence[CandidateTest]], limit: int
+    mappings: Sequence[Sequence[CandidateTest]],
+    limit: int,
+    own: Mapping[tuple[str, str], bool],
 ) -> list[CandidateTest]:
     """Pool the candidate tests of the behaviors one obligation stands for, up to `limit`.
 
@@ -67,6 +70,8 @@ def _pooled_candidates(
     had ranked it by, such as a body that names the symbol: `mask_secrets` shares its obligation
     with its helper `_tokens`, and five tests reaching `_tokens` through `build` took every place
     from the test that calls `mask_secrets` itself.
+
+    The analyzed change's own tests, `own`, keep places in the pool as they do in each mapping.
     """
     kept: dict[tuple[str, str], CandidateTest] = {}
     # Each test's best standing: its mapping's choice among that mapping's tests of its score,
@@ -92,7 +97,8 @@ def _pooled_candidates(
         turns[(item.match_score, item.path)] += 1
         ranked.append(((-item.match_score, turn, standing[key], key), item))
     ranked.sort(key=lambda pair: pair[0])
-    return [item.model_copy(deep=True) for _, item in ranked[:limit]]
+    pooled = with_own_tests([item for _, item in ranked], limit, own)
+    return [item.model_copy(deep=True) for item in pooled]
 
 
 def _join(members: list[str], behavior_id: str) -> None:
@@ -159,6 +165,7 @@ def _group_overflow(
     candidate_tests: dict[str, list[CandidateTest]],
     coverage_by_behavior: dict[str, CoverageStatus],
     rules: RulesConfig,
+    own: Mapping[tuple[str, str], bool],
 ) -> TestObligation:
     """Collapse high-risk obligations past the global cap into one linked review obligation.
 
@@ -172,6 +179,7 @@ def _group_overflow(
     candidates = _pooled_candidates(
         [candidate_tests.get(behavior_id, []) for behavior_id in behavior_ids],
         rules.max_candidate_tests_per_obligation,
+        own,
     )
     return TestObligation(
         id=OVERFLOW_OBLIGATION_ID,
@@ -357,6 +365,7 @@ def generate_obligations(
     contexts: Mapping[str, Context] | None = None,
     unrun_lines: Mapping[str, Sequence[UnrunLine]] | None = None,
     schema_changes: Mapping[str, SchemaChange] | None = None,
+    own_tests: Mapping[tuple[str, str], bool] | None = None,
 ) -> tuple[list[TestObligation], int]:
     """Each behavior's scenarios, deduplicated, prioritized, and capped.
 
@@ -366,8 +375,10 @@ def generate_obligations(
     findings say around it. A behavior whose scenario would say little is linked to a stronger
     one's obligation instead (see `_folded`). `unrun_lines` says, by behavior ID, which changed
     lines of its own code a coverage report says no test ran, and its first test obligation names
-    them (see `_name_unrun_lines`).
+    them (see `_name_unrun_lines`). `own_tests` holds the tests the analyzed change adds or edits,
+    as the test mapper finds them, for an obligation of several behaviors to keep their places.
     """
+    own = own_tests or {}
     generated: list[TestObligation] = []
     # The behaviors each obligation stands for, by its ID, in the order they joined it.
     members: dict[str, list[str]] = {}
@@ -545,6 +556,7 @@ def generate_obligations(
             obligation.candidate_existing_tests = _pooled_candidates(
                 [candidate_tests.get(member, []) for member in members[obligation.id]],
                 rules.max_candidate_tests_per_obligation,
+                own,
             )
     _name_unrun_lines(behaviors, unrun_lines or {}, folded, first_test, first_obligation)
     ordered = sorted(
@@ -575,6 +587,7 @@ def generate_obligations(
                 candidate_tests,
                 coverage_by_behavior,
                 rules,
+                own,
             ),
         ]
     else:

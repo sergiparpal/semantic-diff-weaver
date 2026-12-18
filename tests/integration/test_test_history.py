@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import semantic_diff_weaver.git_diff.limits as git_limits
+import semantic_diff_weaver.test_mapper as test_mapper
 from semantic_diff_weaver.service import analyze
 from tests.conftest import REPOSITORY_CONFIG, git
 
@@ -31,8 +32,8 @@ class History:
         git(self.repo, "commit", "-q", "--allow-empty", "-m", "change")
         return git(self.repo, "rev-parse", "HEAD")
 
-    def candidates(self, base: str, head: str) -> tuple[dict[str, list[str]], list[str]]:
-        envelope = analyze(
+    def analysis(self, base: str, head: str) -> dict:
+        return analyze(
             {
                 "repo_path": str(self.repo),
                 "base_ref": base,
@@ -40,6 +41,9 @@ class History:
                 "output_format": "json",
             }
         )
+
+    def candidates(self, base: str, head: str) -> tuple[dict[str, list[str]], list[str]]:
+        envelope = self.analysis(base, head)
         found: dict[str, list[str]] = {}
         for obligation in envelope["test_obligations"]:
             for test in obligation["candidate_existing_tests"]:
@@ -123,3 +127,54 @@ def test_a_history_past_its_bound_is_a_warning_not_a_failure(tmp_path: Path, mon
         "The commits up to the base could not be read whole; tests that changed with the code "
         "there may be missing."
     ) in warnings
+
+
+def test_a_test_file_the_change_adds_is_listed_beside_those_that_changed_with_the_module(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """burgess adds a test file with nearly every change, and the older tests of the module, which
+    score for what their files changed with, filled all five places."""
+
+    def tests(names: str, limit: int) -> str:
+        calls = "".join(
+            f"\n\ndef test_{name}():\n    assert parse_amount('{limit}')\n"
+            for name in names.split()
+        )
+        return f"from src.shop.money import parse_amount\n{calls}"
+
+    history = History(tmp_path)
+    for version in (10, 11, 12):
+        base = history.commit(
+            {
+                "src/shop/__init__.py": "",
+                "src/shop/money.py": MONEY.format(version),
+                "tests/test_billing.py": tests("order refund total credit debit tax", version),
+            }
+        )
+    head = history.commit(
+        {
+            "src/shop/money.py": MONEY.format(99).replace("<", "<="),
+            "tests/test_long_amounts.py": tests("the_longest one_longer", 99),
+        }
+    )
+    envelope = history.analysis(base, head)
+    monkeypatch.setattr(test_mapper, "OWN_TEST_PLACES", 0)
+    without = history.analysis(base, head)
+    for report in (envelope, without):
+        del report["analysis_id"]
+    lists = [
+        [
+            [(test["path"], test["symbol"]) for test in obligation.pop("candidate_existing_tests")]
+            for obligation in report["test_obligations"]
+        ]
+        for report in (envelope, without)
+    ]
+    older = [
+        ("tests/test_billing.py", f"test_{name}")
+        for name in ("credit", "debit", "order", "refund", "tax")
+    ]
+    own = [("tests/test_long_amounts.py", f"test_{name}") for name in ("one_longer", "the_longest")]
+    assert lists[0]
+    assert lists == [[[*older[:3], *own]] * len(lists[0]), [older] * len(lists[0])]
+    # The lists alone differ: no score, status, risk, or test selection.
+    assert envelope == without

@@ -133,6 +133,15 @@ _FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 # A test file that changed with a module in this many of the commits up to the base is about
 # it; one commit they share is a coincidence.
 MIN_CO_CHANGES = 2
+# How many of an obligation's places the analyzed change's own tests may take from older ones that
+# rank before them (see `with_own_tests`).
+OWN_TEST_PLACES = 3
+# The reasons that say a test names the changed symbol, or a variable the changed code writes to.
+NAMING_REASONS = frozenset(
+    f"changed {name} in {place}"
+    for name in ("symbol token", "module variable")
+    for place in ("test name", "bounded test body")
+)
 
 
 @dataclass(frozen=True)
@@ -224,6 +233,12 @@ class _Ranked(NamedTuple):
     symbol: str
     match_score: float
     match_reasons: list[str]
+
+
+# A candidate test as mapping ranks it, or as an obligation pools it.
+_Test = TypeVar("_Test", _Ranked, CandidateTest)
+# What begins the reason of a test that a coverage report says ran some of the changed lines.
+EXECUTED = "executed "
 
 
 def executed_reason(lines: int, measured: int) -> str:
@@ -1101,8 +1116,9 @@ def changed_tests(
     index: TestIndex,
     changed: Iterable[ChangedFile],
     config: WeaverConfig,
-) -> frozenset[tuple[str, str]]:
-    """The indexed tests the analyzed change adds or edits, by path and symbol.
+) -> dict[tuple[str, str], bool]:
+    """The indexed tests the analyzed change adds or edits, by path and symbol, each with whether
+    its file is new.
 
     A test is the change's own when its file is new, or when its file's base revision holds no
     test of that name with the same code. Only the changed test files are read, both revisions,
@@ -1112,17 +1128,17 @@ def changed_tests(
     indexed: dict[str, set[str]] = defaultdict(set)
     for test in index.tests:
         indexed[test.path].add(test.symbol)
-    owned: set[tuple[str, str]] = set()
+    owned: dict[tuple[str, str], bool] = {}
     base_paths: dict[str, str] = {}
     for item in changed:
         if item.new_path is None or item.new_path not in indexed:
             continue
         if item.old_path is None or item.status.startswith("C"):
-            owned.update((item.new_path, symbol) for symbol in indexed[item.new_path])
+            owned.update(((item.new_path, symbol), True) for symbol in indexed[item.new_path])
         else:
             base_paths[item.new_path] = item.old_path
     if not base_paths:
-        return frozenset(owned)
+        return owned
     try:
         before = repo.tree_entries(base_commit, sorted(set(base_paths.values())))
         after = repo.tree_entries(head_commit, sorted(base_paths))
@@ -1132,7 +1148,7 @@ def changed_tests(
             max_total_bytes=MAX_TEST_INDEX_BYTES,
         )
     except WeaverError:
-        return frozenset(owned)
+        return owned
     deadline = time.monotonic() + MAPPING_TIMEOUT_SECONDS
     for path, base_path in sorted(base_paths.items()):
         if time.monotonic() >= deadline:
@@ -1142,11 +1158,57 @@ def changed_tests(
         if old is None or new is None:
             continue
         owned.update(
-            (path, name)
+            ((path, name), False)
             for name, digest in new.items()
             if name in indexed[path] and old.get(name) != digest
         )
-    return frozenset(owned)
+    return owned
+
+
+def with_own_tests(
+    ranked: Sequence[_Test], limit: int, own: Mapping[tuple[str, str], bool]
+) -> list[_Test]:
+    """The first ``limit`` ranked candidates, up to ``OWN_TEST_PLACES`` of them the change's own.
+
+    ``own`` holds the tests the analyzed change adds or edits, as `changed_tests` finds them. A test
+    file it adds has no history, so older files that kept changing with the module score above it,
+    and the cap cut the very tests written for the change. While fewer than ``OWN_TEST_PLACES`` of
+    the change's own tests show, the next one takes the place of the last older test: first those of
+    the files the change adds, then those it adds or edits in others, both in their ranked order.
+
+    No score changes, and the first place never changes hands, so neither can what an obligation's
+    coverage status and a finding's test gap read. The last test shown for naming the symbol gives
+    its place only to another that names it. The tests chosen stay in their ranked order. Where a
+    coverage report says which tests ran the changed lines, only those count as the change's own:
+    its other tests would have taken the places of older ones that did run them.
+    """
+    keys = [(item.path, item.symbol) for item in ranked]
+    mine = {place for place, key in enumerate(keys) if key in own}
+    if ran := {place for place, item in enumerate(ranked) if _ran_change(item)}:
+        mine &= ran
+    shown = list(range(min(limit, len(ranked))))
+    late = sorted(mine.difference(shown), key=lambda place: (not own[keys[place]], place))
+    lacking = min(OWN_TEST_PLACES, limit - 1) - len(mine.intersection(shown))
+    for entering in late[: max(0, lacking)]:
+        naming = [place for place in shown if _names_symbol(ranked[place])]
+        leaving = [
+            place
+            for place in shown[1:]
+            if place not in mine and (naming != [place] or _names_symbol(ranked[entering]))
+        ]
+        if not leaving:
+            break
+        shown.remove(leaving[-1])
+        shown.append(entering)
+    return [ranked[place] for place in sorted(shown)]
+
+
+def _names_symbol(item: _Ranked | CandidateTest) -> bool:
+    return not NAMING_REASONS.isdisjoint(item.match_reasons)
+
+
+def _ran_change(item: _Ranked | CandidateTest) -> bool:
+    return any(reason.startswith(EXECUTED) for reason in item.match_reasons)
 
 
 def defines_tests(source: str) -> bool:
@@ -1557,7 +1619,7 @@ def map_candidate_tests(
     graph: CallGraph | None = None,
     history: ChangeHistory | None = None,
     executed: Mapping[int, Executed] | None = None,
-    own: frozenset[tuple[str, str]] = frozenset(),
+    own: Mapping[tuple[str, str], bool] | None = None,
 ) -> dict[int, list[CandidateTest]]:
     """Return capped static candidates; terminology alone can never create a match.
 
@@ -1568,14 +1630,16 @@ def map_candidate_tests(
     test file that kept changing in the same commits as a module is evidence about it. With
     ``executed``, by candidate position, a test a coverage report says ran the candidate's
     changed lines is a candidate for it, whatever its name, imports, or calls show. ``own``
-    holds the tests the analyzed change adds or edits, by path and symbol: among equal scores,
-    they come right after the tests whose body spells the symbol's name.
+    holds the tests the analyzed change adds or edits, as `changed_tests` finds them: among equal
+    scores, they come right after the tests whose body spells the symbol's name, and the cap
+    keeps places for them (see `with_own_tests`).
 
     Past `MAX_TEST_ENTRIES` the tests not yet followed are followed no further, and past
     `MAPPING_TIMEOUT_SECONDS` the candidates left get no test; either leaves ``index`` incomplete,
     with a warning.
     """
     result: dict[int, list[CandidateTest]] = {}
+    own = own or {}
     tests = index.tests
     budget = ReadingBudget(MAX_TEST_ENTRIES, time.monotonic() + MAPPING_TIMEOUT_SECONDS)
     cut_short = False
@@ -2221,8 +2285,6 @@ def map_candidate_tests(
                 item.symbol,
             )
         )
-        result[candidate_index] = [
-            CandidateTest(**item._asdict())
-            for item in ranked[: config.rules.max_candidate_tests_per_obligation]
-        ]
+        kept = with_own_tests(ranked, config.rules.max_candidate_tests_per_obligation, own)
+        result[candidate_index] = [CandidateTest(**item._asdict()) for item in kept]
     return result

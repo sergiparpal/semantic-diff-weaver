@@ -1281,6 +1281,11 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
             "code there may be missing."
         )
     changed_lines = _changed_head_lines(collection) if coverage is not None else {}
+    own_tests = (
+        changed_tests(repo, base_commit, head_commit, test_index, collection.changed, config)
+        if test_index.tests
+        else {}
+    )
     mapped_by_index = map_candidate_tests(
         [item.candidate for item in reportable],
         test_index,
@@ -1288,11 +1293,7 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
         call_graph,
         history,
         _executed_tests(coverage, contexts, reportable, test_index, changed_lines, state),
-        own=(
-            changed_tests(repo, base_commit, head_commit, test_index, collection.changed, config)
-            if test_index.tests
-            else frozenset()
-        ),
+        own_tests,
     )
     # Mapping may reach a bound of its own, past those of reading the test files.
     state.warnings.extend(test_index.warnings)
@@ -1322,6 +1323,7 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
         finding_contexts,
         unrun_lines=_unrun_lines(coverage, behaviors, deltas, collection, ast_result.withheld),
         schema_changes=schema_changes_by_evidence(deltas),
+        own_tests=own_tests,
     )
     coverage_summary = _coverage_summary(coverage, reportable, state, changed_lines)
     # The contexts name findings as numbered before any join.

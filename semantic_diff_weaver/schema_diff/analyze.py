@@ -3,6 +3,7 @@ and the configuration files a repository names, compared key by key."""
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -118,14 +119,20 @@ def analyze_settings(pairs: Sequence[SourceRevisionPair]) -> DocumentAnalysis:
         )
         new, new_failed = _side(pair.new_path, pair.new_text)
         result.analyzed_paths.append(pair.path)
-        if old_failed or new_failed:
+        compared = None
+        if not (old_failed or new_failed):
+            # Keys that hold more names than their budget are a file unread, as one past the
+            # budgets of its reading is.
+            with contextlib.suppress(DocumentError):
+                compared = compare_settings(pair.path, old, new)
+        if compared is None:
             result.parse_incomplete += 1
             result.deltas.append(_parse_incomplete(pair.path, "config_parse_incomplete"))
             result.warnings.append(
                 f"Could not parse the configuration file {pair.path!r} within its budgets."
             )
             continue
-        deltas, truncated = compare_settings(pair.path, old, new)
+        deltas, truncated = compared
         result.deltas.extend(deltas)
         if truncated:
             result.truncated_documents += 1

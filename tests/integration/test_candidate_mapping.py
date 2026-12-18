@@ -676,9 +676,10 @@ def test_a_change_owns_the_tests_it_adds_or_edits_and_not_one_it_only_moves(repo
     index = build_test_index(git_repo, head, config)
     own = changed_tests(git_repo, base, head, index, changed_files(git_repo, base, head), config)
     assert own == {
-        ("tests/test_app.py", "test_edited"),
-        ("tests/test_app.py", "test_added"),
-        ("tests/test_new.py", "NewTest.test_method"),
+        ("tests/test_app.py", "test_edited"): False,
+        ("tests/test_app.py", "test_added"): False,
+        # Its whole file is new.
+        ("tests/test_new.py", "NewTest.test_method"): True,
     }
 
 
@@ -712,11 +713,11 @@ def test_a_test_file_whose_base_cannot_be_read_or_parsed_owns_none_of_its_tests(
         "tests/test_new.py",
     }
     assert changed_tests(git_repo, base, head, index, changed, config) == {
-        ("tests/test_fine.py", "test_one"),
-        ("tests/test_new.py", "test_one"),
+        ("tests/test_fine.py", "test_one"): False,
+        ("tests/test_new.py", "test_one"): True,
     }
     assert changed_tests(git_repo, "not-a-commit", head, index, changed, config) == {
-        ("tests/test_new.py", "test_one")
+        ("tests/test_new.py", "test_one"): True
     }
 
 
@@ -865,7 +866,7 @@ def test_a_test_defined_twice_is_compared_by_the_definition_python_keeps(repo_fa
     config = WeaverConfig()
     index = build_test_index(git_repo, head, config)
     changed = changed_files(git_repo, base, head)
-    assert changed_tests(git_repo, base, head, index, changed, config) == frozenset()
+    assert changed_tests(git_repo, base, head, index, changed, config) == {}
 
 
 def _matches(result: dict) -> dict[tuple[str, str], list[str]]:

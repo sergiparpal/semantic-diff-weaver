@@ -458,13 +458,17 @@ def _candidate(path: str, symbol: str, score: float = 0.65) -> CandidateTest:
     )
 
 
-def _pooled(candidate_tests: dict[str, list[CandidateTest]]) -> list[tuple[str, str]]:
+def _pooled(
+    candidate_tests: dict[str, list[CandidateTest]],
+    own: dict[tuple[str, str], bool] | None = None,
+) -> list[tuple[str, str]]:
     """The candidates of the obligations that boundary behaviors with these mappings share."""
     obligations, _ = generate_obligations(
         [behavior(BehaviorCategory.BOUNDARY, index=int(key[3:])) for key in candidate_tests],
         candidate_tests,
         False,
         WeaverConfig().rules,
+        own_tests=own,
     )
     assert all(item.behavior_change_ids == sorted(candidate_tests) for item in obligations)
     pooled = {
@@ -548,3 +552,65 @@ def test_a_mapping_chooses_among_the_tests_of_each_score() -> None:
         ("tests/test_a.py", "test_alpha"),
         ("tests/test_a.py", "test_beta"),
     ]
+
+
+# Two findings' lists as the test mapper makes them: older tests first, which score for what their
+# file changed with, and then those of the file the change adds, in the places it kept for them.
+OWN_LISTS = {
+    "bc-001": [
+        _candidate("tests/test_engine.py", "test_reads", 0.85),
+        _candidate("tests/test_engine.py", "test_writes", 0.85),
+        _candidate("tests/test_limit.py", "test_the_limit", 0.4),
+        _candidate("tests/test_limit.py", "test_over_the_limit", 0.4),
+        _candidate("tests/test_limit.py", "test_no_limit", 0.4),
+    ],
+    "bc-002": [
+        _candidate("tests/test_server.py", "test_starts", 0.8),
+        _candidate("tests/test_server.py", "test_stops", 0.8),
+        _candidate("tests/test_server.py", "test_restarts", 0.8),
+        _candidate("tests/test_server.py", "test_listens", 0.8),
+        _candidate("tests/test_limit.py", "test_the_limit", 0.35),
+    ],
+}
+OWN_TESTS = {
+    ("tests/test_limit.py", name): True
+    for name in ("test_the_limit", "test_over_the_limit", "test_no_limit")
+}
+
+
+def test_an_obligation_of_several_behaviors_keeps_places_for_the_changes_own_tests() -> None:
+    """Pooled, the older tests of one finding took the places the other had kept."""
+    assert _pooled(OWN_LISTS) == [
+        ("tests/test_engine.py", "test_reads"),
+        ("tests/test_engine.py", "test_writes"),
+        ("tests/test_server.py", "test_starts"),
+        ("tests/test_server.py", "test_stops"),
+        ("tests/test_server.py", "test_restarts"),
+    ]
+    assert _pooled(OWN_LISTS, OWN_TESTS) == [
+        ("tests/test_engine.py", "test_reads"),
+        ("tests/test_engine.py", "test_writes"),
+        ("tests/test_limit.py", "test_the_limit"),
+        ("tests/test_limit.py", "test_over_the_limit"),
+        ("tests/test_limit.py", "test_no_limit"),
+    ]
+
+
+def test_the_grouped_overflow_keeps_places_for_the_changes_own_tests() -> None:
+    config = WeaverConfig()
+    config.rules.max_test_obligations = 2
+    obligations, _ = generate_obligations(
+        [
+            behavior(BehaviorCategory.AUTHORIZATION, index=1),
+            behavior(BehaviorCategory.BOUNDARY, index=2),
+            behavior(BehaviorCategory.RETRY_TIMEOUT, index=3),
+        ],
+        {"bc-002": OWN_LISTS["bc-001"], "bc-003": OWN_LISTS["bc-002"]},
+        False,
+        config.rules,
+        own_tests=OWN_TESTS,
+    )
+    grouped = next(item for item in obligations if len(item.behavior_change_ids) > 1)
+    assert grouped.behavior_change_ids == ["bc-002", "bc-003"]
+    assert {(item.path, item.symbol) for item in grouped.candidate_existing_tests} >= set(OWN_TESTS)
+    assert len(grouped.candidate_existing_tests) == 5

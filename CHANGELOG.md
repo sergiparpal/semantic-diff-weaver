@@ -14,6 +14,35 @@
   macOS runner than on Ubuntu, and about 35 ms more on Windows. On CI the Windows legs' pytest step
   takes about 10 and 11 minutes rather than 16, and on every slow leg `test_secret_literals.py`,
   which builds the most repositories, takes about half the time it took.
+- **Security:** a configuration file is compared in memory that grows with the documents read, not
+  with a key's length times the values under it. Each value's whole dotted key path was written for
+  both revisions, so one key of 40,000 characters above 5,000 values, a JSON file of 99 KB, took
+  401 MB to compare, 179 KB took 1.2 GB, and 349 KB ran out of 3 GB, while a YAML file of 10 KB
+  whose aliases put a long key above 59,049 values took 1.3 GB. A pull request could end a CI
+  runner or the MCP server's process this way. The dots of each key now divide it into names, both
+  revisions set their values in one tree of those names, and a path is written only for a value
+  that changed, as far as the 1,200 characters a finding reads of one: those files take 2 to 24 MB.
+  The keys of one revision may hold 200,000 names, each dot one more and each alias counted again,
+  and a file past that is left unread, as one past the budgets of its reading is. Keys with a dot
+  and one value under each cost the most: 989 KB of them take 21 MB and 0.16 seconds to compare,
+  where they took 9 MB and 0.07. In the histories of 17 repositories, 8,509 pairs of revisions of
+  7,143 YAML, JSON, and TOML files, compared both ways, give the same changes, texts, and order,
+  and the most names a revision holds is 21,829. 135 commits analyzed whole, with every such file
+  named as configuration, give the same analyses. `docs/decisions.md` records why a tree, and what
+  it costs. No error code, evidence ID, or schema changes.
+- **Candidate tests:** up to three of the five tests an obligation lists are now the analyzed
+  change's own, the tests it adds or edits. A test file the change adds has no history, so it could
+  not earn the 0.35 to 0.45 that an older test gets for having changed with the module, and the cap
+  cut it, even where its test named the changed symbol. The five best ranked are taken as before,
+  and while fewer than three of them are the change's own, the next of those takes the place of the
+  last older test. The first place never changes hands, so no coverage status, test gap, or risk
+  moves, and the last test shown for naming the symbol gives its place only to another that names
+  it. Where a coverage report says which tests ran the changed lines, only those count as the
+  change's own. No score changes. On 45 burgess commits the rule had not seen, the lists name a test
+  that fails when a change is undone for 158 of the 177 changed functions that a test catches,
+  against 89, and on 39 later commits of five repositories for 135 of 152, against 109. The 180
+  development cases of the benchmark give the same findings and obligations, and 76 of their 450
+  candidate lists change. `docs/decisions.md` records the measure. No schema change.
 - **Security:** what an API schema or a configuration file gives a sensitive name is redacted at any
   depth under it. Redaction tells a secret by the name right beside it in the same text, and a
   document keeps the two apart, so three forms reached the brief, the JSON, and a model's input: the
