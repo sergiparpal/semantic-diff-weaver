@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Security:** a secret that a string of an API schema or a configuration file gives a sensitive
+  name is redacted, as in a description, an example, or a default that shows a JSON one. A document
+  is shown as its JSON, which escapes the quotes and the line breaks of its strings, and redaction
+  read no name and no value past an escape. So the brief, the JSON, and a model's input showed
+  `"Send {\"password\": \"hunter2\"} first."` whole, and what follows a `\npassword: ` or a
+  `\nAuthorization: Basic `, and `"set password = \"purple tiger\" here"` lost its first word alone.
+  Each string that holds an escape is now read by itself too, as the document means it, and once
+  more without the escapes of its own quotes, such as those of `curl -d "{\"password\": \"x\"}"`.
+  Each secret found there is redacted where the JSON writes it, and the rest of the string is shown
+  as it was. What was redacted before still is, and no finding or obligation goes: an `enum` whose
+  values read alike once redacted still asks for the values it lost and gained. In 8,947 public
+  schemas and configuration files 381 strings showed a word so, and none does now. The last 60
+  commits here and the 210 benchmark cases analyze alike. Showing a real API schema takes 5.8% more
+  instructions, and a configuration file 3.9%; Python code is redacted as before.
+  `docs/decisions.md` records the ways weighed and the counts. No error code, evidence ID, or schema
+  changes.
 - **Security:** a string that a sensitive name is given, or compared with, and that nothing closes
   on its line is redacted as far as the line's end, whatever follows its quote. Only one whose quote
   a word or a backslash followed was, so in `password = ' purple tiger` and `token: " zq1x aaa`

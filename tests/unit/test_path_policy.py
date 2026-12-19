@@ -22,7 +22,9 @@ from semantic_diff_weaver.path_policy import (
     has_test_module_name,
     is_test_support_path,
     normalize_repo_path,
+    redact_spans,
     redact_text,
+    secret_spans,
 )
 
 
@@ -532,6 +534,45 @@ def test_a_private_key_beside_a_sensitive_label_is_redacted_whole(form: str) -> 
     for text in (form.replace("KEY", key), form.replace("KEY", key[:50])):
         shown = redact_text(text)
         assert not {"BEGIN", "first", "second", "END"} & set(re.findall(r"\w+", shown)), shown
+
+
+TOKEN = "ghp_" + "a1" * 10
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets"),
+    [
+        ("tries = 3", []),
+        ('password = "purple tiger" or None', ['"purple tiger"']),
+        # Each reading but the first is of what those before it left, marks included.
+        (
+            f"x://u:purple@h token='tiger' {TOKEN} Bearer orange {TOKEN}",
+            ["purple", "'tiger'", TOKEN, "orange", TOKEN],
+        ),
+        # One takes the mark of another for a type, and the secret after it for what it is given.
+        ("Authorization: str = 'purple tiger', 3", ["str = 'purple tiger'"]),
+        # Or within what it takes for a value.
+        ("password='Bearer purple, tiger' and 3", ["'Bearer purple, tiger'"]),
+        ("password='x' token='purple'", ["'x'", "'purple'"]),
+    ],
+)
+def test_a_text_s_secrets_are_told_by_where_they_are(text: str, secrets: list[str]) -> None:
+    united = redact_spans(text, secret_spans(text))
+    rest = re.escape(text)
+    for secret in secrets:
+        rest = rest.replace(re.escape(secret), re.escape("[REDACTED]"), 1)
+    assert re.fullmatch(rest, united)
+    # A mark that a later reading takes in part leaves its bracket in what `redact_text` gives.
+    assert united == re.sub(r"\]{2,}", "]", redact_text(text))
+
+
+def test_one_mark_stands_for_secrets_that_overlap() -> None:
+    text = "0123456789"
+    assert redact_spans(text, []) == text
+    assert redact_spans(text, [(6, 8), (1, 3), (2, 5)]) == "0[REDACTED]5[REDACTED]89"
+    # One within another, the same one twice, and two that only touch.
+    assert redact_spans(text, [(1, 9), (2, 3), (1, 9)]) == "0[REDACTED]9"
+    assert redact_spans(text, [(3, 5), (1, 3)]) == "0[REDACTED][REDACTED]56789"
 
 
 def test_resolved_containment_accepts_inside_and_rejects_outside(tmp_path: Path) -> None:

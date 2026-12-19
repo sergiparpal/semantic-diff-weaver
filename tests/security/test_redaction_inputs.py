@@ -1,10 +1,12 @@
 """Redaction searches text the analyzed repository wrote: no such text makes it slow or takes much
 memory, and none shows what the patterns through 0.35.2 redacted, nor what the others redact where
-names in camel case are not read."""
+names in camel case are not read. Nor does a document that holds it as a string, whose quotes and
+line breaks its JSON escapes, show what is redacted in the string itself."""
 
 from __future__ import annotations
 
 import itertools
+import json
 import random
 import re
 import sys
@@ -21,8 +23,11 @@ from semantic_diff_weaver.path_policy import (
     BEARER_VALUE,
     PRIVATE_KEY,
     REDACTIONS,
+    redact_spans,
     redact_text,
+    secret_spans,
 )
+from semantic_diff_weaver.schema_diff.withheld import redact_shown
 from semantic_diff_weaver.service import analyze
 
 ROOT = Path(__file__).parents[2]
@@ -287,6 +292,65 @@ def test_hostile_text_is_redacted_in_time_linear_in_its_length(text: str) -> Non
     redact_text.cache_clear()
     started = time.process_time()
     redact_text(text, max_chars=sys.maxsize)
+    assert time.process_time() - started < SECONDS
+
+
+# As long a string of a document as makes a text as long as those above, and what redaction makes
+# of it. Its JSON is read for its strings, each that holds an escape by itself, and by itself once
+# more, without the backslashes before its quotes, where it escapes some itself.
+WIDTH = LENGTH // 6
+HOSTILE_STRINGS = {
+    "quotes": ('"' * WIDTH,) * 2,
+    "backslashes": ("\\" * WIDTH,) * 2,
+    "line breaks": ("\n" * WIDTH,) * 2,
+    "controls": ("\0" * WIDTH,) * 2,
+    "quotes that it escapes": ('\\"' * (WIDTH // 2),) * 2,
+    "long runs of backslashes before quotes": (("\\" * 999 + '"') * (WIDTH // 1000),) * 2,
+    "a label between quotes that never ends": ('"' + "pass_" * (WIDTH // 5),) * 2,
+    "examples": (
+        '{"password": "x"}\n' * (WIDTH // 18),
+        '{"password": [REDACTED]}\n' * (WIDTH // 18),
+    ),
+    "examples within a command": (
+        r"{\"password\": \"x\"} " * (WIDTH // 22),
+        r"{\"password\": [REDACTED]} " * (WIDTH // 22),
+    ),
+    "lines": ("\npassword: x" * (WIDTH // 12), "\npassword: [REDACTED]" * (WIDTH // 12)),
+}
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+@pytest.mark.parametrize(("text", "expected"), HOSTILE_STRINGS.values(), ids=HOSTILE_STRINGS)
+def test_a_hostile_string_is_redacted_in_memory_linear_in_its_length(
+    text: str, expected: str
+) -> None:
+    written = _json(text)
+    tracemalloc.start()
+    try:
+        redacted = redact_shown(written, 0)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    # Where a secret is takes more than the text does, and no document is read past 4,800 characters.
+    assert peak < 2 * BYTES
+    as_expected = redacted == _json(expected)
+    assert as_expected
+
+
+@pytest.mark.performance
+@pytest.mark.no_cover
+@pytest.mark.parametrize(
+    "text", [text for text, _ in HOSTILE_STRINGS.values()], ids=HOSTILE_STRINGS
+)
+def test_a_hostile_string_is_redacted_in_time_linear_in_its_length(text: str) -> None:
+    written = _json(text)
+    redact_text.cache_clear()
+    secret_spans.cache_clear()
+    started = time.process_time()
+    redact_shown(written, 0)
     assert time.process_time() - started < SECONDS
 
 
@@ -567,4 +631,70 @@ def test_names_in_camel_case_only_add_to_what_is_redacted(
             changed += redacted != without
     finally:
         redact_text.cache_clear()
+    assert changed >= at_least
+
+
+MARKS = re.compile(r"(?:\[REDACTED\]+)+")
+ESCAPE = re.compile(r"\\(?:u[0-9a-f]{4}|.)")
+
+
+@pytest.mark.parametrize(
+    ("texts", "at_least"),
+    [
+        (_labels, 2_000),
+        (_uris, 500),
+        (_statements, 1_500),
+        (_pieces, 2_000),
+        (_pieces_in_camel_case, 2_000),
+        (_credentials, 1_000),
+        (_tokens, 400),
+    ],
+    ids=["labels", "uris", "statements", "pieces", "pieces-in-camel-case", "credentials", "tokens"],
+)
+def test_the_secrets_of_a_text_stand_where_redaction_redacts(
+    texts: Callable[[], Iterator[str]], at_least: int
+) -> None:
+    """The same is left between its marks, though one that a later reading takes in part leaves a
+    bracket of itself, and where each secret stands leaves none."""
+    found = 0
+    for text in itertools.islice(texts(), 0, None, 5):
+        secrets = secret_spans(text)
+        redacted = redact_text(text, max_chars=sys.maxsize)
+        as_expected = MARKS.split(redact_spans(text, secrets)) == MARKS.split(redacted)
+        assert as_expected, text[:200]
+        found += bool(secrets)
+    assert found >= at_least
+
+
+def _words(written: str) -> Counter[str]:
+    """The words that a redacted JSON text shows, whatever its escapes stand for."""
+    return Counter(re.findall(r"\w+", ESCAPE.sub(" ", written).replace("[REDACTED]", " ")))
+
+
+@pytest.mark.parametrize(
+    ("texts", "at_least"),
+    [(_statements, 1_000), (_pieces, 150), (_pieces_in_camel_case, 150), (_credentials, 200)],
+    ids=["statements", "pieces", "pieces-in-camel-case", "credentials"],
+)
+def test_a_document_shows_no_word_that_redaction_hides_in_a_string_of_it(
+    texts: Callable[[], Iterator[str]], at_least: int
+) -> None:
+    """Nor one that it hides in the whole document, though it reads there past no escape."""
+
+    def document(string: str) -> str:
+        return f"schema: {_json({'example': string, 'title': 'k9'})}"
+
+    changed = 0
+    for text in itertools.islice(texts(), 0, None, 2):
+        written = document(text)
+        shown = redact_shown(written, len("schema: "))
+        as_before = redact_text(written, max_chars=sys.maxsize)
+        unescaped = re.sub(r"\\+(?=[\"'])", "", text)
+        by_itself = (
+            document(redact_text(string, max_chars=sys.maxsize)) for string in (text, unescaped)
+        )
+        for redacted in (as_before, *by_itself):
+            shown_again = _words(shown) - _words(redacted)
+            assert not shown_again, text
+        changed += _words(shown) != _words(as_before)
     assert changed >= at_least

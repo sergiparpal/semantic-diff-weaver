@@ -4,6 +4,10 @@
 keeps the two apart: the `default` of a property `password` is a level below that name, and so is
 what a configuration file nests under `credentials`. The names on the way to a value tell what it
 is, so each such value is withheld where they are still known, as its text is written.
+
+A string of a document can hold both, as a description does that shows a JSON example. The text that
+shows it is JSON, which escapes its quotes and its line breaks, and the patterns read no name and no
+value past an escape. So they read each string that has one by itself too, as the document means it.
 """
 
 from __future__ import annotations
@@ -12,12 +16,13 @@ import json
 import re
 import sys
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from functools import lru_cache
+from itertools import accumulate
 from typing import NamedTuple
 
 from ..ast_diff.withheld import HOLDS_A_SECRET, REDACTED, names_a_secret
-from ..path_policy import redact_text
+from ..path_policy import Span, redact_spans, redact_text, secret_spans
 from .load import JsonValue
 
 # How much is written of a text, and read of the names in a key or a location: a name that goes on
@@ -30,6 +35,14 @@ _JSON = json.JSONEncoder(ensure_ascii=False)
 # `parameter query api_key default` do; `[]` and `*` stand for each item of what comes before.
 _NAMES = re.compile(r"\[\]|\*|[\w$-]+")
 _WORDS = re.compile(r"\w+")
+# A string of a document's JSON, as far as its closing quote or, where the text is cut within it, its
+# last whole character, and how JSON writes each character of one.
+_STRING = re.compile(r'"(?P<body>[^"\\]*(?:\\(?:[^u]|u[0-9a-f]{4})[^"\\]*)*)"?')
+_WRITTEN = re.compile(r"[^\\]|\\(?:[^u]|u[0-9a-f]{4})")
+# A quote that a text within a string escapes, as `curl -d "{\"password\": \"x\"}"` does, and each
+# character of a string, one of those quotes with its backslashes.
+_ESCAPED_QUOTE = re.compile(r"\\[\"']")
+_UNESCAPED = re.compile(r"(?s)(?:(?<!\\)\\+(?=[\"']))?.")
 # The words of a schema that say something about a value and tell none, so a test needs them and
 # they stay shown: the type of a `password`, its format, and its description.
 _DESCRIBES = frozenset(
@@ -198,6 +211,36 @@ def _words(redacted: str) -> Counter[str]:
     return Counter(_WORDS.findall(redacted.replace(REDACTED, " ")))
 
 
+def _spread(secrets: Iterable[Span], units: list[str], start: int = 0) -> list[Span]:
+    """Where the secrets of a text are in another, which writes each of its characters as one of these
+    units, from `start` on."""
+    at = list(accumulate(map(len, units), initial=start))
+    return [(at[first], at[last]) for first, last in secrets]
+
+
+def _secrets_of_strings(shown: str, start: int) -> list[Span]:
+    """Where the patterns find a secret in a string of the JSON from `start` on, read by itself."""
+    secrets: list[Span] = []
+    for string in _STRING.finditer(shown, start):
+        if "\\" not in string["body"]:
+            continue
+        text = json.loads(f'"{string["body"]}"')
+        found = list(secret_spans(text))
+        if _ESCAPED_QUOTE.search(text):
+            units = _UNESCAPED.findall(text)
+            found += _spread(secret_spans("".join(unit[-1] for unit in units)), units)
+        if found:
+            secrets += _spread(found, _WRITTEN.findall(string["body"]), string.start("body"))
+    return secrets
+
+
+def redact_shown(shown: str, start: int) -> str:
+    """What is shown of a document, its JSON from `start` on, without what the patterns redact in it
+    or in any of its strings read by itself."""
+    secrets = _secrets_of_strings(shown, start) if "\\" in shown else []
+    return redact_spans(shown, [*secret_spans(shown), *secrets]) if secrets else _redact(shown)
+
+
 def _last_word(text: str) -> str:
     """The word a text ends with, if it ends with one."""
     found = _WORDS.match(text[::-1])
@@ -228,15 +271,14 @@ def redacted_json(place: str, value: JsonValue, way: Way) -> str:
         shown += part[: max(MAX_READ_CHARS, end) - len(shown)]
         if len(own) >= MAX_READ_CHARS and len(shown) >= MAX_READ_CHARS:
             break
-    told = _redact(shown)
     if shown == own:
-        return told
-    left = _redact(own)
+        return redact_shown(shown, len(place))
+    told, left = _redact(shown), _redact(own)
     # A word that is read in part, and that the patterns leave, is shown whole.
     divided = _last_word(shown[:end])
     if divided == _last_word(left):
         end -= len(divided)
     if _words(told) <= _words(left) + _words(shown[end:]):
-        return told
+        return redact_shown(shown, len(place))
     whole = _redact(place) + REDACTED
     return whole if _words(whole) <= _words(left) else REDACTED

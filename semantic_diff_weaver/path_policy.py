@@ -5,7 +5,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from functools import lru_cache
 from itertools import groupby
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -87,6 +87,10 @@ WINDOWS_RESERVED = {
     *(f"COM{i}" for i in range(1, 10)),
     *(f"LPT{i}" for i in range(1, 10)),
 }
+# What is written for a secret.
+_MARK = "[REDACTED]"
+# Where some characters of a text start and where they end.
+Span = tuple[int, int]
 # The analyzed repository writes the text these patterns search, so each has to take time linear in
 # its length: none may read the same characters again from every point where a match could start.
 # Four did, and one string of 6 KB, `pass_` repeated, held an analysis for minutes inside `re`,
@@ -558,7 +562,7 @@ def _left_open_to(lines: str, label_at: int, value: re.Match[str]) -> int | None
     return line_end
 
 
-def _labeled_secrets(text: str) -> list[tuple[int, int]]:
+def _labeled_secrets(text: str) -> list[Span]:
     """Where every private key is, the fallback of every lookup by a sensitive name, and the value
     of every sensitive label, one within a value included.
 
@@ -598,15 +602,75 @@ def _labeled_secrets(text: str) -> list[tuple[int, int]]:
     return found
 
 
-def _redact_labeled(text: str) -> str:
-    """Redact each secret that its label, its lookup, or its form tells."""
+def _matches(pattern: re.Pattern[str], text: str) -> Iterable[re.Match[str]]:
+    """Each match of the pattern. Most texts have none, and a search says so at less cost."""
+    return pattern.finditer(text) if pattern.search(text) else ()
+
+
+def _after_label(pattern: re.Pattern[str]) -> Callable[[str], list[Span]]:
+    return lambda text: [(it.end("label"), it.end()) for it in _matches(pattern, text)]
+
+
+def _whole(pattern: re.Pattern[str]) -> Callable[[str], list[Span]]:
+    return lambda text: [it.span() for it in _matches(pattern, text)]
+
+
+def _web_tokens(text: str) -> list[Span]:
+    return [it.span() for it in _matches(JSON_WEB_TOKEN, text) if not it["other"]]
+
+
+# What finds the secrets of a text, in order: each reads the text as those before it leave it.
+_READINGS: tuple[Callable[[str], list[Span]], ...] = (
+    *map(_after_label, (CREDENTIAL_URI, AUTHORIZATION_VALUE, BEARER_VALUE)),
+    _labeled_secrets,
+    *map(_whole, REDACTIONS),
+    _web_tokens,
+)
+
+
+def _united(spans: Iterable[Span]) -> list[Span]:
+    """The spans in order, those that overlap as one."""
+    united: list[Span] = []
+    for span in sorted(spans):
+        if united and span[0] < united[-1][1]:
+            united[-1] = united[-1][0], max(united[-1][1], span[1])
+        else:
+            united.append(span)
+    return united
+
+
+def redact_spans(text: str, secrets: Iterable[Span]) -> str:
+    """The text with a mark in place of each of these secrets, and one for those that overlap."""
     parts: list[str] = []
     redacted_to = 0
-    for start, end in sorted(_labeled_secrets(text)):
-        if start >= redacted_to:
-            parts += (text[redacted_to:start], "[REDACTED]")
-        redacted_to = max(redacted_to, end)
+    for start, end in _united(secrets):
+        parts += (text[redacted_to:start], _MARK)
+        redacted_to = end
     return "".join((*parts, text[redacted_to:]))
+
+
+@lru_cache(maxsize=1024)
+def secret_spans(text: str) -> tuple[Span, ...]:
+    """Where each secret is that `redact_text` redacts.
+
+    All but the first reading can be of a text with marks in it. So each character that is read is
+    followed back to what it stands for: one of the text's own or, in a mark, a whole secret. The
+    cache is bounded as that of `redact_text` is, and for the same reasons.
+    """
+    secrets: list[Span] = []
+    stands_for: list[Span] = []
+    for reading in _READINGS:
+        if not (found := _united(reading(text))):
+            continue
+        read, stands_for = stands_for or [(at, at + 1) for at in range(len(text))], []
+        read_to = 0
+        for start, end in found:
+            secrets.append((read[start][0], read[end - 1][1]))
+            stands_for += read[read_to:start] + secrets[-1:] * len(_MARK)
+            read_to = end
+        stands_for += read[read_to:]
+        text = redact_spans(text, found)
+    return tuple(secrets)
 
 
 @lru_cache(maxsize=1024)
@@ -628,11 +692,7 @@ def redact_text(text: str, *, max_chars: int = 2000) -> str:
     fragments stay resident for the life of the process. That is the reason the bound is small
     rather than generous, and the reason it must stay bounded.
     """
-    redacted = CREDENTIAL_URI.sub(lambda match: f"{match.group('label')}[REDACTED]", text)
-    redacted = AUTHORIZATION_VALUE.sub(lambda match: f"{match.group('label')}[REDACTED]", redacted)
-    redacted = BEARER_VALUE.sub(lambda match: f"{match.group('label')}[REDACTED]", redacted)
-    redacted = _redact_labeled(redacted)
-    for pattern in REDACTIONS:
-        redacted = pattern.sub("[REDACTED]", redacted)
-    redacted = JSON_WEB_TOKEN.sub(lambda match: match.group("other") or "[REDACTED]", redacted)
-    return redacted[:max_chars]
+    for reading in _READINGS:
+        if secrets := reading(text):
+            text = redact_spans(text, secrets)
+    return text[:max_chars]
