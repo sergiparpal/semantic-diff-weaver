@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import socket
 import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,28 @@ from tests.conftest import git
 
 HEAD = "openapi: 3.0.3\ninfo: {title: Shop, version: '1'}\n"
 SIMPLE = HEAD + "paths:\n  /orders:\n    get: {responses: {'200': {description: ok}}}\n"
+META = "https://json-schema.org/draft/2020-12/schema"
+
+
+def _long_name(kind: str) -> str:
+    """One property named with 400,000 characters above 5,000 of type `kind`: 549 KB of JSON."""
+    inner = {f"p{index}": {"type": kind} for index in range(5_000)}
+    return json.dumps({"$schema": META, "properties": {"k" * 400_000: {"properties": inner}}})
+
+
+def _aliased_name(kind: str) -> str:
+    """One name of 20,000 characters, which aliases set at each of 26 levels above 600 properties
+    of type `kind`: 35 KB of YAML."""
+    leaf = ", ".join(f"p{index}: {{type: {kind}}}" for index in range(600))
+    lines = [
+        f"$schema: {META}",
+        f"x-name: &k {'k' * 20_000}",
+        f"x-l0: &l0 {{properties: {{{leaf}}}}}",
+    ]
+    lines += [
+        f"x-l{level}: &l{level} {{properties: {{*k : *l{level - 1}}}}}" for level in range(1, 26)
+    ]
+    return "\n".join([*lines, "properties: {*k : *l25}"]) + "\n"
 
 
 def _envelope(repo_factory, old: dict[str, str], new: dict[str, str]) -> dict:
@@ -187,6 +210,34 @@ def test_controls_and_markdown_in_a_route_are_shown_escaped(repo_factory) -> Non
     assert line.endswith(f"— ````` GET {shown} `````")
     fences = [item.strip() for item in markdown.splitlines() if item.lstrip().startswith("````")]
     assert fences == ["````text", "````"]
+
+
+@pytest.mark.parametrize("shape", ["long-name", "aliased-name"])
+def test_a_long_name_above_many_properties_is_compared_in_memory_linear_in_the_schema(
+    repo_factory, shape: str
+) -> None:
+    """Each change kept its whole place and the path of names down to it, so a property name of
+    400,000 characters above 5,000 properties whose type changed, in a schema of 549 KB, took the
+    analysis 407 MB, and a name of 20,000 characters that aliases set at 26 levels above 600
+    properties, in one of 35 KB, took it 536 MB."""
+    name, build = ("api.json", _long_name) if shape == "long-name" else ("api.yaml", _aliased_name)
+    repo, base, head = repo_factory({name: build("string")}, {name: build("integer")})
+    tracemalloc.start()
+    try:
+        envelope = analyze({"repo_path": str(repo), "base_ref": base, "head_ref": head})
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 40_000_000
+    analysis = envelope["analysis"]
+    assert (
+        f"Only the first changes of the API schema {name!r} were compared."
+        in (analysis["warnings"])
+    )
+    # A test is asked to send the fields whose type changed, each named by the path down to it,
+    # which opens with the long name as far as a quote goes.
+    titles = [item["title"] for item in analysis["test_obligations"]]
+    assert titles and all(f"`{'k' * 100}" in title for title in titles)
 
 
 def test_the_search_for_a_schema_marker_is_linear() -> None:
