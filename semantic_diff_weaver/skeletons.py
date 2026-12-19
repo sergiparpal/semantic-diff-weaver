@@ -237,7 +237,7 @@ def _load_analysis(path: Path, limit: int) -> _Analysis:
     """Read an earlier analysis for the obligations it lists and the behaviors they test."""
     try:
         document: Any = json.loads(read_bounded_text(path, limit, "analysis", analysis_error))
-    except (json.JSONDecodeError, RecursionError) as exc:
+    except (RecursionError, ValueError) as exc:
         raise analysis_error("The analysis is not valid JSON.") from exc
     # `both` wraps the analysis beside the brief; `json` is the analysis itself.
     if isinstance(document, dict) and isinstance(document.get("analysis"), dict):

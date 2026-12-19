@@ -716,6 +716,57 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## An integer that Python does not write leaves its document unread (2026-12-19)
+
+Python turns an integer into decimal text, or reads one from it, only up to 4,300 digits, since
+either takes time that grows with the square of their number, and past that it raises `ValueError`.
+It reads one of any length in hexadecimal, octal, or binary, where the time grows with the length.
+So a YAML or a TOML document can hold an integer that Python reads and does not write. In a schema
+of 4 KB, `default: 0x` and 4,000 digits more ended the analysis where a delta showed it, and so did
+a parameter named by such an integer, and a value of a configuration file: `internal_error`, with no
+finding on the code changed beside it and no word of which file it was. In a JSON document, and as a
+key of a mapping, it already left the document unread.
+
+- **The document is left unread.** `load.py` copies what a document holds under a node and a depth
+  budget, and that copy now refuses an integer of more than 4,300 digits too, or of more than this
+  process writes where it sets fewer (`PYTHONINTMAXSTRDIGITS`). It compares the integer with ten to
+  that power, and writes nothing. Every place that shows a value is after the copy, so none has to
+  know of it, and the finding, the count, and the warning are those of any unread document.
+- **Showing the integer in hexadecimal was rejected.** The rest of the document would still be
+  compared, but the integer would then read as a string of the same characters does, each place that
+  writes a value would need the case, and no real document counted below has such an integer.
+- **What else ended the analysis there.** PyYAML raises whatever error the conversion of a scalar
+  does: `KeyError` for `!!bool maybe`, `IndexError` for `!!int ''`, `AttributeError` for
+  `!!timestamp noon`, and `OverflowError` for a number in base 60 of more than 174 places and a
+  fraction. The loader that documents share with the tool's own configuration, `BoundedSafeLoader`,
+  makes each a YAML error. In that configuration they were an `internal_error`, as a date of month
+  13 and an integer of 5,000 decimal digits were, and all are now a `configuration_error`.
+- **Base 60.** YAML 1.1 reads `1:30:45` as 5,445, and PyYAML multiplies and adds an ever longer
+  integer for each place: 2.2 seconds of processor time for one of 200 KB, 8.6 for 400 KB, and 76
+  for 1 MB, the most `rules.max_file_bytes` allows by default. The loader refuses an integer of more
+  than 20,000 characters as it composes the document, before any is read. One of 4,300 digits has
+  14,287 in binary, its longest notation. That 1 MB now takes 0.3 seconds, and the same length as 50
+  integers of 19,999 characters, the slowest document tried, 1.4.
+- **The JSON files an operator names.** An integer of 5,000 digits in a baseline, in an analysis
+  read for skeletons, or in a coverage report was an `internal_error`, as a coverage report nested
+  100,000 deep was. Each is now the code its reader has for a file that is not valid JSON.
+- **What changes.** A YAML or TOML document with such an integer where no delta showed it was
+  compared, and is now unread, as a JSON one was. No real one is known: of the 80,831 distinct
+  documents of up to 1 MB in the histories of 28 public repositories and 17 of the author's, the
+  longest integer has 20 digits, 7 hold one of more than 19, and none reads otherwise than before.
+- **What holds it.** 31 values, hostile or odd, were each put at 40 places of a schema, and the
+  document compared with a plain one both ways and with itself changed elsewhere, as a schema and as
+  a configuration file: 1,805 of those 7,440 comparisons raised an error, and none does now.
+  `tests/security/test_schema_inputs.py` and `tests/security/test_config_inputs.py` analyze a commit
+  with such a value, and `tests/unit/test_schema_diff.py` reads the longest integer allowed and
+  refuses the next in each notation, also where the process sets another limit.
+- **What it costs.** Of nine real files, reading a YAML one takes up to 0.2 percent more
+  instructions, a TOML one up to 2.2, and a JSON one, the quickest to read, up to 11.2: 0.9 million
+  for a file of 34 KB, a fraction of a millisecond.
+- **What is left.** Two more ways a document can end an analysis are cases of their own: aliases
+  that PyYAML multiplies itself, in merge keys and in pairs, before the node budget counts what they
+  make, and a string with half of a surrogate pair, which UTF-8 does not write.
+
 ## A string of a document is read by itself for secrets too (2026-12-19)
 
 What an analysis shows of an API schema or a configuration file is its JSON, which escapes the
@@ -892,10 +943,9 @@ process this way.
   little more to make, hash, and compare than a text: up to eight of the largest changes of each of
   nine of those repositories, 64 of 21 MB, take 0.9 percent more instructions to compare, those of
   OpenAPI schemas 2.6 percent, those of JSON Schemas the same, and none more than 4.6 percent.
-- **What is left.** A YAML or TOML integer written in hexadecimal, octal, or binary can have more
-  digits than Python writes as decimal text, 4,300, and writing one, where a delta shows it or a
-  parameter is named by it, raises an error that ends the analysis, as it did before. It takes no
-  memory, and it is a case of its own.
+- **What was left.** A YAML or TOML integer of more digits than Python writes in decimal, 4,300,
+  still ended the analysis where a delta showed it or a parameter was named by it. "An integer that
+  Python does not write leaves its document unread" (2026-12-19), above, closes it.
 
 ## A string that its line leaves open is redacted whatever follows its quote (2026-12-18)
 

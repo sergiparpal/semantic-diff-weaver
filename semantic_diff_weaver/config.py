@@ -18,6 +18,8 @@ MAX_CONFIG_BYTES = 256 * 1024
 MAX_YAML_EVENTS = 20_000
 MAX_YAML_DEPTH = 50
 MAX_YAML_ALIASES = 100
+# An integer of 4,300 decimal digits, the most Python writes, takes 14,287 characters in binary.
+MAX_YAML_INTEGER_CHARS = 20_000
 
 
 class BoundedSafeLoader(yaml.SafeLoader):
@@ -57,9 +59,21 @@ class BoundedSafeLoader(yaml.SafeLoader):
         if self._depth > self.max_depth:
             raise self.budget_error(f"The {self.noun} exceeds its depth limit.")
         try:
-            return super().compose_node(parent, index)
+            node = super().compose_node(parent, index)
         finally:
             self._depth -= 1
+        # An integer in base 60, as `1:30:45`, takes time quadratic in its length to read.
+        if node.tag == "tag:yaml.org,2002:int" and len(node.value) > MAX_YAML_INTEGER_CHARS:
+            raise self.budget_error(f"The {self.noun} exceeds its integer length limit.")
+        return node
+
+    def construct_document(self, node: yaml.nodes.Node) -> Any:
+        """The document's data. A scalar that is not what its tag says, as in `!!bool maybe`, or a
+        date of no calendar, raises whatever error its conversion does; here it is a YAML error."""
+        try:
+            return super().construct_document(node)
+        except (ArithmeticError, AttributeError, LookupError, ValueError) as exc:
+            raise yaml.YAMLError("A scalar does not read as its tag says.") from exc
 
 
 def _configuration_error(message: str) -> WeaverError:

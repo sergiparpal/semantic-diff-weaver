@@ -183,7 +183,7 @@ def load_baseline(path: Path, limit: int) -> Baseline:
         document: Any = json.loads(
             read_bounded_text(path, limit, "baseline analysis", baseline_error)
         )
-    except (json.JSONDecodeError, RecursionError) as exc:
+    except (RecursionError, ValueError) as exc:
         raise baseline_error("The baseline analysis is not valid JSON.") from exc
     if isinstance(document, dict) and DIGEST_KEY in document:
         try:

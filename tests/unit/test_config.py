@@ -129,6 +129,28 @@ def test_yaml_depth_and_alias_budgets_fail_closed(tmp_path: Path) -> None:
         _read_yaml(aliases)
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "9" * 5_000,
+        "1" + ":1" * 200 + ".5",
+        "1" + ":1" * 10_000,
+        "!!bool maybe",
+        "!!int ''",
+        "!!timestamp noon",
+        "2026-13-01",
+    ],
+    ids=["digits", "base-60-float", "base-60", "bool-tag", "int-tag", "timestamp-tag", "date"],
+)
+def test_a_value_that_does_not_read_is_a_configuration_error(tmp_path: Path, value: str) -> None:
+    """PyYAML raises whatever error the conversion of a value does."""
+    profile = tmp_path / "profile.yaml"
+    profile.write_text(f"version: {value}\n", encoding="utf-8")
+    with pytest.raises(WeaverError) as caught:
+        _read_yaml(profile)
+    assert caught.value.code is ErrorCode.CONFIGURATION_ERROR
+
+
 def test_missing_wrong_extension_and_empty_profiles(tmp_path: Path) -> None:
     with pytest.raises(WeaverError):
         load_config(tmp_path, request(tmp_path, risk_profile=str(tmp_path / "missing.yaml")))

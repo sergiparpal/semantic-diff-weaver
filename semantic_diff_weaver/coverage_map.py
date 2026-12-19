@@ -454,7 +454,7 @@ def _context_line(value: Any) -> int | None:
 def _parse_coverage_json(text: str) -> tuple[dict[str, FileCoverage], _Contexts]:
     try:
         document: Any = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except (RecursionError, ValueError) as exc:
         raise coverage_error("The coverage report is not valid JSON.") from exc
     if not isinstance(document, dict):
         raise coverage_error("The coverage report is not a JSON object.")

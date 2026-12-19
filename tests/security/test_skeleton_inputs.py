@@ -286,6 +286,17 @@ def test_an_analysis_beyond_its_bounds_is_refused(repo_factory, tmp_path, overri
     assert caught.value.code.value == "analysis_unreadable"
 
 
+def test_an_analysis_with_an_integer_python_does_not_read_is_refused(
+    repo_factory, tmp_path
+) -> None:
+    repo, _, _ = repo_factory({"src/shop/cart.py": CART}, {"tests/test_cart.py": TEST_CART})
+    path = tmp_path / "crafted.json"
+    path.write_text('{"test_obligations": ' + "9" * 5_000 + "}", encoding="utf-8")
+    with pytest.raises(WeaverError) as caught:
+        _generate(repo, path)
+    assert caught.value.code.value == "analysis_unreadable"
+
+
 def test_more_obligations_than_any_analysis_reports_are_refused(repo_factory, tmp_path) -> None:
     repo, _, head = repo_factory({"src/shop/cart.py": CART}, {"tests/test_cart.py": TEST_CART})
     document = _document(head)

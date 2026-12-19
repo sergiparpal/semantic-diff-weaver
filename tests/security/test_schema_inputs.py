@@ -20,6 +20,9 @@ HEAD = "openapi: 3.0.3\ninfo: {title: Shop, version: '1'}\n"
 SIMPLE = HEAD + "paths:\n  /orders:\n    get: {responses: {'200': {description: ok}}}\n"
 META = "https://json-schema.org/draft/2020-12/schema"
 METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+# An integer of 4,817 decimal digits, in 4,002 characters: Python reads it, and writes none of more
+# than 4,300.
+HUGE = "0x" + "f" * 4_000
 
 
 def _long_name(kind: str) -> str:
@@ -130,6 +133,37 @@ def test_deep_nesting_is_a_schema_left_unread_not_a_crash(
 ) -> None:
     simple = json.dumps({"openapi": "3.0.3", "paths": {}}) if name.endswith(".json") else SIMPLE
     assert _parse_incomplete(_envelope(repo_factory, {name: simple}, {name: text}))
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        SIMPLE + f"components: {{schemas: {{Age: {{type: integer, default: {HUGE}}}}}}}\n",
+        SIMPLE.replace("get: {", f"get: {{parameters: [{{in: query, name: {HUGE}}}], "),
+        SIMPLE + "x-timeout: 1" + ":1" * 3_000 + "\n",
+        SIMPLE + "x-timeout: 1" + ":1" * 200 + ".5\n",
+        SIMPLE + "x-beta: !!bool maybe\n",
+    ],
+    ids=["value", "parameter-name", "base-60", "base-60-float", "bool-tag"],
+)
+def test_a_value_python_cannot_read_or_write_costs_the_schema_not_the_analysis(
+    repo_factory, schema: str
+) -> None:
+    """The error it raises ended the analysis, with nothing said of the code changed beside it."""
+    old, new = (
+        "def allowed(age):\n    return age >= 18\n",
+        "def allowed(age):\n    return age >= 8\n",
+    )
+    envelope = _envelope(
+        repo_factory, {"api.yaml": SIMPLE, "shop.py": old}, {"api.yaml": schema, "shop.py": new}
+    )
+    analysis = envelope["analysis"]
+    assert {item["evidence"][0]["symbol"] for item in analysis["behavior_changes"]} == {
+        "<document>",
+        "allowed",
+    }
+    assert {"reason": "parse_incomplete_documents", "count": 1} in analysis["scope"]["omitted"]
+    assert "Could not parse the API schema 'api.yaml' within its budgets." in analysis["warnings"]
 
 
 def test_a_python_tag_constructs_nothing(repo_factory, tmp_path: Path) -> None:

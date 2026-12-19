@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from semantic_diff_weaver.path_policy import ALLOWED_ROOTS_ENV
 from semantic_diff_weaver.plugin import handle_analyze_semantic_diff
 from semantic_diff_weaver.service import analyze
@@ -79,10 +81,13 @@ def test_a_baseline_outside_the_authorized_roots_is_refused(
     assert (result["success"], result["error"]) == (False, "path_outside_repository")
 
 
-def test_an_unreadable_baseline_is_a_public_error(repo_factory, tmp_path) -> None:
+@pytest.mark.parametrize(
+    "text", ["{", '{"x": ' + "9" * 5_000 + "}"], ids=["syntax", "huge-integer"]
+)
+def test_an_unreadable_baseline_is_a_public_error(repo_factory, tmp_path, text: str) -> None:
     repo, base, head = repo_factory(OLD, NEW)
     broken = tmp_path / "broken.json"
-    broken.write_text("{", encoding="utf-8")
+    broken.write_text(text, encoding="utf-8")
     result = json.loads(
         handle_analyze_semantic_diff(
             {
