@@ -150,6 +150,10 @@ HOSTILE = {
         "'a' " * (LENGTH // 4) + "password = ' x",
         "'a' " * (LENGTH // 4) + "password = [REDACTED]",
     ),
+    "many signs after a label, then a bare quote": (
+        "password" + "=" * LENGTH + "' x",
+        "password=[REDACTED]",
+    ),
     "a long annotation, then a bare quote": (
         "password: " + "a" * LENGTH + " = ' x",
         "password: [REDACTED]",

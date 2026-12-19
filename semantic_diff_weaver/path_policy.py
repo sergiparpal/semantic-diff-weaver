@@ -183,35 +183,38 @@ SENSITIVE_LABEL = _labeled(LABEL)
 # value to be read as well.
 CAMEL_CASE_LABEL = _labeled(CAMEL_LABEL)
 SENSITIVE_LABELS = (SENSITIVE_LABEL, CAMEL_CASE_LABEL)
+# An annotation, or another target, as far as the value after it: `str | None = `.
+ANNOTATED = rf"""(?:(?<=\w:)|(?<=\w:[ ])|(?<=\w[ ]=[ ]))
+            {ANNOTATION}(?:[ ]*\|[ ]*{ANNOTATION}){{0,9}}[ ]*=[ ]*"""
+# A string that nothing closes, as far as its line, whatever follows its quotes: `password = ' purple
+# tiger` on a line of its own, or cut short. A label takes the first sign of `password==' purple`, so
+# the other can come before it. Its quote can close the string that holds the label instead, as in
+# `'token=' in url`, and then nothing after it is the label's: `_left_open_to` tells the two apart.
+LEFT_OPEN = rf"""(?:=* | {ANNOTATED})[rubf]*(?=[\"'])(?!{STRING})(?P<open>[\"'][^\r\n]*)"""
 # What a label's value is, each alternative read where those before it are not found:
 # - the string that follows an annotation, or another target, with it: `str | None = 'a b'`;
 # - a string;
 # - anything else as far as a blank, a comma or a closing bracket, the strings that open in it whole,
 #   such as that of `Secret('a b')`. An apostrophe, as in `don't`, opens none.
+# The same search finds a string left open, since most values hold none, and one more search for each
+# would take as long as the others do.
 OPENERS = r"=(\[{:"
 SENSITIVE_VALUE = re.compile(
     rf"""(?ix)
-    (?:(?<=\w:)|(?<=\w:[ ])|(?<=\w[ ]=[ ]))
-        {ANNOTATION}(?:[ ]*\|[ ]*{ANNOTATION}){{0,9}}[ ]*=[ ]*{OPENED}
-    | {OPENED}
-    | [^\s,}}\]{OPENERS}]*(?:[{OPENERS}]+(?:{STRING})?[^\s,}}\]{OPENERS}]*){{0,99}}
+    (?: (?={LEFT_OPEN}) | )
+    (?:
+        {ANNOTATED}{OPENED}
+        | {OPENED}
+        | [^\s,}}\]{OPENERS}]*(?:[{OPENERS}]+(?:{STRING})?[^\s,}}\]{OPENERS}]*){{0,99}}
+    )
     """
 )
+# The string alone, for a label within a value that was read already.
+LEFT_OPEN_VALUE = re.compile(rf"(?ix){LEFT_OPEN}")
 # The same as it was read through 0.35.2, when a string ended at the next quote of any kind. The value
 # of an assigned label is read so as well, and what either reading takes is redacted: a quote may have
 # no pair, or close a string, as in `'token=' + salt + '…'`, and what was hidden there stays hidden.
 PLAIN_VALUE = re.compile(r"""(?i)[rubf]*["'][^"'\r\n]+["']|[^\s,}\]]+""")
-# A string that nothing closes and that no word starts, as far as its line, as `OPENED` reads one
-# that a word starts: `password = ' purple tiger` on a line of its own, or cut short. Its quote can
-# close the string that holds the label instead, as in `'token=' in url`, and then nothing after it is
-# the label's: `_opened_to` tells the two apart.
-OPENED_BARE = re.compile(
-    rf"""(?ix)
-    (?:(?:(?<=\w:)|(?<=\w:[ ])|(?<=\w[ ]=[ ]))
-        {ANNOTATION}(?:[ ]*\|[ ]*{ANNOTATION}){{0,9}}[ ]*=[ ]*)?
-    (?!{STRING})[rubf]*(?P<quote>[\"'])[\"']*(?![\w\\\"'])[^\r\n]*
-    """
-)
 # The strings of a line, each as far as its own closing quote or the line's end. A quote right after
 # a word opens none, as that of `don't` does not, but after a prefix: `b'…'`.
 QUOTED = re.compile(
@@ -531,7 +534,7 @@ def first_exclusion(paths: Iterable[str | None]) -> str | None:
     return None
 
 
-def _opened_to(text: str, line: int, label_at: int, quote_at: int, line_end: int) -> int | None:
+def _left_open_to(lines: str, label_at: int, value: re.Match[str]) -> int | None:
     """Where a value that its line leaves open ends, by the string that holds its label, if any:
     - none, where the value's quote closes that string, as the second one of `'token=' in url`
       does, and nothing after it is the label's;
@@ -539,11 +542,13 @@ def _opened_to(text: str, line: int, label_at: int, quote_at: int, line_end: int
       `"if password == ' a b" + c`;
     - the line's end otherwise.
 
-    The label's line is read from its start, `line`, and only for a value that its line leaves
-    open. A line leaves few: a value's quote follows no backslash, so it closes any string of its
-    kind that opens before it in the line, and only a triple quote can be left open besides.
+    `lines` is the text with every line ended by a newline. The label's is read from its start, and
+    only for a value that it leaves open. A line leaves few: a value's quote follows no backslash,
+    so it closes any string of its kind that opens before it in the line, and only a triple quote
+    can be left open besides.
     """
-    for string in QUOTED.finditer(text, line, line_end):
+    quote_at, line_end = value.span("open")
+    for string in QUOTED.finditer(lines, lines.rfind("\n", 0, label_at) + 1, line_end):
         if string.end() > label_at:
             if string.start() >= label_at or string.end() <= quote_at:
                 return line_end
@@ -553,9 +558,9 @@ def _opened_to(text: str, line: int, label_at: int, quote_at: int, line_end: int
     return line_end
 
 
-def _redact_labeled(text: str) -> str:
-    """Redact every private key, the fallback of every lookup by a sensitive name, and the value of
-    every sensitive label, one within a value included.
+def _labeled_secrets(text: str) -> list[tuple[int, int]]:
+    """Where every private key is, the fallback of every lookup by a sensitive name, and the value
+    of every sensitive label, one within a value included.
 
     A value can end in a label, as `{'password':` does, which is all that comes before a blank in
     the value of `CREDENTIALS = {'password': 'x'}`. The label's own value follows it, so the search
@@ -571,20 +576,18 @@ def _redact_labeled(text: str) -> str:
     kinds = 2 if CAMEL_CASE_WORD.search(text) else 1
     for lookups in SENSITIVE_LOOKUPS[:kinds]:
         found += [lookup.span("value") for lookup in lookups.finditer(text)]
+    lines = text.replace("\r", "\n")
     for labels in SENSITIVE_LABELS[:kinds]:
-        value_to = plain_to = opened_to = line = 0
+        value_to = plain_to = 0
         for label in labels.finditer(text):
             start = label.end()
             if start >= value_to and (value := SENSITIVE_VALUE.match(text, start)):
                 value_to = value.end()
                 found.append(value.span())
-            if start >= opened_to and (opened := OPENED_BARE.match(text, start)):
-                # Where the label's line starts, looked for only past where the last one found did.
-                line = max(line, *(text.rfind(mark, line, label.start()) + 1 for mark in "\r\n"))
-                quote_at = opened.start("quote")
-                if end := _opened_to(text, line, label.start(), quote_at, opened.end()):
-                    opened_to = end
-                    found.append((opened.start(), end))
+            else:
+                value = LEFT_OPEN_VALUE.match(text, start)
+            if value and value["open"] and (end := _left_open_to(lines, label.start(), value)):
+                found.append((start, end))
             if (
                 label["assigned"]
                 and label.start() >= plain_to
@@ -592,9 +595,14 @@ def _redact_labeled(text: str) -> str:
             ):
                 plain_to = value.end()
                 found.append(value.span())
+    return found
+
+
+def _redact_labeled(text: str) -> str:
+    """Redact each secret that its label, its lookup, or its form tells."""
     parts: list[str] = []
     redacted_to = 0
-    for start, end in sorted(found):
+    for start, end in sorted(_labeled_secrets(text)):
         if start >= redacted_to:
             parts += (text[redacted_to:start], "[REDACTED]")
         redacted_to = max(redacted_to, end)

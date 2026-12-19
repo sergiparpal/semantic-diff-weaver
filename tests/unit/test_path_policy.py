@@ -445,6 +445,10 @@ def test_a_name_in_camel_case_is_found_where_a_plain_statement_of_it_finds_one()
         ("password = ' ", "password = [REDACTED]"),
         ('token: " zq1x aaa', "token: [REDACTED]"),
         ("password == ' purple tiger", "password == [REDACTED]"),
+        # With no blank after its signs, the value is read from the second of them.
+        ("if(password==' purple tiger", "if(password=[REDACTED]"),
+        ("if(password=='purple tiger", "if(password=[REDACTED]"),
+        ('if(password==="purple tiger', "if(password=[REDACTED]"),
         ("config['password'] = ' purple tiger", "config['password'] = [REDACTED]"),
         ("connect(password=' purple tiger", "connect(password=[REDACTED]"),
         ("password: str = ''' purple tiger", "password: [REDACTED]"),
@@ -459,6 +463,7 @@ def test_a_name_in_camel_case_is_found_where_a_plain_statement_of_it_finds_one()
         # end where it has none.
         ('"if password == \' a b" + c', '"if password == [REDACTED]" + c'),
         ("'if password == \" a b' + c", "'if password == [REDACTED]' + c"),
+        ('"if(password==\' a b" + c', '"if(password=[REDACTED]" + c'),
         ("\"if password == ' a b + c", '"if password == [REDACTED]'),
         # A name in camel case whose last word is sensitive, as any other.
         ("dbPassword = ' purple tiger", "dbPassword = [REDACTED]"),
@@ -491,6 +496,7 @@ def test_a_value_is_redacted_in_text_that_is_not_whole_code(text: str, redacted:
         ("'''token=''' in url", "'''token=[REDACTED] in url"),
         ('"token=\'" + x', '"token=[REDACTED] + x'),
         ("print('dbPassword: ' + x)", "print('dbPassword: [REDACTED] + x)"),
+        ("query = 'token==' + y", "query = 'token=[REDACTED] + y"),
     ],
 )
 def test_a_quote_that_closes_the_string_of_its_label_opens_none(text: str, redacted: str) -> None:
