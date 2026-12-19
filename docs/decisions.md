@@ -805,13 +805,14 @@ places took the rest to the brief, the JSON, and a model's input:
   as it is, where either of two marks can end a line, a text with one kind alone is read back to its
   start for the other: 4.8 million characters of `password = ' x` lines took 94 billion instructions
   so, where they take 27 now, and the gap grew with the text.
-- **Where the code is.** With tracemalloc and branch coverage on, as the gate and CI run the hostile
-  texts, an allocation costs more the later it is in its function, since its line is looked for from
-  the function's start. Written among the other readings, this one made `pass=a ` over and over, a
-  hostile text of before, take 1.36 times the instructions it took, and pass its 5 seconds of the
-  processor's time on a loaded machine. So the strings of a line are read in a function of their
-  own, and the secrets are found in one function and redacted in another. That text now takes 0.84
-  times what it took, and the hostile texts together 1.03 times.
+- **Where the code is.** With tracemalloc and branch coverage on, an allocation costs more the later
+  it is in its function, since its line is looked for from the function's start. The gate and CI
+  timed the hostile texts with both through `9552f8f`; they now measure their memory so, and time
+  them apart, with neither. Written among the other readings, this one made `pass=a ` over and over,
+  a hostile text of before, take 1.36 times the instructions it took with both, and pass its 5
+  seconds of the processor's time on a loaded machine. So the strings of a line are read in a
+  function of their own, and the secrets are found in one function and redacted in another. That
+  text now takes 0.84 times what it took, and the hostile texts together 1.03 times.
 - **What it costs.** `tests/security/test_redaction_inputs.py` holds eleven new hostile texts, on
   each of which the instructions of `redact_text` grow 2.00 and 4.00 times with twice and four times
   the text, and are 0.88 to 1.47 times those of `9552f8f`. On the 35 projects' Python files
