@@ -432,6 +432,43 @@ def test_a_name_in_camel_case_is_found_where_a_plain_statement_of_it_finds_one()
         ("os.getenv('PASSWORD', '$ purple tiger", "os.getenv('PASSWORD', [REDACTED]"),
         ("os.getenv('PASSWORD', rb'purple tiger", "os.getenv('PASSWORD', [REDACTED]"),
         ("getenv('PASSWORD') or 'a b' instead", "getenv('PASSWORD') or [REDACTED] instead"),
+        # Whatever follows its quote: a blank, a sign, or nothing at all. Only a word or a backslash
+        # did, and the rest of the line was read as far as its first blank.
+        ("password = ' purple tiger", "password = [REDACTED]"),
+        ("password = ' purple tiger\ntries = '3'", "password = [REDACTED]\ntries = '3'"),
+        ("password = ' purple tiger\r\ntries = '3'", "password = [REDACTED]\r\ntries = '3'"),
+        ("password = '\tpurple tiger", "password = [REDACTED]"),
+        ("password = '$ecret pass phrase", "password = [REDACTED]"),
+        ("password = b' purple tiger", "password = [REDACTED]"),
+        # A prefix that no string has, so no string is found on its line.
+        ("password = brf' purple tiger", "password = [REDACTED]"),
+        ("password = ' ", "password = [REDACTED]"),
+        ('token: " zq1x aaa', "token: [REDACTED]"),
+        ("password == ' purple tiger", "password == [REDACTED]"),
+        # With no blank after its signs, the value is read from the second of them.
+        ("if(password==' purple tiger", "if(password=[REDACTED]"),
+        ("if(password=='purple tiger", "if(password=[REDACTED]"),
+        ('if(password==="purple tiger', "if(password=[REDACTED]"),
+        ("config['password'] = ' purple tiger", "config['password'] = [REDACTED]"),
+        ("connect(password=' purple tiger", "connect(password=[REDACTED]"),
+        ("password: str = ''' purple tiger", "password: [REDACTED]"),
+        ('PASSWORD: str = """ orange\'falcon', "PASSWORD: [REDACTED]"),
+        ("description: Set the token=' abc def", "description: Set the token=[REDACTED]"),
+        # After strings that close before the label, and apostrophes, which open none.
+        ("x = 'a'; password = ' purple tiger", "x = 'a'; password = [REDACTED]"),
+        ("print(\"it's\"); password = ' purple tiger", 'print("it\'s"); password = [REDACTED]'),
+        ("Don't set password = ' purple tiger", "Don't set password = [REDACTED]"),
+        ("the users' password = ' purple tiger", "the users' password = [REDACTED]"),
+        # Within a string of the other kind, as far as that string's closing quote, or the line's
+        # end where it has none.
+        ('"if password == \' a b" + c', '"if password == [REDACTED]" + c'),
+        ("'if password == \" a b' + c", "'if password == [REDACTED]' + c"),
+        ('"if(password==\' a b" + c', '"if(password=[REDACTED]" + c'),
+        ("\"if password == ' a b + c", '"if password == [REDACTED]'),
+        # A name in camel case whose last word is sensitive, as any other.
+        ("dbPassword = ' purple tiger", "dbPassword = [REDACTED]"),
+        ('refreshToken: " zq1x aaa', "refreshToken: [REDACTED]"),
+        ("x = 'a'; DBPassword = ' purple tiger", "x = 'a'; DBPassword = [REDACTED]"),
         # Over several lines.
         ("env('PASSWORD',\n  default='a b',\n)", "env('PASSWORD',\n  default=[REDACTED],\n)"),
         # The quote after the label closes a string, so nothing after it is the label's.
@@ -443,6 +480,28 @@ def test_a_name_in_camel_case_is_found_where_a_plain_statement_of_it_finds_one()
     ],
 )
 def test_a_value_is_redacted_in_text_that_is_not_whole_code(text: str, redacted: str) -> None:
+    assert redact_text(text) == redacted
+
+
+@pytest.mark.parametrize(
+    ("text", "redacted"),
+    [
+        ("url = base + '?access_token=' + token", "url = base + '?access_token=[REDACTED] + token"),
+        ('print("Password: " + password)', 'print("Password: [REDACTED] + password)'),
+        (
+            "def getpass(prompt='Password: ', stream=None):",
+            "def getpass(prompt='Password: [REDACTED], stream=None):",
+        ),
+        ("x = b'token=' + y", "x = b'token=[REDACTED] + y"),
+        ("'''token=''' in url", "'''token=[REDACTED] in url"),
+        ('"token=\'" + x', '"token=[REDACTED] + x'),
+        ("print('dbPassword: ' + x)", "print('dbPassword: [REDACTED] + x)"),
+        ("query = 'token==' + y", "query = 'token=[REDACTED] + y"),
+    ],
+)
+def test_a_quote_that_closes_the_string_of_its_label_opens_none(text: str, redacted: str) -> None:
+    """Nothing after it is the label's, so only the quote is redacted, as before. Real code holds
+    these: a prompt, a message, or a query string that a value is joined to."""
     assert redact_text(text) == redacted
 
 

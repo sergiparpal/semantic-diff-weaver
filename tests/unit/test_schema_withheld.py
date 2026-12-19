@@ -254,7 +254,18 @@ def test_a_place_is_shown_as_the_patterns_leave_it_where_its_value_is_not() -> N
     read_on = {"credentials": {"value": "purple pass=x("}, "host": "orange falcon"}
     assert _text("token=tiger vault", read_on) == f"token={MARK} vault: {MARK}"
     # Here the string that opens in the place closes in the value, and the place ends within it.
-    assert _text("token='}orange", {"credentials": ["it's"]}) == MARK
+    assert _text("'token=' in orange", {"credentials": ["it's"]}) == MARK
+    # Unless it closes no string of the place's: the patterns then read it as far as its line's end,
+    # in the place and in what is shown alike, and the place is shown as they leave it.
+    assert _text("token='}orange", {"credentials": ["it's"]}) == f"token={MARK}"
+
+
+def test_a_value_cut_short_is_redacted_whatever_follows_its_quote() -> None:
+    """What is shown is read as far as `MAX_READ_CHARS`, which can fall within a string, and a blank
+    after its quote left the rest of it shown."""
+    value = {"password": "s" * 2000, "token_type": " zq1x " + "a" * 1500}
+    expected = f'request body: {{"password": {MARK}, "token_type": {MARK}'
+    assert _text("request body", value) == expected
 
 
 @pytest.mark.parametrize("length", [400, 800, 1000])
