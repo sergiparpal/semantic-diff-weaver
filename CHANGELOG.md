@@ -2,23 +2,24 @@
 
 ## Unreleased
 
-- **Security:** a string that a sensitive name is given and that nothing closes on its line is
-  redacted as far as the line's end, whatever follows its quote. Only one whose quote a word or a
-  backslash followed was, so in `password = ' purple tiger` and `token: " zq1x aaa` redaction took
-  the quote alone, and the brief, the JSON, and a model's input showed the rest. Two places reached
-  them: a line of a text over several lines that an obligation quotes on its own, as one no test
-  ran, and a value of an API schema or a configuration file where the reading of the document
-  stops, 1,200 characters in. Where the quote closes the string that holds the name instead, as in
-  `'token=' in url` or `prompt='Password: '`, nothing after it is the name's, and the quote alone is
-  redacted, as before; within a string of the other kind, the value ends where that string does. Of
-  150,765 lines of production Python with a sensitive word, one more is redacted, the first line of
-  a template, and none of 99,780 lines of tests, 50,632 statements over several lines, 167,774 lines
-  of Markdown, reStructuredText, and text files, or 1.7 million texts of 8,859 schemas and
-  configuration files is.
-  The last 60 commits here and the 210 benchmark cases analyze alike. In a document, a value withheld
-  whole because the patterns read it one way in the document's own text and another in what is
-  shown can now be shown as they leave it, and no word that they redact is. `docs/decisions.md`
-  records the rules weighed and the counts. No error code, evidence ID, or schema changes.
+- **Security:** a string that a sensitive name is given, or compared with, and that nothing closes
+  on its line is redacted as far as the line's end, whatever follows its quote. Only one whose quote
+  a word or a backslash followed was, so in `password = ' purple tiger` and `token: " zq1x aaa`
+  redaction took the quote alone, and the brief, the JSON, and a model's input showed the rest; so
+  it did after the first blank of `password=='purple tiger`, a comparison with no blank after its
+  signs. Two places reached them: a line of a text over several lines that an obligation quotes on
+  its own, as one no test ran, and a value of an API schema or a configuration file where the
+  reading of the document stops, 1,200 characters in. Where the quote closes the string that holds
+  the name instead, as in `'token=' in url` or `prompt='Password: '`, nothing after it is the
+  name's, and the quote alone is redacted, as before; within a string of the other kind, the value
+  ends where that string does. Of 150,824 lines of production Python with a sensitive word, one more
+  is redacted, the first line of a template, and none of 99,814 lines of tests, 50,657 statements
+  over several lines, 167,904 lines of Markdown, reStructuredText, and text files, or 1.7 million
+  texts of 8,886 schemas and configuration files is. The last 60 commits here and the 210 benchmark
+  cases analyze alike. In a document, a value withheld whole because the patterns read it one way in
+  the document's own text and another in what is shown can now be shown as they leave it, and no
+  word that they redact is. `docs/decisions.md` records the rules weighed and the counts. No error
+  code, evidence ID, or schema changes.
 - **Security:** an API schema is compared in memory that grows with the document, not with a
   name's length times the changes below it. Each of the 500 changes a schema may record kept its
   whole place and the path of names down to it, so one property name of 400,000 characters above

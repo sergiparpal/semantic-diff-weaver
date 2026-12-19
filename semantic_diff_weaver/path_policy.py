@@ -196,8 +196,8 @@ LEFT_OPEN = rf"""(?:=* | {ANNOTATED})[rubf]*(?=[\"'])(?!{STRING})(?P<open>[\"'][
 # - a string;
 # - anything else as far as a blank, a comma or a closing bracket, the strings that open in it whole,
 #   such as that of `Secret('a b')`. An apostrophe, as in `don't`, opens none.
-# The same search finds a string left open, since most values hold none, and one more search for each
-# would take as long as the others do.
+# The same search finds a string left open: few values hold one, and a search apart would be one more
+# for each of them all.
 OPENERS = r"=(\[{:"
 SENSITIVE_VALUE = re.compile(
     rf"""(?ix)
