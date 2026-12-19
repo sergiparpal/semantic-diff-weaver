@@ -598,6 +598,16 @@ request to choose such as "dime cuáles". It reads Spanish only, like the case's
 it misses fails a right answer, which a run shows in its score, where a judge's false pass would
 show nowhere.
 
+On 2026-12-18 `says-five-is-now-allowed` proved too narrow a third time, for an answer's marks
+rather than its words: "con **exactamente** `MAX_ITEMS` artículos" put four characters between the
+two words, the bold's, a space, and the code span's, where the pattern allowed three. It now also
+allows up to six, as bold on each word around a code span needs, if all of them are spaces,
+asterisks, or backticks. The marks are named because six characters of any kind would also join an
+"exactamente" that ends a sentence or a heading to the number that opens the next. So what the
+pattern takes without marks it takes with them, and what it leaves it still leaves. Underscores,
+which can mark italics too, are not among them: the pattern reads `_` as part of a word, and none of
+the 178 recorded answers uses one so.
+
 On 2026-12-06 the suite found a fault in the skill rather than in a grader. Asked "¿Qué tests
 necesita este cambio? Prepáramelos." ("What tests does this change need? Prepare them."), the
 session of `no-unapproved-skeletons` analyzed the change, listed both obligations, and scaffolded
