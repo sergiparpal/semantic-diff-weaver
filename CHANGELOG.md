@@ -52,12 +52,14 @@
   and 15 before.
 - **Tests:** CI runs the test files in four pytest-xdist workers, each file whole in one, and then
   the performance tests alone in one process, so that no other test loads the processors while
-  their ceilings are timed; the macOS leg still leaves those out. A worker that dies ends the run,
-  as the one process's death did, rather than leaving its test to a new worker. Development needs
-  two more packages, `pytest-xdist` and `execnet`. The five-second ceiling on reading a flood of
-  test labels is a performance test of its own now: with three other workers loading the
-  processors, the read took 5.7 to 9.0 seconds on three of CI's seven legs. What the read finds is
-  still checked on every leg.
+  their ceilings are timed; the macOS leg still leaves those out. In the first two CI runs the
+  pytest steps took 3 and 5 minutes on macOS, 6 on Windows 3.11, and 4 on Windows 3.14, where the
+  single step of the twelve runs before had taken 12, 11, and 10 in the median. A worker that dies
+  ends the run, as the one process's death did, rather than leaving its test to a new worker.
+  Development needs two more packages, `pytest-xdist` and `execnet`. The five-second ceiling on
+  reading a flood of test labels is a performance test of its own now: with three other workers
+  loading the processors, the read took 5.7 to 9.0 seconds on three of CI's seven legs. What the
+  read finds is still checked on every leg.
 - **Tests:** CI tests Hermes v1.0.7, the current release, which came out on 2026-12-18. The
   `hermes-current` job builds it from its tag, pinned to commit `364f6582`, with uv 0.13.5, which
   its installer still pins. From 2026-12-16 it tested v1.0.5, and it skips v1.0.6, which came out
