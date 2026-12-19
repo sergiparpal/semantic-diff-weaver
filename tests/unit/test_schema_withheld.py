@@ -16,7 +16,7 @@ from semantic_diff_weaver.schema_diff import withheld
 from semantic_diff_weaver.schema_diff.compare import compare_documents
 from semantic_diff_weaver.schema_diff.deltas import MAX_SHOWN_CHARS, MAX_SYMBOL_CHARS, shown
 from semantic_diff_weaver.schema_diff.settings import compare_settings
-from semantic_diff_weaver.schema_diff.withheld import MAX_READ_CHARS, Way
+from semantic_diff_weaver.schema_diff.withheld import MAX_READ_CHARS, NAMES_ALONE, Way
 
 MARK = "[REDACTED]"
 
@@ -355,7 +355,7 @@ def test_a_secret_that_a_string_gives_a_name_is_redacted_within_it(
     expected = f"Login schema: {_json(holding(told))}"
     assert _text("Login schema", holding(text)) == expected
     # What names schemes and scopes is read without the names on the way to it.
-    assert shown("Login schema", holding(text), None) == expected
+    assert shown("Login schema", holding(text), NAMES_ALONE) == expected
 
 
 @pytest.mark.parametrize(
@@ -380,7 +380,7 @@ def test_what_the_patterns_redact_in_the_document_stays_redacted_beside_its_stri
     key = {"a": "owl -----BEGIN PRIVATE KEY-----", "b": example, "c": "-----END PRIVATE KEY-----"}
     assert _text("vault", {**key, "d": "owl"}) == f'vault: {{"a": "owl {MARK}", "d": "owl"}}'
     told = _json(example.replace('"purple tiger"', MARK))
-    assert shown("vault", {"token": "purple", "use": example}, None) == (
+    assert shown("vault", {"token": "purple", "use": example}, NAMES_ALONE) == (
         f'vault: {{"token": {MARK}, "use": {told}}}'
     )
     # And a value that is withheld whole still is.
@@ -429,7 +429,7 @@ def test_the_patterns_read_no_more_of_a_text_than_decides_it(
     for location in ("vault", "v" * 100_000):
         for told in (value, {**value, "a": 'token: "purple" ' * 20_000}):
             assert "purple" not in _text(location, told)
-            shown(location, told, None)
+            shown(location, told, NAMES_ALONE)
     assert all(lengths and max(lengths) == MAX_READ_CHARS for lengths in read.values())
 
 
@@ -448,6 +448,47 @@ def test_no_more_of_a_value_is_written_than_they_read(monkeypatch: pytest.Monkey
     for value in ([1] * 100_000, {"passwords": ["x"] * 100_000}, {"passwords": [12] * 100_000}):
         _text("vault", value)
     assert 0 < written < MAX_READ_CHARS
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        [{"api_key": [], "oauth": ["read", "write"]}],
+        {"flows": {"password": {"scopes": {"a": "b"}, "tokenUrl": "https://x/in"}}, "type": "x"},
+        {"b": [1, 2.5, None, True, float("nan"), float("-inf"), 10**30], "a": {"ü": 'é\n"\\'}},
+        [{"bearer": ["Bearer abcDEF123456789xyz", "ghp_" + "Q" * 36]}],
+        [{"oauth": ["s" * 2_000]}],
+        [],
+        {},
+        "",
+    ],
+)
+def test_a_value_of_names_alone_reads_as_its_json_did(value: Any) -> None:
+    """What an operation requires of its callers holds names alone, which tell nothing to
+    withhold: its JSON was written whole and then cut and redacted, and it reads as it did."""
+    whole = redact_text(f"security: {_json(value)}"[:MAX_READ_CHARS], max_chars=MAX_SHOWN_CHARS)
+    assert shown("security", value, NAMES_ALONE) == whole
+
+
+def test_a_value_of_names_alone_is_written_no_further_than_it_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Aliases repeat a value without repeating its text: a security requirement that repeats a
+    scope of 100,000 characters 1,000 times was written whole, 100 MB, before it was cut."""
+    encoder, written = withheld._JSON, 0
+
+    class Spy:
+        @staticmethod
+        def encode(value: Any) -> str:
+            nonlocal written
+            written += 1
+            return encoder.encode(value)
+
+    monkeypatch.setattr(withheld, "_JSON", Spy)
+    aliased = [{"oauth": [[["s" * 100_000] * 10] * 10] * 10}]
+    text = shown("security", aliased, NAMES_ALONE)
+    assert text == 'security: [{"oauth": [[["' + "s" * (MAX_SHOWN_CHARS - 25)
+    assert 0 < written < 10
 
 
 def _changed(old: Any, new: Any, kind: str = "openapi") -> list[StructuralDelta]:

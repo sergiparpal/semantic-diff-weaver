@@ -132,6 +132,29 @@ class Way(NamedTuple):
         return own if own.secret else self
 
 
+class _NamesAlone(Way):
+    """The way into a value that holds names alone, as what an operation requires of its callers
+    does: an `api_key` there is the name of a scheme, and nothing on the way is withheld. It goes
+    on as itself, and so never through `_past`, whose cache would take it for `Way()`."""
+
+    __slots__ = ()
+
+    def into(self, names: str) -> Way:
+        return self
+
+    def item(self) -> Way:
+        return self
+
+    def withholds(self, value: JsonValue) -> bool:
+        return False
+
+    def named(self, name: JsonValue) -> Way:
+        return self
+
+
+NAMES_ALONE: Way = _NamesAlone()
+
+
 # Each key of a document is one of few names, over and over.
 @lru_cache(maxsize=1024)
 def _past(way: Way, name: str) -> Way:
@@ -226,9 +249,11 @@ def _last_word(text: str) -> str:
 
 def redacted_json(place: str, value: JsonValue, way: Way) -> str:
     """`place` and the JSON of a value, redacted, and without what the names on the way to it, and
-    those within it, tell to be a secret.
+    those within it, tell to be a secret. On `NAMES_ALONE`, the patterns are all that redact it.
 
-    The patterns read the document's own text too, as far as `MAX_READ_CHARS`, and no word they
+    The JSON is written a part at a time, as far as is read of it: aliases can repeat a value
+    without repeating its text, and so make it far longer written than the document is. The
+    patterns read the document's own text too, as far as `MAX_READ_CHARS`, and no word they
     redact there is shown here. They can read on past a value that is withheld, as from the
     `token=` that one ends with or the private key that one opens and does not close, and redact
     what follows it. Where a word of that would then be shown, the whole value is withheld.

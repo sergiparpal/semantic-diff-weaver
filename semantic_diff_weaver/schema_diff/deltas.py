@@ -9,7 +9,7 @@ from typing import Any
 
 from ..ast_diff import StructuralDelta
 from ..ast_diff.withheld import REDACTED
-from .withheld import MAX_READ_CHARS, Way, redact_shown, redacted_json
+from .withheld import MAX_READ_CHARS, NAMES_ALONE, Way, redacted_json
 
 MAX_DOCUMENT_DELTAS = 500
 MAX_SHOWN_CHARS = 300
@@ -40,10 +40,10 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(", ", ": "))
 
 
-def shown(location: str, value: Any, way: Way | None) -> str | None:
+def shown(location: str, value: Any, way: Way) -> str | None:
     """The value as evidence text: where it is, then its JSON, bounded and redacted, without what
-    the names on the `way` to it, and its own, tell to be a secret. Without a way, the value holds
-    names alone, which tell none."""
+    the names on the `way` to it, and its own, tell to be a secret. A value that holds names alone
+    is shown on `NAMES_ALONE`, since they tell none."""
     return _cut(_redacted(location, value, way))
 
 
@@ -51,17 +51,14 @@ def _cut(text: str | None) -> str | None:
     return text and text[:MAX_SHOWN_CHARS]
 
 
-def _redacted(location: str, value: Any, way: Way | None) -> str | None:
+def _redacted(location: str, value: Any, way: Way) -> str | None:
     """What `shown` gives, as far as it was read."""
     if value is ABSENT:
         return None
-    # Cut well past what is shown before redacting: a large subtree then costs no more to redact
-    # than a small one, and a credential that starts within what is shown stays whole enough for
-    # its pattern to match.
-    place = f"{location}: "[:MAX_READ_CHARS]
-    if way is None:
-        return redact_shown(f"{place}{_json(value)}"[:MAX_READ_CHARS], len(place))
-    return redacted_json(place, value, way)
+    # Written and redacted as far as well past what is shown: a large subtree, or one that aliases
+    # repeat, then costs no more than a small one, and a credential that starts within what is
+    # shown stays whole enough for its pattern to match.
+    return redacted_json(f"{location}: "[:MAX_READ_CHARS], value, way)
 
 
 def _values(side: list[Any], text: str, way: Way) -> list[str]:
@@ -118,11 +115,11 @@ class Deltas:
         if len(self.items) >= MAX_DOCUMENT_DELTAS:
             self.truncated = True
             return
-        way = None
+        way = NAMES_ALONE
         if kind not in NAMING_KINDS:
             way = Way().into(symbol if context in NAMED_CONTEXTS else "").into(location)
         texts = [_redacted(location, side, way) for side in (old, new)]
-        if kind in LISTED_KINDS and way is not None:
+        if kind in LISTED_KINDS:
             # The scenario reads them from the two texts, where those redacted can read alike, and
             # where the marks of some can leave no room for others.
             lists = [(text or "").removeprefix(f"{location}: ") for text in texts]
