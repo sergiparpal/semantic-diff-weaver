@@ -90,19 +90,32 @@ def test_a_label_with_markdown_or_control_characters_names_no_test(repo_factory)
     assert "\x1b" not in markdown
 
 
-def test_a_flood_of_labels_is_read_within_its_bound(tmp_path: Path) -> None:
+def _flood_of_labels(tmp_path: Path) -> Path:
+    """A coverage report whose first line names 50 more tests than a report may."""
     labels = [f"tests/test_{index}.py::test_{index}|run" for index in range(MAX_CONTEXT_TESTS + 50)]
     report = tmp_path / "coverage.json"
     entry = {"executed_lines": [1, 2], "contexts": {"1": labels, "2": labels[:10]}}
     report.write_text(json.dumps({"files": {"src/flood.py": entry}}), encoding="utf-8")
-    started = time.perf_counter()
-    coverage = load_coverage(report, WeaverConfig())
-    elapsed = time.perf_counter() - started
+    return report
+
+
+def test_a_flood_of_labels_is_read_within_its_bound(tmp_path: Path) -> None:
+    coverage = load_coverage(_flood_of_labels(tmp_path), WeaverConfig())
     assert coverage.contexts_incomplete is True
     assert len(coverage.tests) == MAX_CONTEXT_TESTS
     # The line past the bound is left unread, rather than half read.
     assert coverage.executed({"src/flood.py": {1, 2}}) == {}
-    assert elapsed < 5.0
+
+
+@pytest.mark.performance
+@pytest.mark.no_cover
+def test_a_flood_of_labels_is_read_in_bounded_time(tmp_path: Path) -> None:
+    """Timed alone, as a performance test: on 2026-12-18, with three pytest-xdist workers loading
+    the processors, the same read took 5.7 to 9.0 seconds on three of CI's seven legs."""
+    report = _flood_of_labels(tmp_path)
+    started = time.perf_counter()
+    load_coverage(report, WeaverConfig())
+    assert time.perf_counter() - started < 5.0
 
 
 def _database(path: Path, script: str) -> Path:

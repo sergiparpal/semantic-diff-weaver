@@ -40,24 +40,18 @@ jobs:
           # what this leg tests is macOS, not the processor.
           - os: macos-26-intel
             python: "3.14"
-            # Without the performance tests. The Intel runner's speed varies too much for their
-            # wall-clock ceilings: over its first eight attempts on 2026-11-04..06 the leg took
-            # 303 to 448 seconds, against about 90 on Ubuntu. Its two slowest attempts missed
-            # ceilings that every other leg met, in code neither change touched: 3.43 s against
-            # 2.0 for mass-rename matching, and 5.18 s against 5.0 for test selection. The
-            # ceilings guard complexity, which the Ubuntu and Windows legs keep timing.
-            pytest-args: '-m "not performance"'
     runs-on: ${{ matrix.os }}
-    # A stall has to end the pytest step, which then keeps its log, before this timeout cancels the
+    # A stall has to end a pytest step, which then keeps its log, before this timeout cancels the
     # job, which may keep none: on 2026-11-08 and 2026-11-09 the macOS leg ran past it in pytest,
     # and each time the job was cancelled 25 minutes in with no log to say where. Each bound sits
-    # inside the next, with room for twice the slowest leg's usual pytest: a test stops by
-    # pyproject.toml's timeouts, by 240 seconds at the latest; the session stops after the test at
-    # hand once 36 minutes have passed; the step stops at 43 minutes, and the job at 48. The suite
-    # grows: the slowest leg's pytest took 10 minutes on 2026-11-09 and 18 on 2026-12-17, and the
-    # next day a runner 1.4 times slower than usual ran the macOS leg out of the 18 minutes the
-    # session then had, with no test failed.
-    timeout-minutes: 48
+    # inside the next, with room for twice the slowest leg's pytest when it ran in one process: a
+    # test stops by pyproject.toml's timeouts, by 240 seconds at the latest; the session stops
+    # after the test at hand once 36 minutes have passed, and the performance tests' once 2
+    # minutes have; the steps stop at 43 and 7 minutes, and the job at 55, 5 minutes after both.
+    # The suite grows: the slowest leg's pytest took 10 minutes on 2026-11-09 and 18 on
+    # 2026-12-17, and the next day a runner 1.4 times slower than usual ran the macOS leg out of
+    # the 18 minutes the session then had, with no test failed.
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -67,15 +61,41 @@ jobs:
           cache-dependency-path: requirements-dev.lock
       - run: python -m pip install -r requirements-dev.lock
       - run: python -m pip install . --no-deps
+      # Four pytest-xdist workers, as many as the runner has processors, run the test files, each
+      # file whole in one of them. A worker that dies, as faulthandler ends one and pytest-timeout
+      # one on Windows, ends the run, as it ended the single process before: pytest-xdist would
+      # otherwise hand its test to a new worker, up to 16 times, each with its own 36 minutes.
+      # The stacks pytest-timeout prints on Windows go to the worker's standard output, which
+      # pytest-xdist drops; faulthandler's go to standard error, which reaches the log. Every test
+      # that took a second or more is listed with its duration, in place of the per-file times that
+      # one process's progress lines gave.
       - run: >-
           python -m pytest
-          ${{ matrix.pytest-args }}
+          -m "not performance"
+          -n 4
+          --dist loadfile
+          --max-worker-restart=0
           --session-timeout=2160
+          --durations=0
+          --durations-min=1.0
           --cov=semantic_diff_weaver
           --cov-branch
           --cov-report=json:coverage.json
           --cov-report=term-missing
         timeout-minutes: 43
+      # The performance tests time their own wall clock, so they run after the others, alone in
+      # one process. They take no coverage, so the report above is whole. Not on macOS: the Intel
+      # runner's speed varies too much for their ceilings. Over its first eight attempts on
+      # 2026-11-04..06 the leg took 303 to 448 seconds, against about 90 on Ubuntu, and its two
+      # slowest attempts missed ceilings that every other leg met, in code neither change touched:
+      # 3.43 s against 2.0 for mass-rename matching, and 5.18 s against 5.0 for test selection.
+      # The ceilings guard complexity, which the Ubuntu and Windows legs keep timing.
+      - if: runner.os != 'macOS'
+        run: >-
+          python -m pytest
+          -m performance
+          --session-timeout=120
+        timeout-minutes: 7
       - run: python scripts/check_coverage.py coverage.json
       - run: python -m ruff check .
       - run: python -m ruff format --check .

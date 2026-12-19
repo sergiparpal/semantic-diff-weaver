@@ -212,6 +212,10 @@ def test_controls_and_markdown_in_a_route_are_shown_escaped(repo_factory) -> Non
     assert fences == ["````text", "````"]
 
 
+# Their memory and their coverage traced, the two take about 15 seconds of CI's slowest leg when one
+# process runs the tests, and four do. With other programs loading the machine too, the second came
+# within a fifth of a second of the default 30 on 2026-12-19.
+@pytest.mark.timeout(120)
 @pytest.mark.parametrize("shape", ["long-name", "aliased-name"])
 def test_a_long_name_above_many_properties_is_compared_in_memory_linear_in_the_schema(
     repo_factory, shape: str
