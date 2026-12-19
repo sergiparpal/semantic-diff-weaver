@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **Security:** a string that a sensitive name is given, or compared with, and that nothing closes
+  on its line is redacted as far as the line's end, whatever follows its quote. Only one whose quote
+  a word or a backslash followed was, so in `password = ' purple tiger` and `token: " zq1x aaa`
+  redaction took the quote alone, and the brief, the JSON, and a model's input showed the rest; so
+  it did after the first blank of `password=='purple tiger`, a comparison with no blank after its
+  signs. Two places reached them: a line of a text over several lines that an obligation quotes on
+  its own, as one no test ran, and a value of an API schema or a configuration file where the
+  reading of the document stops, 1,200 characters in. Where the quote closes the string that holds
+  the name instead, as in `'token=' in url` or `prompt='Password: '`, nothing after it is the
+  name's, and the quote alone is redacted, as before; within a string of the other kind, the value
+  ends where that string does. Of 150,824 lines of production Python with a sensitive word, one more
+  is redacted, the first line of a template, and none of 99,814 lines of tests, 50,657 statements
+  over several lines, 167,904 lines of Markdown, reStructuredText, and text files, or 1.7 million
+  texts of 8,886 schemas and configuration files is. The last 60 commits here and the 210 benchmark
+  cases analyze alike. In a document, a value withheld whole because the patterns read it one way in
+  the document's own text and another in what is shown can now be shown as they leave it, and no
+  word that they redact is. `docs/decisions.md` records the rules weighed and the counts. No error
+  code, evidence ID, or schema changes.
 - **Security:** an API schema is compared in memory that grows with the document, not with a
   name's length times the changes below it. Each of the 500 changes a schema may record kept its
   whole place and the path of names down to it, so one property name of 400,000 characters above
@@ -66,6 +84,18 @@
   took 10 to 12 minutes on Windows, where three earlier runs had taken 15 to 16. On macOS the
   runner's speed varied too much from run to run to tell: 10, 11, and 17 minutes, against 12, 15,
   and 15 before.
+- **Tests:** CI runs the test files in four pytest-xdist workers, each file whole in one, and then
+  the performance tests alone in one process, so that no other test loads the processors while
+  their ceilings are timed; the macOS leg still leaves those out. In the first three CI runs the
+  pytest steps took 3 to 5 minutes on macOS, 6 on Windows 3.11, and 4 to 5 on Windows 3.14, where
+  the single step of the twelve runs before had taken 12, 11, and 10 in the median. A worker that
+  dies ends the run, as the one process's death did, rather than leaving its test to a new worker.
+  Development needs two more packages, `pytest-xdist` and `execnet`. Two ceilings of five seconds,
+  on reading a flood of test labels and on redacting hostile text, are performance tests of their
+  own now: with three other workers loading the processors, the read took 5.7 to 9.0 seconds on
+  three of CI's seven legs, and the redaction of one text 4.97 on one of them. What each makes of
+  its input is still checked on every leg. The test that compares a schema's long names in little
+  memory now has 120 seconds, not 30.
 - **Tests:** CI tests Hermes v1.0.7, the current release, which came out on 2026-12-18. The
   `hermes-current` job builds it from its tag, pinned to commit `364f6582`, with uv 0.13.5, which
   its installer still pins. From 2026-12-16 it tested v1.0.5, and it skips v1.0.6, which came out
@@ -77,6 +107,13 @@
   built from its tag by its install from a directory, not only by the `0.0.0` its metadata carried
   before, and names it as Hermes names itself, 1.0.7. `docs/decisions.md` records the
   compatibility snapshot.
+- **Tests:** a grader of the Claude Code skill's eval suite no longer fails a right answer for its
+  bold. In 0.36.0's run, `triggers-in-spanish` answered "Una cesta con **exactamente** `MAX_ITEMS`
+  artículos antes se rechazaba y ahora se acepta", and the pattern of `says-five-is-now-allowed` let
+  three characters stand between "exactamente" and the number, where the bold and the code span put
+  four. It now also lets up to six spaces, asterisks, and backticks stand there, and takes
+  everything it took before. It passes all 20 answers recorded for the case. `docs/evaluation.md`
+  records the checks.
 
 ## 0.36.0 - 2026-12-18
 

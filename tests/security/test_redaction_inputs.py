@@ -124,6 +124,44 @@ HOSTILE = {
         "password='''a " * (LENGTH // 14 // 2 * 2),
         "password=[REDACTED] " * (LENGTH // 14 // 2),
     ),
+    # A string that nothing closes is read as far as its line's end, whatever follows its quote, and
+    # the label's line from its start, to tell whether that quote closes a string instead.
+    "a bare quote after a label, then a long line": (
+        "password = ' " + "a " * (LENGTH // 2),
+        "password = [REDACTED]",
+    ),
+    "bare quotes after labels, each closing the last one's string": (
+        "password = ' " * (LENGTH // 26 * 2),
+        "password = [REDACTED] " * (LENGTH // 26),
+    ),
+    "labels within strings that their quotes close, over and over": (
+        "'token=' in " * (LENGTH // 12),
+        "'" + "token=[REDACTED]" * (LENGTH // 12) + " in ",
+    ),
+    "lines of a label and a bare quote": (
+        "password = ' x\n" * (LENGTH // 15),
+        "password = [REDACTED]\n" * (LENGTH // 15),
+    ),
+    "the same, each line ended by a carriage return": (
+        "password = ' x\r" * (LENGTH // 15),
+        "password = [REDACTED]\r" * (LENGTH // 15),
+    ),
+    "strings, then a label and a bare quote": (
+        "'a' " * (LENGTH // 4) + "password = ' x",
+        "'a' " * (LENGTH // 4) + "password = [REDACTED]",
+    ),
+    "many signs after a label, then a bare quote": (
+        "password" + "=" * LENGTH + "' x",
+        "password=[REDACTED]",
+    ),
+    "a long annotation, then a bare quote": (
+        "password: " + "a" * LENGTH + " = ' x",
+        "password: [REDACTED]",
+    ),
+    "a bare quote within a long string of the other kind": (
+        '"' + "a " * (LENGTH // 2) + "password = ' x\" + y",
+        '"' + "a " * (LENGTH // 2) + "password = [REDACTED] + y",
+    ),
     "brackets that open in an annotation, over and over": (
         "password: a" + "[" * LENGTH,
         "password: [REDACTED]",
@@ -211,25 +249,45 @@ HOSTILE = {
         "get('aToken','a')" * (LENGTH // 17),
         "get('aToken',[REDACTED])" * (LENGTH // 17),
     ),
+    # Each kind of label reads its own values, so a line can be read once for each.
+    "bare quotes after labels in camel case, each closing the last one's string": (
+        "aPassword = ' " * (LENGTH // 28 * 2),
+        "aPassword = [REDACTED] " * (LENGTH // 28),
+    ),
+    "lines of labels of both kinds and bare quotes": (
+        "password = ' aToken: \" x\n" * (LENGTH // 25),
+        "password = [REDACTED]\n" * (LENGTH // 25),
+    ),
 }
 
 
 @pytest.mark.parametrize(("text", "expected"), HOSTILE.values(), ids=HOSTILE)
-def test_hostile_text_is_redacted_in_time_linear_in_its_length(text: str, expected: str) -> None:
+def test_hostile_text_is_redacted_in_memory_linear_in_its_length(text: str, expected: str) -> None:
     tracemalloc.start()
     try:
-        # The processor's time: other programs on the machine make no search longer.
-        started = time.process_time()
         redacted = redact_text(text, max_chars=sys.maxsize)
-        elapsed = time.process_time() - started
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
-    assert elapsed < SECONDS
     assert peak < BYTES
     # Compared first: pytest's account of how two such texts differ would never end.
     as_expected = redacted == expected
     assert as_expected
+
+
+@pytest.mark.performance
+@pytest.mark.no_cover
+@pytest.mark.parametrize("text", [text for text, _ in HOSTILE.values()], ids=HOSTILE)
+def test_hostile_text_is_redacted_in_time_linear_in_its_length(text: str) -> None:
+    """Timed alone, as a performance test, and without tracemalloc, which took most of the time it
+    was timed with. The clock is the processor's, and processes that share its cores lengthen that
+    too: on 2026-12-18, with three pytest-xdist workers beside it, the test of one text took 4.97
+    seconds on one of CI's legs."""
+    # What the test above made of the text, if it ran in this process, is remembered.
+    redact_text.cache_clear()
+    started = time.process_time()
+    redact_text(text, max_chars=sys.maxsize)
+    assert time.process_time() - started < SECONDS
 
 
 def test_a_committed_string_cannot_hold_an_analysis(repo_factory) -> None:

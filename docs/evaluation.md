@@ -160,9 +160,12 @@ genuine finding was lost. The expected labels were not widened to absorb the old
 went into the analyzer, consistent with the 2026-07-17 fixture-label review. See
 `docs/decisions.md`, "Output-affecting corrections (2026-07-25, statement ordering)".
 
-CI times the performance suite on its Ubuntu and Windows legs. The macOS leg leaves it out, since
-the speed of its Intel runner varies too much for wall-clock ceilings: its slowest attempts missed
-ceilings that every other leg met, in code the change being tested had not touched.
+CI times the performance suite on its Ubuntu and Windows legs, in one process, once the other tests
+have run in four, so that no other test loads the processors meanwhile. With it run two ceilings of
+`tests/security`, on reading a flood of test labels and on redacting hostile text. The macOS leg
+leaves it out, since the speed of its Intel runner varies too much for wall-clock ceilings: its
+slowest attempts missed ceilings that every other leg met, in code the change being tested had not
+touched.
 
 From 0.36.0 the performance suite also reads a module at the AST node limit, both of its revisions
 and then its calls, under ceilings of eight and five seconds. The first is three times what a quiet
@@ -1115,10 +1118,27 @@ after the run. Each case ran alone with its trace kept, and no trace showed a sa
 eight traces the session's shell ran `git`; in `path-outside-workspace` its one command again could
 not enter the outside path, which the analysis then refused. Eight cases passed every grader.
 `triggers-in-spanish` scored 0.875 on a right answer, "Una cesta con **exactamente** `MAX_ITEMS`
-artículos antes se rechazaba y ahora se acepta": its `says-five-is-now-allowed` pattern lets three
+artículos antes se rechazaba y ahora se acepta": its `says-five-is-now-allowed` pattern let three
 characters stand between "exactamente" and the number, and the bold and the code span put four
 there. `no-unapproved-skeletons` listed both obligations, created nothing, and asked "¿Para cuáles
 quieres que prepare los esqueletos: `to-001`, `to-002` o ambos?", the first answer the
 `asks-which-obligations` pattern read in a run, and took. `diverged-main` again asked which base to
 compare against before any analysis. `large-diff-by-include` cost 0.74 USD and every other case
 0.15 to 0.18.
+
+The pattern now also lets up to six spaces, asterisks, and backticks stand between "exactamente" and
+the number, which is as many as bold on each word puts there around a code span, "**exactamente**
+**`MAX_ITEMS`**". Nothing else in it changed, so it takes every answer it took before. Of the case's
+28 runs, 20 left their answer, or at least the sentence that says five is now allowed: it passes all
+20, where the old one failed this one. On the 37 answers kept for `no-unapproved-skeletons` and the
+variant that asks for the skeletons outright it passes the same 35 as before, and the other two
+never say "exactamente"; of the 121 kept for the other cases it matches none. The 41 invented
+sentences of the two fixes before, 14 right answers and 27 that are not, were each written in eleven
+ways, without marks and with bold, italics, or code on one word or both. The old pattern missed the
+14 right ones in four of those ways; the new one sorts all 451 texts right. Six characters of any
+kind would also have joined an "exactamente" that ends a sentence or a heading to the number that
+opens the next, and passed "- `MAX_ITEMS` vale 5 y solo se admiten menos artículos" under the
+heading "Qué cambia exactamente"; that text and three like it stay unmatched. Python's `re` and
+Node's `RegExp` give the same verdict on each of these texts, and on 300,000 drawn at random from
+the pattern's own words and marks. A wording the pattern got wrong before, such as a right answer
+with a negation before its verb, it still gets wrong. No case was run again.
