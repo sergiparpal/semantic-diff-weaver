@@ -10,11 +10,11 @@ import pytest
 
 from semantic_diff_weaver.ast_diff import StructuralDelta
 from semantic_diff_weaver.path_policy import redact_text
-from semantic_diff_weaver.schema_diff import deltas, withheld
+from semantic_diff_weaver.schema_diff import withheld
 from semantic_diff_weaver.schema_diff.compare import compare_documents
 from semantic_diff_weaver.schema_diff.deltas import MAX_SHOWN_CHARS, MAX_SYMBOL_CHARS, shown
 from semantic_diff_weaver.schema_diff.settings import compare_settings
-from semantic_diff_weaver.schema_diff.withheld import MAX_READ_CHARS, Way
+from semantic_diff_weaver.schema_diff.withheld import MAX_READ_CHARS, NAMES_ALONE, Way
 
 MARK = "[REDACTED]"
 
@@ -300,12 +300,11 @@ def test_the_patterns_read_no_more_of_a_text_than_decides_it(
         read.append(len(text))
         return redact_text(text, max_chars=max_chars)
 
-    for module in (deltas, withheld):
-        monkeypatch.setattr(module, "redact_text", spied)
+    monkeypatch.setattr(withheld, "redact_text", spied)
     value = {"a": "orange " * 20_000, "credentials": ["purple " * 20_000] * 9, "host": "x" * 9000}
     for location in ("vault", "v" * 100_000):
         assert "purple" not in _text(location, value)
-        shown(location, value, None)
+        shown(location, value, NAMES_ALONE)
     assert read and max(read) == MAX_READ_CHARS
 
 
@@ -324,6 +323,47 @@ def test_no_more_of_a_value_is_written_than_they_read(monkeypatch: pytest.Monkey
     for value in ([1] * 100_000, {"passwords": ["x"] * 100_000}, {"passwords": [12] * 100_000}):
         _text("vault", value)
     assert 0 < written < MAX_READ_CHARS
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        [{"api_key": [], "oauth": ["read", "write"]}],
+        {"flows": {"password": {"scopes": {"a": "b"}, "tokenUrl": "https://x/in"}}, "type": "x"},
+        {"b": [1, 2.5, None, True, float("nan"), float("-inf"), 10**30], "a": {"ü": 'é\n"\\'}},
+        [{"bearer": ["Bearer abcDEF123456789xyz", "ghp_" + "Q" * 36]}],
+        [{"oauth": ["s" * 2_000]}],
+        [],
+        {},
+        "",
+    ],
+)
+def test_a_value_of_names_alone_reads_as_its_json_did(value: Any) -> None:
+    """What an operation requires of its callers holds names alone, which tell nothing to
+    withhold: its JSON was written whole and then cut and redacted, and it reads as it did."""
+    whole = redact_text(f"security: {_json(value)}"[:MAX_READ_CHARS], max_chars=MAX_SHOWN_CHARS)
+    assert shown("security", value, NAMES_ALONE) == whole
+
+
+def test_a_value_of_names_alone_is_written_no_further_than_it_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Aliases repeat a value without repeating its text: a security requirement that repeats a
+    scope of 100,000 characters 1,000 times was written whole, 100 MB, before it was cut."""
+    encoder, written = withheld._JSON, 0
+
+    class Spy:
+        @staticmethod
+        def encode(value: Any) -> str:
+            nonlocal written
+            written += 1
+            return encoder.encode(value)
+
+    monkeypatch.setattr(withheld, "_JSON", Spy)
+    aliased = [{"oauth": [[["s" * 100_000] * 10] * 10] * 10}]
+    text = shown("security", aliased, NAMES_ALONE)
+    assert text == 'security: [{"oauth": [[["' + "s" * (MAX_SHOWN_CHARS - 25)
+    assert 0 < written < 10
 
 
 def _changed(old: Any, new: Any, kind: str = "openapi") -> list[StructuralDelta]:

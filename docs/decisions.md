@@ -716,6 +716,92 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A parameter's key and a value of names alone copy nothing aliases repeat (2026-12-19)
+
+The entry below, "An API schema's places are written as far as a place is read", left two shapes of
+an API schema whose memory grew with a name's or a value's length times what repeats it, and an
+alias repeats a value without repeating its text. `schema_diff/compare.py` matched each parameter of
+an operation across revisions by the text of where it goes and its name, `query limit`, written for
+each operation on each side, so a YAML schema of 502 KB whose aliases give the 720 operations of 90
+paths a parameter whose `in` holds 500,000 characters took 721 MB and 0.7 seconds to compare with
+nothing changed. `schema_diff/deltas.py` wrote a value that holds names alone, as what an operation
+requires of its callers does, whole as JSON before it cut it to the 1,200 characters redaction
+reads, so a security requirement whose aliases repeat a scope of 100,000 characters 10,000 times,
+in 100 KB, took 2.0 GB and 7.6 seconds. A pull request could end a CI runner or the MCP server's
+process this way.
+
+- **A parameter is matched by the strings its document holds.** Its key is now the pair of where it
+  goes and its name, `("query", "limit")`, or `("$ref", …)` for the `$ref` that stands for one, as
+  the strings themselves: an alias shares one string among the operations it gives a parameter, so
+  a key costs a pair of references however long they are. Its place, `parameter query limit`, is
+  written from the two as far as a place is read, 1,200 characters, as it was.
+- **What is no string is written as far as a place is read.** An `in`, a `name`, or a `$ref` that
+  holds a list or a mapping was written as `f"{value}"` writes it, and aliases can make that far
+  longer than the document: a list that repeats a string of 100,000 characters 1,000 times writes
+  100 MB. Such a value is now written a part at a time, as Python would write it, as far as the
+  1,200 characters a place reads of a key, and so is each string within it: written whole for each
+  of the 15,480 parameters that aliases can give the operations of a schema of 902 KB, one string of
+  900,000 characters takes 28 seconds in a list, and 57 as the key of a mapping. A document's
+  operations share one copy of each such text, since one for each took 123 MB in a schema of 489 KB
+  whose aliases give 120 operations 400 parameters, where it now takes 10 MB. Two such values that
+  read alike that far are one parameter. A number, `null`, or a boolean is written as it was.
+- **A value of names alone is written as every other value is.** Every other value a delta shows was
+  already written a part at a time, as far as is read of it (`withheld.redacted_json`), and nothing
+  on the way to a value of names alone is withheld. It now goes the same way, on
+  `withheld.NAMES_ALONE`, a way on which nothing is: the same JSON, with its keys sorted and the
+  same separators and characters, written a part at a time and redacted as it was.
+- **A configuration file was not affected.** Every value it shows is on a way, and so was already
+  written a part at a time, and its keys are compared in a tree of their names: the security
+  requirement's 100 KB, read as a configuration file, takes 0.1 MB to compare, and a key of 200,000
+  characters that aliases set above 810 values 2.3 MB, as before.
+- **Cutting the key as a place is cut was rejected.** It bounds the memory, but two parameters whose
+  `in` or `name` differ only past 1,200 characters would be one, and a parameter renamed there,
+  which was one removed and one added, would go unreported. Only what is no string is cut there: its
+  text can be far longer than its document, and no parameter counted below is a list or a mapping.
+  Keeping one key for each string that aliases repeat was rejected too: a long `in` that aliases
+  give many parameters of other names would still be copied once for each name.
+- **What changes.** A pair tells apart what one text joined: a parameter with `in: "query a"` and
+  `name: b` was one with a parameter of the same operation with `in: query` and `name: "a b"`, and
+  the later of the two hid the other. A pair also sorts apart from its text where an `in` holds a
+  blank or a character below it, such as a tab, as one that is a list or a mapping does once
+  written, and there an operation's parameters may come in another order, and their evidence IDs
+  with them. And two parameters whose `in`, `name`, or `$ref` is no string, and reads the same as
+  far as 1,200 characters, are one where they were two. No schema in the histories below has such a
+  parameter: of 1.1 million counted, on both sides of each pair, none has an `in` that holds a blank
+  or a character below it, and none an `in`, a `name`, or a `$ref` that is a list or a mapping.
+  Thirty have no `in`, which is written `None`, as it was.
+- **What is the same.** Every revision of an API schema under 1 MB in the histories of 24 public
+  repositories was compared with the one before it, or with nothing where it is the first one
+  cloned, both ways, by the old code and the new: 11,816 pairs of 6,796 files and 727,615 changes,
+  860 of them to parameters and 13,814 to security, with every field of every change, its metadata
+  included, and their order the same, and the 90 comparisons that stop at 500 changes stop at the
+  same one. Read as configuration files, those pairs and 57,354 more of YAML, JSON, and TOML files,
+  of 28 public repositories, and 9,261 of 17 of the author's, give the same too. Of 24,000
+  comparisons of random documents, the 13,784 that have no `in` with a blank or a character below it
+  give the same changes, and 22 of the other 10,216 give them in another order; as configuration
+  files, all give the same. `tests/unit/test_schema_withheld.py` compares the text of a value of
+  names alone with the JSON written whole, and `tests/unit/test_schema_diff.py` keys parameters
+  whose `in` or `name` is no string, or holds a blank, and writes no string of them whole.
+- **What holds it.** `tests/security/test_schema_inputs.py` bounds under 10 MB a whole analysis of
+  three schemas: of 22 KB, whose aliases give 720 operations a parameter whose `in` holds 20,000
+  characters, which took 32 MB and takes 3 MB; of 3 KB, whose aliases give 160 operations 40
+  parameters whose `in` is a list that holds a string of 1,200 characters, 20 MB and now 5 MB, most
+  of it for the document itself; and of 10 KB, whose aliases repeat a scope of 10,000 characters
+  1,000 times in a security requirement, 20 MB and now 0.2 MB. They are small because PyYAML reads a
+  long string a character at a time, which takes seconds once memory and coverage are traced, and a
+  test has 30 on CI's slowest leg too.
+- **What it costs.** The 502 KB schema takes 0.8 MB and 0.02 seconds to compare, and the 100 KB one
+  0.1 MB and under 0.01 seconds. The worst schema tried, the 902 KB one with the string itself as
+  the `in` of its 15,480 parameters, takes 3.6 MB and 1.9 seconds, spent in comparing the string of
+  one revision with the other's, where the old code runs out of 4 GB. A key that is a pair costs a
+  little more to make, hash, and compare than a text: up to eight of the largest changes of each of
+  nine of those repositories, 64 of 21 MB, take 0.9 percent more instructions to compare, those of
+  OpenAPI schemas 2.6 percent, those of JSON Schemas the same, and none more than 4.6 percent.
+- **What is left.** A YAML or TOML integer written in hexadecimal, octal, or binary can have more
+  digits than Python writes as decimal text, 4,300, and writing one, where a delta shows it or a
+  parameter is named by it, raises an error that ends the analysis, as it did before. It takes no
+  memory, and it is a case of its own.
+
 ## A string that its line leaves open is redacted whatever follows its quote (2026-12-18)
 
 "A literal beside a sensitive name is redacted whole" (2026-12-16) reads a string that nothing
@@ -899,13 +985,14 @@ took 4.9 seconds. A pull request could end a CI runner or the MCP server's proce
   0.04 seconds. Real schemas cost what they did but for a call or two more for each property: the
   eight largest revisions of each of nine of the repositories above, 72 of 32 MB, take 1.2 percent
   more instructions to compare, and none more than 6.5 percent.
-- **What is left.** Two shapes outside the places still take memory that grows with a name's or a
-  value's length times what repeats it. A parameter is matched across revisions by a key of where
-  it goes and its name, written for each operation, so a YAML schema of 502 KB whose aliases give
-  720 operations a parameter whose `in` holds 500,000 characters takes 721 MB with nothing changed.
-  A value that holds names alone, as a security requirement does, is written whole as JSON before
-  it is cut, so one whose aliases repeat a scope of 100,000 characters 10,000 times, in 100 KB,
-  takes 2.0 GB and 9 seconds.
+- **What was left** is fixed. Two shapes outside the places took memory that grew with a name's or
+  a value's length times what repeats it. A parameter was matched across revisions by a key of
+  where it goes and its name, written for each operation, so a YAML schema of 502 KB whose aliases
+  give 720 operations a parameter whose `in` holds 500,000 characters took 721 MB with nothing
+  changed. A value that holds names alone, as a security requirement does, was written whole as
+  JSON before it was cut, so one whose aliases repeat a scope of 100,000 characters 10,000 times,
+  in 100 KB, took 2.0 GB. Neither copies what aliases repeat now: see "A parameter's key and a value
+  of names alone copy nothing aliases repeat" (2026-12-19).
 
 ## A name in camel case is sensitive where its last word is (2026-12-18)
 

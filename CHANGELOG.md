@@ -34,8 +34,24 @@
   a name longer than 1,200 characters is quoted no further than those. In the histories of 24 public
   repositories, 11,788 pairs of revisions of 6,792 API schemas, compared both ways, give the same
   changes, field by field, in the same order; none holds a name or path long enough to be cut.
-  `docs/decisions.md` records the limit and two shapes it leaves. No error code, evidence ID, or
-  schema changes.
+  `docs/decisions.md` records the limit. No error code, evidence ID, or schema changes.
+- **Security:** an API schema's parameters, and a value that holds names alone, are compared in
+  memory that grows with the document, not with what its aliases repeat. A parameter was matched
+  across revisions by the text of where it goes and its name, written for each operation, so a YAML
+  schema of 502 KB whose aliases give 720 operations a parameter whose `in` holds 500,000 characters
+  took 721 MB to compare with nothing changed. A value that holds names alone, as a security
+  requirement does, was written whole as JSON before it was cut, so one whose aliases repeat a scope
+  of 100,000 characters 10,000 times, in 100 KB, took 2.0 GB and 7.6 seconds. A parameter is now
+  matched by the pair of strings its document holds, an `in`, a `name`, or a `$ref` that is no
+  string is written as far as a place is read, and a value of names alone is written a part at a
+  time, as far as is read of it, as every other value is: those schemas take 0.8 MB and 0.1 MB. A
+  parameter whose `in` holds a blank is no longer one with another of its operation whose `in` and
+  `name` read the same joined by a blank, and where an `in` holds a blank or a character below it,
+  such as a tab, an operation's parameters may come in another order, and their evidence IDs with
+  them. No schema in the histories of 24 public repositories has such an `in`, and 11,816 pairs of
+  revisions of 6,796 API schemas there, compared both ways, give the same changes, field by field,
+  in the same order. Configuration files were not affected. `docs/decisions.md` records what each
+  key holds and what the change costs. No error code, output field, or schema changes.
 - **Security:** what a name in camel case is given is redacted where its last word is sensitive, as
   in `dbPassword`, `adminPassword`, `refreshToken`, `DBPassword`, and `githubAPIToken`. A sensitive
   word was told only at the start of a name or after a `_` or a `-`, so `dbPassword = '…'`,

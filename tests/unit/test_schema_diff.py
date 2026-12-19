@@ -146,6 +146,53 @@ def test_parameters_are_compared_by_where_and_what_they_are() -> None:
     assert {item.metadata["context"] for item in deltas} == {"request"}
 
 
+def test_a_parameter_is_keyed_by_where_it_goes_and_its_name_as_the_document_holds_them() -> None:
+    """The key holds the strings the document holds, and anything else as `f"{value}"` writes it,
+    as far as a place is read: aliases can fill a list with far more text than a document holds,
+    as one that repeats 1,000 times a string of 100,000 characters. It is a pair, so a parameter
+    whose `in` holds a blank is not one whose name does, though their texts read alike."""
+    aliased = ["s" * 100_000] * 1_000
+    parameters = [
+        {"name": "id"},
+        {"in": "query", "name": 7},
+        {"in": "query", "name": [1, "a"]},
+        {"in": "query", "name": aliased},
+        {"$ref": {"k": True}},
+        {"in": "query a", "name": "b", "required": True},
+        {"in": "query", "name": "a b"},
+    ]
+    old = _openapi({"/orders": {"get": _operation(parameters=parameters)}})
+    new = _openapi({"/orders": {"get": _operation(parameters=parameters[-1:])}})
+    deltas, _ = compare_documents("api.yaml", old, new, "openapi")
+    assert [item.metadata["location"] for item in deltas] == [
+        "parameter $ref {'k': True}",
+        "parameter None id",
+        "parameter query 7",
+        f"parameter query ['{'s' * (MAX_READ_CHARS - 8)}",
+        "parameter query [1, 'a']",
+        "parameter query a b",
+    ]
+    assert {item.kind for item in deltas} == {"api_parameter_removed"}
+    assert deltas[-1].metadata["required"] is True
+
+
+def test_a_parameter_that_is_no_string_is_written_without_writing_a_string_of_it_whole() -> None:
+    """Aliases can give every operation a parameter whose `in` is a list that holds one long
+    string. Written whole for each, one of 900,000 characters took the comparison a minute."""
+
+    class Whole(str):
+        def __repr__(self) -> str:
+            raise AssertionError("A string in a parameter's `in` was written whole.")
+
+    long = Whole("s" * 100_000)
+    for where, opening in (([long], "['"), ({long: 1}, "{'"), ({"k": [1, long]}, "{'k': [1, '")):
+        old = _openapi({"/orders": {"get": _operation(parameters=[{"in": where, "name": "id"}])}})
+        new = _openapi({"/orders": {"get": _operation()}})
+        (removed,) = compare_documents("api.yaml", old, new, "openapi")[0]
+        written = f"{opening}{'s' * (MAX_READ_CHARS - len(opening))}"
+        assert removed.metadata["location"] == f"parameter {written}"
+
+
 def test_a_swagger_parameter_holds_its_schema_inline() -> None:
     old = {
         "swagger": "2.0",

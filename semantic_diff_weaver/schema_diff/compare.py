@@ -18,12 +18,15 @@ A key may be as long as the document, and a place repeats the keys above it, so 
 into a place as far as a place is read (`withheld.MAX_READ_CHARS`), and the path down to a property
 is cut as it is built, to the start of its parent's path and of its own name, which say where the
 property sits and which it is. A place then holds a few such cuts however long the names above it,
-where each change once kept them whole.
+where each change once kept them whole. An alias may also repeat a parameter in every operation,
+so a parameter is matched across revisions by where it goes and its name as the pair of strings
+the document holds, which no operation copies.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from typing import Any
 
 from ..ast_diff import StructuralDelta
@@ -383,15 +386,66 @@ def _compare_content(
         )
 
 
-def _parameters(value: Any) -> dict[str, dict[str, Any]]:
-    """Parameters by where and what they are, `query limit`, or by the `$ref` standing for one."""
-    parameters: dict[str, dict[str, Any]] = {}
+def _reprs(value: Any) -> Iterator[str]:
+    """`repr(value)`, a part at a time, each string in it as far as a place is read: aliases can
+    give one long string to every operation, and writing it whole for each takes a minute."""
+    if isinstance(value, dict):
+        yield "{"
+        for index, (key, item) in enumerate(value.items()):
+            yield f"{', ' if index else ''}{_cut(key)!r}: "
+            yield from _reprs(item)
+        yield "}"
+    elif isinstance(value, list):
+        yield "["
+        for index, item in enumerate(value):
+            if index:
+                yield ", "
+            yield from _reprs(item)
+        yield "]"
+    else:
+        yield repr(_cut(value) if isinstance(value, str) else value)
+
+
+def _text(value: Any, texts: dict[str, str]) -> str:
+    """A parameter's `in`, `name`, or `$ref` that is no string, as `f"{value}"` writes it, as far
+    as a place is read, since aliases can fill a list or a mapping with far more text than the
+    document holds. `texts` keeps each text once, for every operation whose parameters hold it."""
+    text = ""
+    for part in _reprs(value):
+        text += part[: MAX_READ_CHARS - len(text)]
+        if len(text) == MAX_READ_CHARS:
+            break
+    return texts.setdefault(text, text)
+
+
+# Where a parameter goes and its name, `("query", "limit")`, or `("$ref", …)` for the `$ref` that
+# stands for one.
+ParameterKey = tuple[str, str]
+
+
+def _parameters(value: Any, texts: dict[str, str]) -> dict[ParameterKey, dict[str, Any]]:
+    """Parameters by where and what they are. The key holds the document's own strings, which an
+    alias may repeat in every operation without repeating their text, so a key copies none."""
+    parameters: dict[ParameterKey, dict[str, Any]] = {}
     for item in value if isinstance(value, list) else []:
         if not isinstance(item, dict):
             continue
-        key = f"$ref {item['$ref']}" if "$ref" in item else f"{item.get('in')} {item.get('name')}"
-        parameters[key] = item
+        where, what = (
+            ("$ref", item["$ref"]) if "$ref" in item else (item.get("in"), item.get("name"))
+        )
+        # A string is kept as the document's own, and anything else is written as text.
+        if not isinstance(where, str):
+            where = _text(where, texts)
+        if not isinstance(what, str):
+            what = _text(what, texts)
+        parameters[where, what] = item
     return parameters
+
+
+def _parameter_place(key: ParameterKey) -> str:
+    """Where a parameter is, `parameter query limit`, as far as a place is read."""
+    where, what = key
+    return f"parameter {_cut(f'{_cut(where)} {_cut(what)}')}"
 
 
 def _parameter_schema(parameter: dict[str, Any]) -> Any:
@@ -410,22 +464,26 @@ def _operations(root: Any) -> dict[str, dict[str, Any]]:
     """Each operation by its method and route, `GET /orders/{id}`, with its parameters merged
     over those its path declares for every method."""
     operations: dict[str, dict[str, Any]] = {}
+    texts: dict[str, str] = {}
     for route, item in _mapping(_mapping(root).get("paths")).items():
         if not isinstance(item, dict):
             continue
-        shared = _parameters(item.get("parameters"))
+        shared = _parameters(item.get("parameters"), texts)
         for method in HTTP_METHODS:
             operation = item.get(method)
             if isinstance(operation, dict):
                 operations[f"{method.upper()} {route}"] = {
                     **operation,
-                    "parameters": {**shared, **_parameters(operation.get("parameters"))},
+                    "parameters": {**shared, **_parameters(operation.get("parameters"), texts)},
                 }
     return operations
 
 
 def _compare_parameters(
-    symbol: str, old: dict[str, dict[str, Any]], new: dict[str, dict[str, Any]], deltas: Deltas
+    symbol: str,
+    old: dict[ParameterKey, dict[str, Any]],
+    new: dict[ParameterKey, dict[str, Any]],
+    deltas: Deltas,
 ) -> None:
     for key in sorted(old.keys() - new.keys()):
         deltas.add(
@@ -433,7 +491,7 @@ def _compare_parameters(
             "api_parameter_removed",
             old[key],
             ABSENT,
-            location=f"parameter {_cut(key)}",
+            location=_parameter_place(key),
             context="request",
             required=old[key].get("required") is True,
         )
@@ -443,13 +501,13 @@ def _compare_parameters(
             "api_parameter_added",
             ABSENT,
             new[key],
-            location=f"parameter {_cut(key)}",
+            location=_parameter_place(key),
             context="request",
             required=new[key].get("required") is True,
         )
     for key in sorted(old.keys() & new.keys()):
         before, after = old[key], new[key]
-        place = f"parameter {_cut(key)}"
+        place = _parameter_place(key)
         if (before.get("required") is True) != (after.get("required") is True):
             deltas.add(
                 symbol,
