@@ -73,6 +73,13 @@
   built from its tag by its install from a directory, not only by the `0.0.0` its metadata carried
   before, and names it as Hermes names itself, 1.0.7. `docs/decisions.md` records the
   compatibility snapshot.
+- **Tests:** a grader of the Claude Code skill's eval suite no longer fails a right answer for its
+  bold. In 0.36.0's run, `triggers-in-spanish` answered "Una cesta con **exactamente** `MAX_ITEMS`
+  artículos antes se rechazaba y ahora se acepta", and the pattern of `says-five-is-now-allowed` let
+  three characters stand between "exactamente" and the number, where the bold and the code span put
+  four. It now also lets up to six spaces, asterisks, and backticks stand there, and takes
+  everything it took before. It passes all 20 answers recorded for the case. `docs/evaluation.md`
+  records the checks.
 
 ## 0.36.0 - 2026-12-18
 
