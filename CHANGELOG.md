@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+- **Security:** an API schema is compared in memory that grows with the document, not with a
+  name's length times the changes below it. Each of the 500 changes a schema may record kept its
+  whole place and the path of names down to it, so one property name of 400,000 characters above
+  5,000 properties whose type changed, a JSON Schema of 549 KB, took 402 MB to compare, one of
+  1 MB took 903 MB, and a YAML schema of 35 KB whose aliases set a name of 20,000 characters at 26
+  levels above 600 properties took 529 MB. Building each property's path copied the path above it
+  too, so a schema of 958 KB whose properties under a long name changed only their descriptions
+  took 4.9 seconds. A pull request could end a CI runner or the MCP server's process this way. Each
+  name is now written into a place as far as the 1,200 characters that redaction and a finding read
+  of one, and the path down to a property keeps the start of its parent's and of its own name: those
+  schemas take about 2 MB, and at most 0.04 seconds. Redaction and the shown text read the same, and
+  a name longer than 1,200 characters is quoted no further than those. In the histories of 24 public
+  repositories, 11,788 pairs of revisions of 6,792 API schemas, compared both ways, give the same
+  changes, field by field, in the same order; none holds a name or path long enough to be cut.
+  `docs/decisions.md` records the limit and two shapes it leaves. No error code, evidence ID, or
+  schema changes.
+- **Security:** what a name in camel case is given is redacted where its last word is sensitive, as
+  in `dbPassword`, `adminPassword`, `refreshToken`, `DBPassword`, and `githubAPIToken`. A sensitive
+  word was told only at the start of a name or after a `_` or a `-`, so `dbPassword = '…'`,
+  `refreshToken: '…'`, and `os.getenv('adminPassword', '…')` reached a brief, the JSON, and what a
+  model is sent, from Python code and from an API schema or a configuration file alike. Every form
+  that is redacted for `db_password` now is for these names, and the syntax tree and a document's
+  names tell them too. Where another word follows the sensitive one, the name says something of a
+  secret and holds none, so `tokenUrl`, `passwordPolicy`, and `authorizationMethods` stay shown, and
+  so do `secretKey` and `SecretAccessKey`, unlike `secret_key`. Counted first in 2.3 million
+  statements of real code, the rule redacts 141 more in production code and 242 in tests. In 5,605
+  API schemas and 3,108 configuration files it withholds 758 and 239 strings more, where reading
+  every word of such names would withhold 3,406 and 311 more again, most under names such as
+  `StemmerTokenFilterLanguage`. In 9,683 changes of such files in the histories of 13 public
+  repositories, no finding or obligation comes or goes, and 118 deltas show less; on 60 recent
+  commits here and the 210 benchmark cases, every analysis is the same. These names are searched for
+  apart from the others, so they only add to what those redact. Redaction takes 3.7% more
+  instructions on the lines of real code, withholding in its files 21.8% fewer, and a whole analysis
+  from 0.1% fewer to 0.4% more. `docs/decisions.md` records the counts and what stays shown. No
+  error code, evidence ID, or schema changes.
 - **Performance:** an analysis lists the files of its head revision once. Test selection, the test
   index, the call graph, and the README lookup each listed them with a Git process of their own, so
   most analyses started three more than they needed, each of which costs tens of milliseconds on
@@ -11,9 +46,10 @@
   revision took nine Git processes, two of them the maintenance that a commit starts, and the
   tests' own Git commands now start no maintenance. With the head commit listed once, a run of the
   suite starts about 14,300 Git processes rather than 21,300. Each costs about 20 ms more on CI's
-  macOS runner than on Ubuntu, and about 35 ms more on Windows. In two CI runs the pytest step took
-  about 10 minutes on Windows 3.11 and 11 on Windows 3.14, where it had taken about 16 on both, and
-  10 and 11 on macOS, where three earlier runs had taken 12, 15, and 15.
+  macOS runner than on Ubuntu, and about 35 ms more on Windows. In three CI runs the pytest step
+  took 10 to 12 minutes on Windows, where three earlier runs had taken 15 to 16. On macOS the
+  runner's speed varied too much from run to run to tell: 10, 11, and 17 minutes, against 12, 15,
+  and 15 before.
 - **Tests:** CI runs the test files in four pytest-xdist workers, each file whole in one, and then
   the performance tests alone in one process, so that no other test loads the processors while
   their ceilings are timed; the macOS leg still leaves those out. A worker that dies ends the run,
@@ -22,6 +58,17 @@
   test labels is a performance test of its own now: with three other workers loading the
   processors, the read took 5.7 to 9.0 seconds on three of CI's seven legs. What the read finds is
   still checked on every leg.
+- **Tests:** CI tests Hermes v1.0.7, the current release, which came out on 2026-12-18. The
+  `hermes-current` job builds it from its tag, pinned to commit `364f6582`, with uv 0.13.5, which
+  its installer still pins. From 2026-12-16 it tested v1.0.5, and it skips v1.0.6, which came out
+  that night. For this plugin, what it and the install check read from Hermes is unchanged:
+  `agent/plugin_llm.py`, the install-time scanner, still `plugin-guard-v17`, the signatures of
+  `register_tool` and `register_skill`, the plugin manager's discovery and listing, and the modules
+  by which `hermes plugins install --enable` installs and enables a plugin that is not a model
+  provider. v1.0.7's own metadata calls it 1.0.6, so `scripts/verify_hermes.py` now tells a Hermes
+  built from its tag by its install from a directory, not only by the `0.0.0` its metadata carried
+  before, and names it as Hermes names itself, 1.0.7. `docs/decisions.md` records the
+  compatibility snapshot.
 
 ## 0.36.0 - 2026-12-18
 

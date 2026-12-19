@@ -32,17 +32,18 @@ import.
   on, as in `os.getenv('PASSWORD', '…')`, authorization values, credential-bearing URIs, common
   tokens, and private keys are redacted before evidence, model input, generated prose, output, or
   errors. A string goes as far as its own closing quote. A secret is told by the name beside it or
-  by its own form. In Python code the syntax tree also tells it, so it is withheld where the
-  analysis quotes it apart from its name: a call within an argument, a changed default, one line of
-  several. In an API schema or a configuration file, the names on the way to a value do, so it is
-  withheld at any depth under a sensitive one: the `default` and the `enum` of a property
-  `password`, and what stands under `credentials`. What only describes a secret, such as that
-  property's `type` or `minLength`, stays shown. A literal that none of these tells is shown, such
-  as that of `compare_digest(token, '…')`, and so is what a name in camel case is given, such as
-  `dbPassword`; `docs/decisions.md` lists the others. Where two texts read alike once redacted, an
-  obligation says that they differ only in what is redacted, and gives no digest or length of it,
-  which a guess could be checked against. The search takes time and memory linear in the text,
-  whatever the repository wrote there: no deadline can stop a regular expression that has started.
+  by its own form. A name in camel case is sensitive where its last word is, as `dbPassword` and
+  `refreshToken` are and `tokenUrl` is not. In Python code the syntax tree also tells it, so it is
+  withheld where the analysis quotes it apart from its name: a call within an argument, a changed
+  default, one line of several. In an API schema or a configuration file, the names on the way to a
+  value do, so it is withheld at any depth under a sensitive one: the `default` and the `enum` of a
+  property `password`, and what stands under `credentials`. What only describes a secret, such as
+  that property's `type` or `minLength`, stays shown. A literal that none of these tells is shown,
+  such as that of `compare_digest(token, '…')`, or what `secretKey` is given; `docs/decisions.md`
+  lists the others. Where two texts read alike once redacted, an obligation says that they differ
+  only in what is redacted, and gives no digest or length of it, which a guess could be checked
+  against. The search takes time and memory linear in the text, whatever the repository wrote there:
+  no deadline can stop a regular expression that has started.
   `tests/security/test_redaction_inputs.py` and `tests/security/test_secret_literals.py` hold the
   adversarial regressions.
 - Decorator arguments are never retained as evidence; only bounded decorator names are recorded.
@@ -177,8 +178,13 @@ import.
   read. Nothing a document names is followed: `$ref` is compared as text, and no URL, file, or
   server in it is fetched or opened. What a delta shows is redacted, without what the document gives
   a sensitive name, and cut to 300 characters, and its symbol, a key of the document, to 200; the
-  brief escapes both. Telling a schema that does not parse from a file of no interest searches its
-  text in time linear in its length.
+  brief escapes both. The place a delta names repeats the keys above it, so each key is written into
+  it as far as the 1,200 characters a finding reads of a place, and the path of property names down
+  to a change is cut as it is built, keeping the start of its parent's and its own name: a long name,
+  or one that aliases repeat at many levels, costs each property and each delta below it that much
+  at most, not its whole length. A name that opens a place is kept as far again past its leading
+  blanks, which the place strips, so redaction reads what it read of the whole. Telling a schema
+  that does not parse from a file of no interest searches its text in time linear in its length.
   `tests/security/test_schema_inputs.py` holds the adversarial regressions.
 - A configuration file `paths.config_files` names is read the same way, a TOML one with the
   standard library's `tomllib`, under the same budgets. Such files hold secrets more often than

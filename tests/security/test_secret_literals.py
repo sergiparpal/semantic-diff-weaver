@@ -5,10 +5,10 @@ and it ended a string at a quote of either kind. So the brief showed the literal
 after an apostrophe in it. And the analysis quoted some literals without the name beside which
 redaction finds them: a call within the argument it is passed as, a default, the value of two
 targets, a line of several. Nor did redaction read a comma between a name and its literal, as in
-`os.getenv('PASSWORD', 'x')`. A document keeps the two apart as well: the `default` of a property
-`password`, or what a configuration file nests under `credentials`. Each form here is a commit, and
-the literal is looked for in all that an analysis gives: the JSON, the Markdown, and what a model is
-sent.
+`os.getenv('PASSWORD', 'x')`, nor take a name in camel case, `dbPassword` or `refreshToken`, for a
+sensitive one. A document keeps the two apart as well: the `default` of a property `password`, or
+what a configuration file nests under `credentials`. Each form here is a commit, and the literal is
+looked for in all that an analysis gives: the JSON, the Markdown, and what a model is sent.
 """
 
 from __future__ import annotations
@@ -145,6 +145,27 @@ FORMS = {
         _function("credentials = {'password': SECRET, 'tries': 1}"),
         _function("credentials = {'password': SECRET, 'tries': 2}"),
     ),
+    # A name in camel case is sensitive where its last word is.
+    "comparison in camel case": (
+        _function("client.valid = adminPassword == SECRET"),
+        _function("client.valid = adminPassword != SECRET"),
+    ),
+    "default in camel case": (
+        "def run(dbPassword=SECRET, tries=1):\n    return dbPassword\n",
+        "def run(dbPassword=SECRET, tries=2):\n    return dbPassword\n",
+    ),
+    "annotated assignment in camel case": (
+        "DbPassword: str | None = SECRET\nTRIES = 1\n",
+        "DbPassword: str | None = SECRET\nTRIES = 2\n",
+    ),
+    "argument in camel case": (
+        _function("client.open(refreshToken=SECRET, tries=1)"),
+        _function("client.open(refreshToken=SECRET, tries=2)"),
+    ),
+    "entry in camel case": (
+        _function("client.open({'DBPassword': SECRET}, tries=1)"),
+        _function("client.open({'DBPassword': SECRET}, tries=2)"),
+    ),
     **{
         name: (_function(statement), _function(statement))
         for name, statement in {
@@ -171,6 +192,9 @@ FORMS = {
             "fallback after `or`": "client.key = config.get('password') or SECRET",
             "default of an option": "client.add_argument('-p', '--password', default=SECRET)",
             "attribute set by its name": "setattr(client, 'password', SECRET)",
+            "call given to a name in camel case": "client.sshPrivateKey = Secret(SECRET)",
+            "fallback in camel case": "client.open(config.get('refreshToken', SECRET))",
+            "chained targets in camel case": "client.githubAPIToken = client.saved = SECRET",
             "fallback on another line": "client.open(config.get(\n        'password',\n        SECRET,\n    ))",
             "fallback cut short": f"client.open(config.get('password', {'SECRET ' * 5}))",
             "fallback after one cut short": f"getattr(config.read({LONG}), 'password', SECRET)",
@@ -403,6 +427,25 @@ DOCUMENTS = {
     ),
     "setting of a table": ("config/app.toml", *["[credentials]\nvalue = SECRET\n"] * 2),
     "setting in JSON": ("config/app.json", *['{"credentials": {"value": SECRET}}'] * 2),
+    "default in camel case": (
+        "api.yaml",
+        *[_api("{dbPassword: {type: string, default: SECRET}}")] * 2,
+    ),
+    "parameter in camel case": (
+        "api.yaml",
+        *[
+            _api(
+                operation="parameters: [{name: refreshToken, in: query, schema: {default: SECRET}}]",
+            )
+        ]
+        * 2,
+    ),
+    "setting in camel case": (
+        "config/app.yaml",
+        *["spring: {datasource: {adminPassword: SECRET}}\n"] * 2,
+    ),
+    "list of settings in camel case": ("config/app.yaml", *["refreshTokens: [SECRET, KEPT]\n"] * 2),
+    "setting in camel case in JSON": ("config/app.json", *['{"DBPassword": SECRET}'] * 2),
 }
 
 
@@ -413,3 +456,24 @@ def test_what_a_document_gives_a_sensitive_name_is_shown_nowhere(
     _assert_shown_nowhere(
         repo_factory, path, before, after, **{".semantic-diff-weaver.yaml": SETTINGS}
     )
+
+
+def test_a_name_in_camel_case_whose_last_word_is_not_sensitive_shows_its_value(
+    repo_factory,
+) -> None:
+    """`tokenUrl` names where a token is asked for and holds none: a test needs the address, in
+    code as in a document."""
+    authorize, token = "https://login.example.com/authorize", "https://login.example.com/token"
+    flows = (
+        "components: {securitySchemes: {oauth: {type: oauth2, flows: {authorizationCode: {"
+        f"authorizationUrl: '{authorize}', tokenUrl: '{token}', scopes: {{}}" + "}" * 5 + "\n"
+    )
+    call = f"client.open(tokenUrl='{token}', refreshTokenUrl='{token}', tries=TRIES)"
+    left = _leaves(
+        repo_factory,
+        {"app.py": _function(call.replace("TRIES", "1")), "api.yaml": _api()},
+        {"app.py": _function(call.replace("TRIES", "2")), "api.yaml": _api(root=flows)},
+    )
+    assert f"tokenUrl='{token}', refreshTokenUrl='{token}'" in left
+    assert authorize in left and "security scheme oauth" in left
+    assert "[REDACTED]" not in left

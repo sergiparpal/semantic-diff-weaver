@@ -151,6 +151,46 @@ validate registration without requiring Hermes or a live model.
   loads in Hermes's dependency environment with both tools and analyzes a change with Pydantic
   2.14.1 and PyYAML 6.0.3, and entry-point and directory discovery pass.
 
+## Compatibility snapshot (2026-12-18)
+
+- Hermes v1.0.6 came out on 2026-12-16, ten hours after v1.0.5, and v1.0.7 on 2026-12-18, 767
+  commits after v1.0.5 by GitHub's comparison. Release 0.36.0's check found both, and the release
+  went out tested on v1.0.5. `hermes-current` moves straight to v1.0.7: tag `v1.0.7`, commit
+  `364f6582025d4c9c85690e1030924699f175b02d`, and uv 0.13.5, which its installer still pins. CI does
+  not test v1.0.6.
+- Compared file by file between v1.0.5 and v1.0.7:
+  - Identical: `agent/plugin_llm.py`; the module `tools.plugin_guard` that forwards to the scanner;
+    the scanner, still `plugin-guard-v17` with the pattern set `skills-guard-v18`, and its step-down
+    of a finding in a test tree; the admission module; the record of the committed dependency
+    environment; the publication of a plugin selection; the modules of `hermes plugins install`,
+    `enable`, `update`, and `list --json`; the plugin manager's module; and the registration of
+    skills. In `PluginContext` only the registration of a dashboard sign-in provider changed, so the
+    signatures of `register_tool`, `register_skill`, `PluginManager.discover_and_load`, and
+    `list_plugins` are as before. Hermes's lock still resolves Pydantic 2.14.1 and PyYAML 6.0.3, and
+    Hermes still requires Python 3.11 to 3.14.
+  - The tag's `pyproject.toml` declares Hermes's version as 1.0.6, where the tags before it declared
+    the placeholder 0.0.0, so a Hermes built from v1.0.7 reports 1.0.6 as its distribution version.
+    Hermes still names itself from its checkout: `hermes --version` prints v1.0.7. The checks told a
+    build from a tag only by the placeholder, so run on the code this change started from, they
+    labelled their result "Hermes 1.0.6". `scripts/verify_hermes.py` now also tells such a build by
+    its install from a directory, which the installer records as `dir_info` in the distribution's
+    `direct_url.json`, and names it as Hermes names itself: "1.0.7 (source checkout 364f6582025d)".
+    A release installed from PyPI by name, as `hermes-compatibility` installs 0.14.0, has no such
+    record and is still named by its metadata.
+  - `hermes_cli/version_info.py` finds the release a checkout is on with `git describe` and an
+    ancestry check before it walks every tag. In the job's clone of the tag it names 1.0.7.
+  - What else changed is off this plugin's path: the host that runs a plugin in a process of its
+    own when `plugins.isolation` asks for one, where by default plugins load in Hermes's process;
+    the hosts the plugin catalog is fetched from; and a Nous Portal sign-in that a plugin may
+    declare with `requires_auth`, which this plugin does not.
+- The job's steps ran locally first, in a sandbox that hid the home directory and passed on no
+  variable of the shell's. The install enabled the plugin at the first try, and the scan gave
+  `caution` with the counts v1.0.5 gives in CI for the code this change started from: 1 high, in
+  `tests/security/test_hidden_changes.py`, 170 medium, and 15 low. The plugin loaded with both tools
+  and analyzed a change on Hermes's Pydantic and PyYAML, and entry-point and directory discovery
+  passed. Both checks named the release "1.0.7 (source checkout 364f6582025d)", and the scanner
+  found the same findings in this change as in its parent.
+
 ## Compatibility snapshot (2026-12-16)
 
 - The weekly `hermes-release` workflow opened issue 222 for Hermes v1.0.4, of 2026-12-14, and
@@ -666,6 +706,180 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## An API schema's places are written as far as a place is read (2026-12-18)
+
+`schema_diff/compare.py` records up to 500 changes of an API schema, and each kept its whole place,
+the `location` that redaction and the shown text read, and the path of property names down to the
+change, the JSON `pointer` that a scenario quotes as the field a test sends or reads. A place
+repeats every key above it, so a long name was kept once for each change below it. One property name
+of 400,000 characters above 5,000 properties whose type changed, a JSON Schema of 549 KB, took
+402 MB and 2.4 seconds to compare, and one of 1 MB took 903 MB. A parameter's name did the same to
+the changes in its schema: 400,000 characters above 5,000 properties took 203 MB. An alias repeats a
+name without repeating its text, so a YAML schema of 35 KB that sets a name of 20,000 characters at
+each of 26 levels above 600 properties took 529 MB, and a whole analysis of it 536 MB. Building each
+property's path also copied the whole path above it, even where nothing changed, so a schema of
+958 KB whose 9,000 properties under a name of 500,000 characters changed only their descriptions
+took 4.9 seconds. A pull request could end a CI runner or the MCP server's process this way.
+
+- **Each name is written as far as a place is read.** Redaction (`withheld.Way`) and the shown text
+  read the first 1,200 characters of a place (`withheld.MAX_READ_CHARS`), and a scenario quotes 120
+  characters of one. A property's, a parameter's, a media type's, a response's, and a security
+  scheme's name, and an unknown keyword, are written into a place that far. The symbol is cut at
+  200 characters, as it was.
+- **A path keeps the start of its parent's and of its own name.** The path down to a property is cut
+  as it is built: its parent's path as far as a place is read, then the property's own name as far.
+  The start says where the property sits, which a scenario quotes as the field a test sends or
+  reads, and the end is the property's own name, which a scenario takes off its place to say what
+  the property sits in. A place then holds a few such cuts however long or deep the names above it,
+  and building a property's path copies no more than that.
+- **A name that opens a place keeps its start past its blanks too.** A place that ends with a
+  keyword is written without the blanks it opens with, so where a path or a keyword opens it,
+  redaction reads the 1,200 characters after them: a property named with 2,000 blanks and
+  `password` has its `default` withheld. Such a name keeps as many again past its blanks, and
+  redaction reads them still.
+- **Cutting each place as a change is recorded was rejected.** It bounds what the changes keep, but
+  each place and each property's path would still be built whole: the 958 KB schema whose
+  descriptions alone changed would still take 4.9 seconds. Keeping only a path's start would lose
+  its last name, which says where in its place a property sits.
+- **What is the same.** Every place keeps its first 1,200 characters, with and without the blanks it
+  opens with, so redaction and the shown text read what they read. A scenario quotes a place, a
+  path, or a keyword with its blanks collapsed, as far as 120 characters, so it quotes the same of
+  every name of up to 1,200 characters, and of a longer one where those hold what it quotes. A
+  longer name that is mostly blanks there, or that holds a dot only past them, which a scenario took
+  for a level, is read as its first 1,200 characters. No place or path reaches the JSON output or a
+  model's input, and evidence IDs follow the order of the changes, which does not change. Every
+  revision of an API schema under 1 MB in the histories of 24 public repositories was compared with
+  the one before it, or with nothing where it is the first one cloned, both ways, by the old code
+  and the new: 11,788 pairs of 6,792 files and 727,113 changes, with every field of every
+  change, its metadata included, and their order the same, and the 90 comparisons that stop at 500
+  changes stop at the same one. No place or path in them is longer than 92 characters, so none was
+  cut.
+  `tests/unit/test_schema_diff.py` compares the two ways on a JSON Schema and an OpenAPI document
+  with long names at each place a name is written, the old way being the new with no bound, and
+  `tests/security/test_schema_inputs.py` bounds a whole analysis of the 549 KB and the 35 KB schemas
+  under 40 MB, where they took 407 MB and 536 MB.
+- **What it costs.** The 549 KB schema takes 1.8 MB and 0.03 seconds to compare, the 1 MB one
+  1.8 MB, the parameter's 2.0 MB, the 35 KB one 1.9 MB and 0.01 seconds, and the 958 KB one
+  0.04 seconds. Real schemas cost what they did but for a call or two more for each property: the
+  eight largest revisions of each of nine of the repositories above, 72 of 32 MB, take 1.2 percent
+  more instructions to compare, and none more than 6.5 percent.
+- **What is left.** Two shapes outside the places still take memory that grows with a name's or a
+  value's length times what repeats it. A parameter is matched across revisions by a key of where
+  it goes and its name, written for each operation, so a YAML schema of 502 KB whose aliases give
+  720 operations a parameter whose `in` holds 500,000 characters takes 721 MB with nothing changed.
+  A value that holds names alone, as a security requirement does, is written whole as JSON before
+  it is cut, so one whose aliases repeat a scope of 100,000 characters 10,000 times, in 100 KB,
+  takes 2.0 GB and 9 seconds.
+
+## A name in camel case is sensitive where its last word is (2026-12-18)
+
+The patterns tell a sensitive name by a word that starts it or follows a `_` or a `-`. `db_password`
+has one, and so do `apiKey`, `accessToken`, `clientSecret`, and `authToken`, whose words may be
+written without either. A sensitive word after a small letter did not count, so `dbPassword = '…'`,
+`refreshToken: '…'`, and `os.getenv('adminPassword', '…')` reached the brief, the JSON, and what a
+model is sent as they were written, from Python code and from an API schema or a configuration file
+alike.
+
+- **What is redacted now** is what a name in camel case is given where its last word is sensitive:
+  `dbPassword`, `DbPassword`, `adminPassword`, `refreshToken`, `webhookSecret`, `sshPrivateKey`,
+  `openaiApiKey`, `awsCredentials`, `proxyAuthorization`. A word starts at a capital after a small
+  letter or a digit, or at the last capital of a run that a small letter follows, so `DBPassword`
+  and `githubAPIToken` are such names too. Each form in which the patterns redact what
+  `db_password` is given holds for them: an assignment, an annotation, a key, a keyword, a
+  comparison, and what a lookup falls back on. In Python code the syntax tree tells them as well,
+  and in a document the names on the way to a value.
+- **What stays shown.** Where another word follows the sensitive one, the name says something of a
+  secret and holds none: `tokenUrl`, `authorizationUrl`, `passwordPolicy`, `tokenType`,
+  `authorizationMethods`, `StemmerTokenFilterLanguage`. `secretKey`, `SecretAccessKey`, and
+  `existingSecretPasswordKey` are such names too, though `secret_key` is redacted: in the documents
+  counted below, the rule that takes them adds 72 strings in configuration files, most of them the
+  names of the keys a Helm chart reads a secret from, and 19 in API schemas. So a test of kombu
+  still shows the example key that AWS documents, under `SecretAccessKey`. A name in snake case
+  stays sensitive where its first word is, as `token_url` and `password_policy` are. A name of
+  capitals alone or of small letters alone has no word to start at, as `DBPASSWORD` and
+  `dbpassword`.
+- **Counted first.** Three rules were counted against main: the last word after a small letter or a
+  digit; the same, or after a run of capitals, which is the rule taken; and either, or followed by
+  `Key` or `AccessKey`. They were counted in 21,469 files of real Python code, of the standard
+  library, of installed packages, of the benchmark's 35 repositories, and of 20 public ones, in
+  production code and in tests, 1,292,470 and 1,006,424 statements, and in the 2,975,231 lines of
+  their 12,402 Markdown files:
+
+  | The rule | Statements redacted anew | Literals withheld anew | Lines of Markdown |
+  | --- | --- | --- | --- |
+  | After a small letter or a digit | 132 and 234 | 10 and 128 | 331 and 1 |
+  | Or after a run of capitals, the rule taken | 141 and 242 | 11 and 128 | 336 and 1 |
+  | Or followed by `Key` | 142 and 252 | 11 and 149 | 360 and 1 |
+
+  No rule redacts less than main anywhere. What the rule taken adds in production code is mostly no
+  secret, as `RefreshToken = get_refresh_token_model()`, `nextToken`, and `pageToken`, and some is
+  near one, as `hashedPassword` and `resetPass`.
+- **In documents**, the 20 public repositories that "What a document gives a sensitive name is
+  withheld as its text is written" (2026-12-17) counted, cloned again, hold 5,605 API schemas and
+  3,108 configuration files. Were each added whole, these strings would be withheld:
+
+  | Names read as sensitive | In API schemas (schemas) | In configuration files (files) |
+  | --- | --- | --- |
+  | As main reads them | 2,905 (343) | 4,108 (1,026) |
+  | The last word, after a small letter or a digit | 3,663 (447) | 4,339 (1,045) |
+  | Or after a run of capitals, the rule taken | 3,663 (447) | 4,347 (1,045) |
+  | Or followed by `Key` | 3,682 (450) | 4,419 (1,068) |
+  | Every word of a name, as if `_` stood between them | 7,069 (681) | 4,654 (1,089) |
+
+  The rule taken adds 758 strings in schemas, under 118 names, as `ChangeToken`, `JoinToken`,
+  `IdentityToken`, and `InvalidToken`, and 239 in configuration files, under 43, as `keySecret`,
+  `SyncToken`, `passwordSecret`, and `existingSecret`. Many of the last are the names of Kubernetes
+  secrets, which a key `existing_secret` was withheld for already. Reading every word would add
+  3,406 more in schemas, under names such as `StemmerTokenFilterLanguage` (378),
+  `bearerTokenSendingMethods` (241), `tokenService` (239), and `authorizationMethods` (193), and 311
+  in configuration files, 139 of them under `authorizationSettings`. The numbers withheld, 9 and 1,
+  are the same under every rule.
+- **What it costs.** In the histories of 13 of those repositories, 9,683 changes of such files make
+  57,831 deltas, 44,789 findings, and 42,791 obligations. No delta, finding, or obligation comes or
+  goes, and 118 deltas of 45 changes show less. Six obligations of API schemas read otherwise, as
+  `"allowedCredentials": [REDACTED] "boolean"}`, since the patterns redact what follows a label in
+  camel case as they do after one in snake case. In five deltas of two Helm charts, where
+  `automountServiceAccountToken` changes between `true` and `null`, both sides now read alike, as
+  they do for `automount_service_account_token`. On the last 60 commits here and the 210 benchmark
+  cases, every analysis is the same. Of the 17,011,590 names that 34,047 documents of those
+  repositories hold at their heads, each key at any depth, each object's `name`, and each setting's
+  dotted key, the patterns change 20 more than main. All are built from one path of a Google API,
+  `/v1/{parent}/idpCredentials:add`, where `idpCredentials:` reads as a label, as `authorization:`
+  does in that entry's count of names.
+- **What was redacted stays redacted.** Labels in camel case, and lookups by such names, are
+  searched for apart from the others, and only add to what those find. Searched for together, the
+  value read for `dbToken` in `dbToken = f(password='a b` would end at the blank and take the label
+  `password` with it, whose own value goes on past the blank. Of 399,996 texts made at random of
+  every pattern's pieces and of names in camel case, 26,760 are redacted more and none shows a word
+  that main redacts; of as many statements, 124,753 withhold more in the syntax tree and none less;
+  of as many names, 45,914 more are sensitive and none fewer. Of 48,000 random documents, read
+  whole, none shows a value that main withholds. Cut at the 1,200 characters that a finding reads,
+  281 values that main hid are shown. Main hid 279 of them by accident, where a pattern read on from
+  one value into the next, as one for a URI does as far as a later `@`, at times withholding the
+  whole value for it, and neither its names nor its patterns on the value's own text hide them. The
+  other 2 are strings that the cut leaves open after a long value withheld, which main shows after a
+  `db_password` as well.
+- **What holds it.** A marker was put in each literal that 16 real files give a name in camel case,
+  79 in all, and five changes of each were analyzed: every marker becomes another, the file is
+  added, it is removed, every function gains a statement around them, and the markers change in
+  the file's own layout with a coverage report that ran no line. Main showed a marker in 51 of the
+  80 envelopes, in 51 briefs, and in 47 of what a model is sent, and none does now; every finding
+  is the same. `tests/unit/test_path_policy.py` holds eleven forms for each of twelve names, and
+  fourteen names that tell no secret; `tests/unit/test_withheld.py` and
+  `tests/unit/test_schema_withheld.py` hold those of the syntax tree and of documents; and
+  `tests/security/test_secret_literals.py` follows eight forms of code and five documents from a
+  commit to a model's input.
+- **Time.** A label in camel case starts with the capital it takes, which `re` looks for quickly,
+  where a pattern that starts by looking back is tried at every character, and its two searches run
+  only in a text that has such a name. Redacting the 1,082,565 lines of the 4,168 Python files of
+  the benchmark's 35 repositories takes 3.7% more instructions than main, where the first form of
+  the rule took 27.7% more, and withholding in those files takes 21.8% fewer, since only the lines
+  in which a sensitive word is quickly found are searched further. A whole analysis of 10 commits
+  here and 14 benchmark cases takes from 0.1% fewer instructions to 0.4% more. Of the hostile texts
+  in camel case of `tests/security/test_redaction_inputs.py`, of 300,000 characters, the slowest
+  takes 0.85 seconds with its memory traced and the largest 37.5 bytes a character, where the test
+  allows 5 seconds and 100 bytes.
+
 ## A test that gets its object from a fixture of `conftest.py`, counted (2026-12-18)
 
 A pytest test that asks for a fixture by naming it as a parameter gets what the fixture returns.
@@ -781,10 +995,11 @@ own configuration files, so a pull request could end a CI runner or the MCP serv
   a dot, empty keys, depths past 32, and more than 500 changes.
   `tests/security/test_config_inputs.py` bounds a whole analysis of the long key and of the aliases
   under 40 MB, where they took 402 MB and 597 MB.
-- **What is left.** `schema_diff/compare.py` compares API schemas and writes no path for each value,
-  but each of the 500 changes it may record keeps its whole location and JSON pointer: one property
-  name of 400,000 characters above 5,000 properties, a schema of 549 KB, takes 402 MB and 2.2
-  seconds.
+- **What was left** is fixed. `schema_diff/compare.py` compares API schemas and writes no path for
+  each value, but each of the 500 changes it may record kept its whole location and JSON pointer:
+  one property name of 400,000 characters above 5,000 properties, a schema of 549 KB, took 402 MB
+  and 2.2 seconds. Each name is now written there as far as a place is read, as the entry above, "An
+  API schema's places are written as far as a place is read", records.
 
 ## Up to three places for the tests a change adds or edits (2026-12-18)
 
@@ -963,7 +1178,9 @@ text of a delta is written, and puts `[REDACTED]` for what a sensitive one is gi
   - a name, wherever it is quoted: a key, or a parameter's name, that is itself a secret;
   - what is given to a name in camel case, as `dbPassword`, which the patterns do not know. If such
     names were read too, 3,864 strings more would be withheld in those schemas, most of them for a
-    name such as `StemmerTokenFilterLanguage`, so they need a count and a rule of their own;
+    name such as `StemmerTokenFilterLanguage`, so they need a count and a rule of their own. Since
+    2026-12-18 such a name is sensitive where its last word is: see "A name in camel case is
+    sensitive where its last word is";
   - a number under another name, as in `credentials.pin: 8412` or `passwords.alice: 1234`;
   - what a `description`, or another word that describes, says, and what stands under a key of the
     document's own that is one of those words, as `credentials.name` or `credentials.type`;
