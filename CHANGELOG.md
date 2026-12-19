@@ -68,6 +68,22 @@
   revisions of 6,796 API schemas there, compared both ways, give the same changes, field by field,
   in the same order. Configuration files were not affected. `docs/decisions.md` records what each
   key holds and what the change costs. No error code, output field, or schema changes.
+- **Security:** an API schema or a configuration file with an integer of more than 4,300 digits is
+  left unread, and the rest of the change is analyzed. Python reads such an integer in hexadecimal,
+  octal, or binary, as YAML and TOML may write it, and raises an error if asked to write it in
+  decimal, so `default: 0x` and 4,000 digits more, 4 KB of a pull request, ended the analysis with
+  `internal_error` and no finding on the code beside it. So did a YAML value that does not read as
+  its tag says, as `!!bool maybe`, and a number in base 60 past what a float holds. An integer in
+  base 60, as `1:30:45`, was also read in time that grows with the square of its length, 76 seconds
+  for one of 1 MB, and one of more than 20,000 characters is now refused before it is read, in 0.3.
+  Such a file is what one that does not parse is: a finding of its own, counted as
+  `parse_incomplete_documents` or `parse_incomplete_config_files`, as a JSON file with such an
+  integer already was. In the tool's own configuration these values are a `configuration_error`, and
+  a baseline, an analysis, or a coverage report with such an integer is `baseline_unreadable`,
+  `analysis_unreadable`, or `coverage_unreadable`, where each was an `internal_error`. The longest
+  integer in the 80,831 YAML, JSON, and TOML documents that the histories of 45 repositories hold
+  has 20 digits, and none of those documents reads otherwise. `docs/decisions.md` records why the
+  file is left unread. No error code, evidence ID, or schema changes.
 - **Security:** what a name in camel case is given is redacted where its last word is sensitive, as
   in `dbPassword`, `adminPassword`, `refreshToken`, `DBPassword`, and `githubAPIToken`. A sensitive
   word was told only at the start of a name or after a `_` or a `-`, so `dbPassword = '…'`,

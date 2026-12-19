@@ -85,8 +85,19 @@ def test_secrets_a_configuration_file_holds_reach_no_output(repo_factory) -> Non
         # Each dot of a key is one more name on the way to its value, and an alias takes them
         # again: 262,440 names, past the 200,000 a revision's keys may hold.
         ("config/names.yaml", _aliased(".".join(["n"] * 40), 1)),
+        # 4,817 decimal digits, where Python writes no integer of more than 4,300.
+        ("config/huge.yaml", "a: 0x" + "f" * 4_000 + "\n"),
+        ("settings.toml", "a = 0x" + "f" * 4_000 + "\n"),
     ],
-    ids=["alias-bomb", "deep-toml", "deep-json", "python-tag", "aliased-names"],
+    ids=[
+        "alias-bomb",
+        "deep-toml",
+        "deep-json",
+        "python-tag",
+        "aliased-names",
+        "huge-yaml-integer",
+        "huge-toml-integer",
+    ],
 )
 def test_a_hostile_configuration_file_is_left_unread_not_run(
     repo_factory, name: str, text: str

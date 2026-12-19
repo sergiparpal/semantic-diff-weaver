@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from typing import Any
 
 import pytest
@@ -64,8 +65,26 @@ def test_yaml_and_json_load_as_plain_data_with_string_keys() -> None:
         "first: 1\n---\nsecond: 2\n",
         "a: &x [1]\n" + "".join(f"b{index}: [*x, *x]\n" for index in range(120)),
         "a: " + "[" * 70 + "]" * 70 + "\n",
+        # A scalar that is not what its tag says, and a date of no calendar: PyYAML raises whatever
+        # error the conversion does. A number in base 60, as `1:30:45`, can pass what a float holds.
+        "a: !!bool maybe\n",
+        "a: !!int ''\n",
+        "a: !!timestamp noon\n",
+        "a: 2026-13-01\n",
+        "a: 1" + ":1" * 200 + ".5\n",
     ],
-    ids=["syntax", "python-tag", "two-documents", "aliases", "depth"],
+    ids=[
+        "syntax",
+        "python-tag",
+        "two-documents",
+        "aliases",
+        "depth",
+        "bool-tag",
+        "int-tag",
+        "timestamp-tag",
+        "date",
+        "base-60-float",
+    ],
 )
 def test_a_document_that_does_not_read_within_its_budgets_is_an_error(text: str) -> None:
     with pytest.raises(DocumentError):
@@ -77,6 +96,57 @@ def test_a_json_document_is_bounded_in_depth_and_nodes() -> None:
         load_document("a.json", "[" * 80 + "]" * 80)
     with pytest.raises(DocumentError, match="node"):
         load_document("a.json", json.dumps(list(range(200_001))))
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        ("a.yaml", "a: {:#x}\n"),
+        ("a.yaml", "a: -{:#x}\n"),
+        ("a.yaml", "a: 0{:o}\n"),
+        ("a.yaml", "a: {:#b}\n"),
+        ("a.toml", "a = {:#x}\n"),
+        ("a.toml", "a = {:#o}\n"),
+        ("a.toml", "a = {:#b}\n"),
+    ],
+    ids=[
+        "yaml-hex",
+        "yaml-negative",
+        "yaml-octal",
+        "yaml-binary",
+        "toml-hex",
+        "toml-octal",
+        "toml-binary",
+    ],
+)
+def test_an_integer_is_read_as_far_as_python_writes_one(path: str, text: str) -> None:
+    """Python writes none of more than 4,300 decimal digits, and reads any in these notations."""
+    longest = 10**4_300 - 1
+    read = load_document(path, text.format(longest))["a"]
+    assert abs(read) == longest and len(str(abs(read))) == 4_300
+    with pytest.raises(DocumentError, match="integer digit limit"):
+        load_document(path, text.format(longest + 1))
+
+
+@pytest.mark.parametrize(("limit", "digits"), [(640, 640), (0, 4_300)], ids=["fewer", "none"])
+def test_an_integer_is_read_as_far_as_this_process_writes_one(limit: int, digits: int) -> None:
+    """`PYTHONINTMAXSTRDIGITS` sets another limit than Python's own, or none, which leaves the
+    document's."""
+    before = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(limit)
+    try:
+        longest = 10**digits - 1
+        assert load_document("a.yaml", f"a: {longest:#x}\n") == {"a": longest}
+        with pytest.raises(DocumentError, match="integer digit limit"):
+            load_document("a.yaml", f"a: {longest + 1:#x}\n")
+    finally:
+        sys.set_int_max_str_digits(before)
+
+
+def test_a_yaml_integer_is_refused_by_its_length_before_it_is_read() -> None:
+    """One in base 60, as `1:30:45`, is read in time that grows with the square of its length."""
+    with pytest.raises(DocumentError, match="integer length limit"):
+        load_document("a.yaml", "a: 1" + ":1" * 10_000 + "\n")
 
 
 @pytest.mark.parametrize(

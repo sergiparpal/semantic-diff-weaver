@@ -175,8 +175,13 @@ import.
   schema and to compare it: as strict UTF-8 under `max_file_bytes`, at most 200 files and 64 MiB
   of base and head text in all, JSON with the standard library and YAML with a budgeted
   `SafeLoader` subclass that constructs nothing but plain data, so a `!!python` tag is a parse
-  failure. The result is copied under a budget of 200,000 nodes, a depth of 64, and 100 aliases,
-  so an alias bomb or deep nesting is a schema left unread, never a hang. A symbolic link is never
+  failure, and so is a scalar that does not read as its tag says, as in `!!bool maybe`. The result
+  is copied under a budget of 200,000 nodes, a depth of 64, and 100 aliases, so an alias bomb or
+  deep nesting is a schema left unread, never a hang. One with an integer of more than 4,300 digits,
+  or than the process sets as its limit, is left unread too: Python reads such an integer in
+  hexadecimal, octal, or binary, as YAML and TOML may write it, and raises an error if asked to
+  write it in decimal. A YAML integer of more than 20,000 characters is refused before it is read:
+  in base 60, as `1:30:45`, one takes time quadratic in its length. A symbolic link is never
   read. Nothing a document names is followed: `$ref` is compared as text, and no URL, file, or
   server in it is fetched or opened. What a delta shows is redacted, without what the document gives
   a sensitive name, and cut to 300 characters, and its symbol, a key of the document, to 200; the

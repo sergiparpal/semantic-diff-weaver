@@ -131,14 +131,25 @@ def test_report_contents_never_reach_output_unredacted(repo_factory, monkeypatch
     assert str(report) not in rendered
 
 
-def test_an_unreadable_report_fails_closed_with_a_stable_code(repo_factory, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<?xml version='1.0'?><coverage/>",
+        '{"files": ' + "9" * 5_000 + "}",
+        '{"files": ' + "[" * 100_000,
+    ],
+    ids=["xml", "huge-integer", "deep"],
+)
+def test_an_unreadable_report_fails_closed_with_a_stable_code(
+    repo_factory, monkeypatch, text: str
+) -> None:
     """A reviewer who asked for grounded coverage is never handed ungrounded output instead."""
     repo, base, head = repo_factory(
         {"api.py": "def allowed(x):\n    return x < 5\n"},
         {"api.py": "def allowed(x):\n    return x <= 5\n"},
     )
     report = Path(repo) / "coverage.json"
-    report.write_text("<?xml version='1.0'?><coverage/>", encoding="utf-8")
+    report.write_text(text, encoding="utf-8")
     monkeypatch.setenv(ALLOWED_ROOTS_ENV, str(repo))
     payload = json.loads(
         handle_analyze_semantic_diff(
