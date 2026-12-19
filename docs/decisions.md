@@ -772,12 +772,14 @@ process this way.
   files, all give the same. `tests/unit/test_schema_withheld.py` compares the text of a value of
   names alone with the JSON written whole, and `tests/unit/test_schema_diff.py` keys parameters
   whose `in` or `name` is no string, or holds a blank, and writes no string of them whole.
-- **What holds it.** `tests/security/test_schema_inputs.py` bounds under 40 MB a whole analysis of
-  three schemas: of 202 KB, whose aliases give 720 operations a parameter whose `in` holds 200,000
-  characters, which took 291 MB and takes 3.4 MB; of 196 KB, whose aliases give 160 operations 160
-  parameters whose `in` is a list that holds 1,200 characters, 81 MB and now 21 MB, most of it for
-  the document itself; and of 100 KB, whose aliases repeat a scope of 100,000 characters 1,000 times
-  in a security requirement, 200 MB and now 0.6 MB.
+- **What holds it.** `tests/security/test_schema_inputs.py` bounds under 10 MB a whole analysis of
+  three schemas: of 22 KB, whose aliases give 720 operations a parameter whose `in` holds 20,000
+  characters, which took 32 MB and takes 3 MB; of 3 KB, whose aliases give 160 operations 40
+  parameters whose `in` is a list that holds a string of 1,200 characters, 20 MB and now 5 MB, most
+  of it for the document itself; and of 10 KB, whose aliases repeat a scope of 10,000 characters
+  1,000 times in a security requirement, 20 MB and now 0.2 MB. They are small because PyYAML reads a
+  long string a character at a time, which takes seconds once memory and coverage are traced, and a
+  test has 30 on CI's slowest leg too.
 - **What it costs.** The 502 KB schema takes 0.8 MB and 0.02 seconds to compare, and the 100 KB one
   0.1 MB and under 0.01 seconds. The worst schema tried, the 902 KB one with the string itself as
   the `in` of its 15,480 parameters, takes 3.6 MB and 1.9 seconds, spent in comparing the string of

@@ -44,11 +44,11 @@ def _aliased_name(kind: str) -> str:
 
 
 def _aliased_parameter(required: bool) -> str:
-    """A parameter whose `in` holds 200,000 characters, which aliases give each of the eight
-    methods of 90 paths: 202 KB of YAML."""
+    """A parameter whose `in` holds 20,000 characters, which aliases give each of the eight
+    methods of 90 paths: 22 KB of YAML."""
     item = ", ".join(f"{method}: {{parameters: [*p]}}" for method in METHODS)
     lines = [
-        HEAD + "x-in: &in " + "q" * 200_000,
+        HEAD + "x-in: &in " + "q" * 20_000,
         f"x-p: &p {{in: *in, name: id, required: {str(required).lower()}}}",
         f"x-item: &item {{{item}}}",
         "paths:",
@@ -58,12 +58,13 @@ def _aliased_parameter(required: bool) -> str:
 
 
 def _listed_parameters(route: str = "") -> str:
-    """160 parameters whose `in` is a list that holds 1,200 characters, which aliases give each of
-    the eight methods of 20 paths, and a route: 196 KB of YAML."""
-    parameters = ", ".join(f"{{in: [{'q' * 1_200}], name: n{index}}}" for index in range(160))
+    """40 parameters whose `in` is a list that holds a string of 1,200 characters, which aliases
+    give each of the eight methods of 20 paths, and a route: 3 KB of YAML."""
+    parameters = ", ".join(f"{{in: [*s], name: n{index}}}" for index in range(40))
     item = ", ".join(f"{method}: *o" for method in METHODS)
     lines = [
-        HEAD + f"x-o: &o {{parameters: [{parameters}]}}",
+        HEAD + "x-s: &s " + "q" * 1_200,
+        f"x-o: &o {{parameters: [{parameters}]}}",
         f"x-item: &item {{{item}}}",
         "paths:",
         *(f"  /p{index}: *item" for index in range(20)),
@@ -72,11 +73,11 @@ def _listed_parameters(route: str = "") -> str:
 
 
 def _aliased_scopes(scheme: str) -> str:
-    """A security requirement whose aliases repeat a scope of 100,000 characters 1,000 times, at
-    three levels of ten: 100 KB of YAML."""
+    """A security requirement whose aliases repeat a scope of 10,000 characters 1,000 times, at
+    three levels of ten: 10 KB of YAML."""
     lines = [
         HEAD + "paths: {}",
-        "x-s: &s " + "s" * 100_000,
+        "x-s: &s " + "s" * 10_000,
         f"x-l1: &l1 [{', '.join(['*s'] * 10)}]",
         f"x-l2: &l2 [{', '.join(['*l1'] * 10)}]",
         f"security: [{{{scheme}: [{', '.join(['*l2'] * 10)}]}}]",
@@ -283,27 +284,29 @@ def test_a_long_name_above_many_properties_is_compared_in_memory_linear_in_the_s
 
 
 def _traced(repo_factory, old: str, new: str) -> tuple[dict, int]:
-    """The analysis of one schema's change, and the most memory it took."""
+    """The analysis of one schema's change, and the most memory it took. The schemas are small,
+    since PyYAML reads a long string a character at a time, which takes seconds once the memory and
+    the coverage are traced."""
     repo, base, head = repo_factory({"api.yaml": old}, {"api.yaml": new})
+    request = {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "json"}
     tracemalloc.start()
     try:
-        envelope = analyze({"repo_path": str(repo), "base_ref": base, "head_ref": head})
+        analysis = analyze(request)
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
-    assert envelope["success"] is True
-    return envelope, peak
+    assert analysis["success"] is True
+    return analysis, peak
 
 
 def test_a_parameter_that_aliases_give_every_operation_is_keyed_in_memory_linear_in_the_schema(
     repo_factory,
 ) -> None:
     """Each operation keyed its parameters by the text of where each goes and its name, so a
-    parameter whose `in` holds 200,000 characters, which aliases give the 720 operations of a
-    schema of 202 KB, took the analysis 291 MB."""
-    envelope, peak = _traced(repo_factory, _aliased_parameter(False), _aliased_parameter(True))
-    assert peak < 40_000_000
-    analysis = envelope["analysis"]
+    parameter whose `in` holds 20,000 characters, which aliases give the 720 operations of a schema
+    of 22 KB, took the analysis 32 MB."""
+    analysis, peak = _traced(repo_factory, _aliased_parameter(False), _aliased_parameter(True))
+    assert peak < 10_000_000
     warning = "Only the first changes of the API schema 'api.yaml' were compared."
     assert warning in analysis["warnings"]
     # Each operation's parameter became required, and is named as far as a quote goes.
@@ -317,11 +320,11 @@ def test_parameters_that_are_no_strings_are_keyed_in_memory_linear_in_the_schema
     repo_factory,
 ) -> None:
     """What is no string is written as text, and one copy of it serves every operation that aliases
-    give it. One for each, in a schema of 196 KB, took the analysis 81 MB."""
+    give it. One for each, in a schema of 3 KB, took the analysis 20 MB."""
     added = "  /added: {get: {responses: {'200': {description: ok}}}}\n"
-    envelope, peak = _traced(repo_factory, _listed_parameters(), _listed_parameters(added))
-    assert peak < 40_000_000
-    (behavior,) = envelope["analysis"]["behavior_changes"]
+    analysis, peak = _traced(repo_factory, _listed_parameters(), _listed_parameters(added))
+    assert peak < 10_000_000
+    (behavior,) = analysis["behavior_changes"]
     assert behavior["evidence"][0]["kind"] == "api_operation_added"
 
 
@@ -330,11 +333,11 @@ def test_a_security_requirement_that_aliases_fill_is_shown_in_memory_linear_in_t
 ) -> None:
     """A value that holds names alone, as what an operation requires of its callers does, was
     written whole as JSON before it was cut to what is shown, so a security requirement whose
-    aliases repeat a scope of 100,000 characters 1,000 times, in a schema of 100 KB, took the
-    analysis 200 MB."""
-    envelope, peak = _traced(repo_factory, _aliased_scopes("basic"), _aliased_scopes("oauth"))
-    assert peak < 40_000_000
-    (behavior,) = envelope["analysis"]["behavior_changes"]
+    aliases repeat a scope of 10,000 characters 1,000 times, in a schema of 10 KB, took the analysis
+    20 MB."""
+    analysis, peak = _traced(repo_factory, _aliased_scopes("basic"), _aliased_scopes("oauth"))
+    assert peak < 10_000_000
+    (behavior,) = analysis["behavior_changes"]
     evidence = behavior["evidence"][0]
     assert evidence["kind"] == "api_security_change"
     assert evidence["new"] == 'global security: [{"oauth": [[["' + "s" * 268
