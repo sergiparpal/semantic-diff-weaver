@@ -729,8 +729,9 @@ the string itself. Of `"set password = \"purple tiger\" here"` it took `\"purple
 
 - **How many there are.** In 8,947 public API schemas and configuration files, with 6.1 million
   values and 10.1 million keys, 381 strings show a word so, 304 of them distinct, in 110 files. The
-  entry of 2026-12-18 on a string that its line leaves open said 325: that count took the letter of
-  an escape for the start of the next word. Of the distinct ones, 284 hold both a quote and a line
+  entry of 2026-12-18 on a string that its line leaves open counts 325 distinct ones: in 25 it took
+  a backslash of the string itself and the letter after it, as in `C:\temp`, for an escape of the
+  JSON, and it left out the 4 that hold no quote. Of the 304, 284 hold both a quote and a line
   break, 16 a quote alone, and 4 a line break alone. Most are commands and JSON examples whose
   secret is a placeholder. In 15 it reads as a real one, such as the web token of an example or a
   `Basic` credential in a description.
@@ -1019,9 +1020,9 @@ places took the rest to the brief, the JSON, and a model's input:
   quotes, as a document's own text writes one within another. Of
   `"set password = \"purple tiger\" here"` only `\"purple` is redacted, and of
   `"{\"password\": \"hunter2\"}"`, an example in a description, nothing is, though in the strings
-  themselves both values are. In 8,947 public API schemas and configuration files, 325 strings show
-  a word so. "A string of a document is read by itself for secrets too" (2026-12-19) closes this
-  last one, and counts 381 such strings.
+  themselves both values are. In 8,947 public API schemas and configuration files, 325 distinct
+  strings show a word so. "A string of a document is read by itself for secrets too" (2026-12-19)
+  closes this last one, and corrects the count to 304.
 
 ## An API schema's places are written as far as a place is read (2026-12-18)
 
