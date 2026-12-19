@@ -7,8 +7,10 @@ redaction finds them: a call within the argument it is passed as, a default, the
 targets, a line of several. Nor did redaction read a comma between a name and its literal, as in
 `os.getenv('PASSWORD', 'x')`, nor take a name in camel case, `dbPassword` or `refreshToken`, for a
 sensitive one. A document keeps the two apart as well: the `default` of a property `password`, or
-what a configuration file nests under `credentials`. Each form here is a commit, and the literal is
-looked for in all that an analysis gives: the JSON, the Markdown, and what a model is sent.
+what a configuration file nests under `credentials`. And one that keeps them together, in a JSON
+example that a description shows, is quoted as JSON, whose escapes redaction read no name past. Each
+form here is a commit, and the literal is looked for in all that an analysis gives: the JSON, the
+Markdown, and what a model is sent.
 """
 
 from __future__ import annotations
@@ -372,6 +374,21 @@ def _json_schema(properties: str) -> str:
     return f'{{"$schema": "{schema}", "type": "object", "properties": {properties}}}'
 
 
+# A text that a document holds as a string of its own: a command, which escapes the quotes of the
+# JSON it sends, and a JSON example, whose names and values stand between quotes of the string's.
+TEXT = (
+    "|\n{indent}Log in with\n{indent}password: SECRET\n"
+    '{indent}or send {{"user": "deploy", "password": SECRET}}:\n'
+    "{indent}curl -d '{{\"token\": SECRET}}' https://shop.example/login\n"
+)
+
+
+def _login(keyword: str) -> str:
+    """An OpenAPI document with a reusable schema whose `keyword` holds that text."""
+    held = TEXT.format(indent=" " * 10)
+    return _api(root=f"components:\n  schemas:\n    Login:\n      {keyword} {held}")
+
+
 SETTINGS = "version: 1\npaths:\n  config_files: ['config/**']\n"
 # What an API schema and a configuration file that the repository names give a sensitive name, each
 # with the path it is committed to: SECRET and KEPT as in `FORMS`.
@@ -470,6 +487,18 @@ DOCUMENTS = {
     ),
     "list of settings in camel case": ("config/app.yaml", *["refreshTokens: [SECRET, KEPT]\n"] * 2),
     "setting in camel case in JSON": ("config/app.json", *['{"DBPassword": SECRET}'] * 2),
+    # A string of the document's own can hold both.
+    "example in a description": ("api.yaml", _api(), _login("description:")),
+    "example in an example": ("api.yaml", _login("example:"), _api()),
+    "example in a default": ("api.yaml", *[_login("default:")] * 2),
+    "example in a constant": ("api.yaml", *[_login("const:")] * 2),
+    "example in a list": ("api.yaml", *[_login(f"enum:\n{' ' * 8}-")] * 2),
+    "example in a security scheme's description": (
+        "api.yaml",
+        _api(),
+        _login("description:").replace("schemas:", "securitySchemes:"),
+    ),
+    "example in a setting": ("config/app.yaml", *[f"usage: {TEXT.format(indent='  ')}"] * 2),
 }
 
 

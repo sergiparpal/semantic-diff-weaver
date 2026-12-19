@@ -91,8 +91,11 @@ classified by the words of its key and whether its value is a number or a boolea
 make their deltas through `deltas.py`, which bounds how many one document makes, cuts each symbol,
 and redacts what each shows. The names on the way to a value, a property's or a key's, are in no
 text beside it where the patterns could read them, so `withheld.py` follows them as that text is
-written, and puts `[REDACTED]` for what a sensitive one is given. A configuration key reaches the
-tests whose body uses its names.
+written, and puts `[REDACTED]` for what a sensitive one is given. A string can hold a name and its
+secret both, as the JSON example of a description does, and that text is JSON, whose escapes the
+patterns read no name past. So they read each string that has one by itself too, and where a secret
+stands in it is redacted in the text that shows it. A configuration key reaches the tests whose body
+uses its names.
 
 Deterministic rules create evidence before model use. Their term-based probes read the changed
 expressions together with the symbol name, because names carry authorization, validation, retry, and
@@ -320,9 +323,9 @@ component is the place the analysis cannot put on a side, since a `$ref` is comp
 scenario says so and asks for the test at the operations that use it, on whichever side they do. A
 finding whose evidence holds both halves of a pair — a response added and one removed, a property
 added and one removed — says both. Two sides that read alike once redacted differ "only in what is
-redacted", and the delta of an `enum` with withheld values counts those it gained and lost, which
-its two texts no longer tell. A delta of a kind no scenario is written from, a configuration file's
-or an unparsed document's, keeps its category's scenarios.
+redacted", and the delta of an `enum` with withheld or redacted values tells those it gained and
+lost, which its two texts no longer do. A delta of a kind no scenario is written from, a
+configuration file's or an unparsed document's, keeps its category's scenarios.
 
 Per-category behavior knowledge lives once, in `taxonomy.py`: impact weight, obligation scenario
 templates, and candidate-test terminology. Completeness over `BehaviorCategory` is enforced at import

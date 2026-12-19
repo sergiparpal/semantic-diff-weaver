@@ -956,6 +956,30 @@ def test_a_secret_s_length_chooses_no_obligation(length: int) -> None:
     assert "now accepts the 2 redacted values it gained" in gained.title
 
 
+def test_an_enum_of_examples_that_read_alike_redacted_keeps_both_its_obligations() -> None:
+    """Each value is a string that gives a secret its name, and shows everything but the secret."""
+    old, new = (
+        post(_enum(f'''['{{"user": "owl", "password": "{secret}"}}', "kept"]'''))
+        for secret in ("purple tiger", "orange falcon")
+    )
+    lost, gained = _scenarios(old, new)
+    example = r'`"{\"user\": \"owl\", \"password\": [REDACTED]}"`'
+    assert lost.title == f"Verify `POST /orders` no longer accepts {example} at `status`"
+    assert gained.title == f"Verify `POST /orders` now accepts {example} at `status`"
+    assert lost.given.endswith(f", {ONLY_REDACTED}") and gained.given.endswith(ONLY_REDACTED)
+
+
+def test_an_enum_whose_marks_leave_it_no_room_keeps_both_its_obligations() -> None:
+    """Its list is shown as far as 300 characters, and a mark takes more of them than its secret."""
+    listed = ", ".join(f"""'{{"pass":"{index % 10}"}}'""" for index in range(11))
+    old, new = (post(_enum(f"[{listed}, {value}]")) for value in ("owl", "falcon"))
+    (delta,) = _deltas(old, new)
+    assert delta.old is not None and len(delta.old) == MAX_SHOWN_CHARS and "owl" not in delta.old
+    lost, gained = _scenarios(old, new)
+    assert lost.title == 'Verify `POST /orders` no longer accepts `"owl"` at `status`'
+    assert gained.title == 'Verify `POST /orders` now accepts `"falcon"` at `status`'
+
+
 def test_a_secret_enum_of_more_values_than_fit_stands_for_them() -> None:
     values = ", ".join(f'"key {index}"' for index in range(101))
     scenario = _only(_password(f'enum: ["old", {values}]'), _password(f'enum: ["new", {values}]'))

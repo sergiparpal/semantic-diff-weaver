@@ -716,6 +716,100 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A string of a document is read by itself for secrets too (2026-12-19)
+
+What an analysis shows of an API schema or a configuration file is its JSON, which escapes the
+quotes, the line breaks, and the backslashes of each string. The patterns of `redact_text` read no
+name and no value past an escape. In `"Send {\"password\": \"hunter2\"} first."`, a description with
+a JSON example, a backslash stands between the name and its quote. In `"First:\npassword: hunter2"`
+the letter of the line break makes the name `npassword`, and what follows a line break is missed the
+same way when it is a `Basic` credential, a GitHub token, or a web token. So a secret that a string
+gives its name reached the brief, the JSON, and a model's input, though `redact_text` hides it in
+the string itself. Of `"set password = \"purple tiger\" here"` it took `\"purple` and left the rest.
+
+- **How many there are.** In 8,947 public API schemas and configuration files, with 6.1 million
+  values and 10.1 million keys, 381 strings show a word so, 304 of them distinct, in 110 files. The
+  entry below said 325: that count took the letter of an escape for the start of the next word. Of
+  the distinct ones, 284 hold both a quote and a line break, 16 a quote alone, and 4 a line break
+  alone. Most are commands and JSON examples whose secret is a placeholder. In 15 it reads as a real
+  one, such as the web token of an example or a `Basic` credential in a description.
+- **The ways weighed**, on those 304 strings, on 24,000 random documents, whose strings hold the
+  pieces of every pattern and JSON examples escaped once or more, and on one real document in ten:
+
+  | Way | Real strings closed | Random strings that still show a secret | Random documents withheld whole that were not | Instructions, API schemas | Instructions, configuration |
+  | --- | --- | --- | --- | --- | --- |
+  | The patterns read past an escape | 294 | 352 | 277 | +4.6% | +5.4% |
+  | Each string is redacted before its JSON is written | 304 | 26 | 961 | +18.4% | +7.9% |
+  | Each string with an escape is read by itself, and its secrets are redacted where they stand (chosen) | 304 | 1 | 0 | +5.8% | +3.9% |
+  | Every string is read so | 304 | 0 | 0 | +77.6% | +32.8% |
+
+  - Taught to read the backslashes before a quote, the patterns still miss what follows a line
+    break, a `Basic` credential or a web token, and they redact what is no secret, as the rest of a
+    sentence after a quoted `"apikey:"`. They also read Python code, where `\"` closes no string.
+  - A string redacted first changes the text that the patterns then read as a whole, where they no
+    longer find what they did. So the check that withholds a value whole, where they read it one way
+    in the document's own text and another in what is shown, fails far more often.
+- **What is redacted now** is what the patterns take in the whole text, as before, and what they
+  take in each string that holds an escape, read as the document means it. `secret_spans` of
+  `path_policy.py` tells where each secret stands that `redact_text` redacts, and
+  `schema_diff/withheld.py` follows it to the characters that write it in the JSON. One mark stands
+  for those that overlap, and the rest of the string is shown, and escaped, as it was. A string that
+  escapes quotes of its own, as `curl -d "{\"password\": \"x\"}"` does, is read once more without
+  the backslashes before them. Seven distinct real strings need that, and none needs more.
+- **Nothing that was redacted is shown.** The whole text is read as it was, before any string is,
+  and what the strings tell is only added to it. So no word comes back, and the check that withholds
+  a value whole has the same two texts to compare. A secret found after others are redacted can hold
+  their marks, as that of `Authorization: str = 'x y'` does, so each character read is followed back
+  to what it stands for. A first version put one character in place of each secret instead. The
+  patterns read `[REDACTED]` there as they read a type, and without it they showed `'x y'`.
+- **A string without an escape is not read by itself.** The JSON writes it as it is, and of 5.9
+  million such values and 10.1 million such keys none shows a word that redaction hides in the
+  string itself. Reading them too costs what the table's last line says. The one random string left
+  is of this kind, and it is the only one in 240,000 documents: an apostrophe in it pairs with
+  another string's, as it did before.
+- **An enumeration keeps its obligations.** Two values that differ in their secrets alone now read
+  alike, and a mark can take more room than its secret, so a list that fitted in the 300 characters
+  shown can be cut. Either would leave a scenario nothing to name, where it asked for the value that
+  the list lost and for the one that it gained. So the delta tells them, as it does for an `enum`
+  under a sensitive name, each as it is shown, from the list as far as it is read, 1,200 characters.
+- **What changes in real documents.** With each document of the public repositories added whole and
+  removed whole, and each part of it shown by itself, 25 of 1,743,224 texts change, 11 distinct ones
+  in 11 files. Five lose what a name is given: the password of an AWS example, an API key, a token,
+  the `$(cat /run/secrets/…)` of a `--password=`, and, after an empty `password:` in a YAML text,
+  the next name, which `redact_text` takes in the text itself. Three lose an empty string, and three
+  the bracket that was left after a mark. None shows a word more, except where a mark shorter than
+  its secret lets more of the text fit in 300 characters. The last 60 commits here and the 210
+  benchmark cases analyze alike.
+- **Fuzzed.** Of 240,000 random documents, cut at 1,200 characters as real ones are, 88,812 showed a
+  marker that its own string hides, and now the one above does. The check names a second, where two
+  markers cut short read alike. None shows a marker that was hidden, hides one that no reading hides
+  by itself, or is withheld whole where it was not. `redact_text` gives what it gave for 80,000
+  random texts, for 111,109 texts of real Python, and for the 65 hostile ones. Of 15,000 random
+  pairs of documents, with 74,172 findings, none loses a finding or an obligation, and 282 findings
+  now name the values of an `enum`, where one obligation asked to verify "the values".
+- **What holds it.** `tests/unit/test_schema_withheld.py` reads each form alone, in a description,
+  in a list, and in a key, and the strings that must stay shown.
+  `tests/security/test_secret_literals.py` follows seven documents from a commit to all that an
+  analysis gives, with the secret in a description, an example, a default, a constant, an
+  enumeration, a security scheme, and a setting, and each fails on `b882fb3`.
+  `tests/security/test_redaction_inputs.py` fuzzes documents cut where real ones are, checks that
+  `secret_spans` stands where `redact_text` redacts, and bounds the memory and the time that hostile
+  strings take.
+- **What it costs.** The same patterns read each string, so the time is linear too, and a value is
+  read no further than its 1,200 characters. Comparing two documents with 500 changes takes the
+  instructions it took when no string holds an escape, and from 1.55 to 3.96 times as many when
+  every one does: at most 1.2 seconds of the processor's time, where it took 0.3. With a JSON
+  example in each description it takes 0.25 seconds, where it took 0.10. `redact_text` itself takes
+  0.7% more instructions on the files of the 35 projects, and no more on their lines.
+- **What stays as it was.** The patterns read code and prose with their escapes, as before. Of
+  21,592 string constants of Python with a sensitive word and an escape, 136 show, as Python writes
+  them, a word that redaction hides in the string itself. So do 6 of 5,212 lines of code and 15 of
+  6,831 lines of prose. Of the constants 132 are texts of production code over several lines, most
+  of them docstrings, and what they show is the description of a parameter or an example's token.
+  Within a string, a list under a sensitive name shows its second item, as `redact_text` leaves it.
+  And a string left open that starts within a value, as in `password = Secret('purple tiger`, goes
+  as far as its first blank still.
+
 ## A string that its line leaves open is redacted whatever follows its quote (2026-12-18)
 
 "A literal beside a sensitive name is redacted whole" (2026-12-16) reads a string that nothing
@@ -840,7 +934,7 @@ places took the rest to the brief, the JSON, and a model's input:
   `"set password = \"purple tiger\" here"` only `\"purple` is redacted, and of
   `"{\"password\": \"hunter2\"}"`, an example in a description, nothing is, though in the strings
   themselves both values are. In 8,947 public API schemas and configuration files, 325 strings show
-  a word so.
+  a word so. The entry above closes this last one, and counts 381 such strings.
 
 ## An API schema's places are written as far as a place is read (2026-12-18)
 

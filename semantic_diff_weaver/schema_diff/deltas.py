@@ -9,8 +9,7 @@ from typing import Any
 
 from ..ast_diff import StructuralDelta
 from ..ast_diff.withheld import REDACTED
-from ..path_policy import redact_text
-from .withheld import MAX_READ_CHARS, Way, redacted_json
+from .withheld import MAX_READ_CHARS, Way, redact_shown, redacted_json
 
 MAX_DOCUMENT_DELTAS = 500
 MAX_SHOWN_CHARS = 300
@@ -37,10 +36,23 @@ class _Absent:
 ABSENT: Any = _Absent()
 
 
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(", ", ": "))
+
+
 def shown(location: str, value: Any, way: Way | None) -> str | None:
     """The value as evidence text: where it is, then its JSON, bounded and redacted, without what
     the names on the `way` to it, and its own, tell to be a secret. Without a way, the value holds
     names alone, which tell none."""
+    return _cut(_redacted(location, value, way))
+
+
+def _cut(text: str | None) -> str | None:
+    return text and text[:MAX_SHOWN_CHARS]
+
+
+def _redacted(location: str, value: Any, way: Way | None) -> str | None:
+    """What `shown` gives, as far as it was read."""
     if value is ABSENT:
         return None
     # Cut well past what is shown before redacting: a large subtree then costs no more to redact
@@ -48,24 +60,39 @@ def shown(location: str, value: Any, way: Way | None) -> str | None:
     # its pattern to match.
     place = f"{location}: "[:MAX_READ_CHARS]
     if way is None:
-        text = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(", ", ": "))
-        return redact_text(f"{place}{text}"[:MAX_READ_CHARS], max_chars=MAX_SHOWN_CHARS)
-    return redacted_json(place, value, way)[:MAX_SHOWN_CHARS]
+        return redact_shown(f"{place}{_json(value)}"[:MAX_READ_CHARS], len(place))
+    return redacted_json(place, value, way)
 
 
-def _apart(old: Any, new: Any, way: Way) -> dict[str, list[str]]:
-    """The values that only one of two lists holds: those that tell nothing, as `null` does, and
-    the mark for each of the others."""
-    if not all(isinstance(side, list) and len(side) <= MAX_LISTED_VALUES for side in (old, new)):
+def _values(side: list[Any], text: str, way: Way) -> list[str]:
+    """Each value of a list as it is shown: of a secret's, the mark, unless it tells nothing, as
+    `null` does, and of any other, what the list's text shows, or none where that has no end."""
+    if way.secret:
+        told = (type(None), bool, int, float)
+        return [
+            _json(value) if isinstance(value, told) and not way.withholds(value) else REDACTED
+            for value in side
+        ]
+    try:
+        values = json.loads(text)
+    except ValueError:
+        return []
+    return [_json(value) for value in values] if isinstance(values, list) else []
+
+
+def _apart(old: Any, new: Any, way: Way, texts: list[str]) -> dict[str, list[str]]:
+    """The values that only one of two lists holds, each as it is shown, where some are redacted."""
+    sides = (old, new)
+    if not all(isinstance(side, list) and len(side) <= MAX_LISTED_VALUES for side in sides):
         return {}
-
-    def text(value: Any) -> str:
-        told = isinstance(value, (bool, int, float, type(None))) and not way.withholds(value)
-        return json.dumps(value) if told else REDACTED
-
+    if not way.secret and not any(REDACTED in text for text in texts):
+        return {}
+    before, after = (_values(side, text, way) for side, text in zip(sides, texts, strict=True))
+    if (len(before), len(after)) != (len(old), len(new)):
+        return {}
     return {
-        "gained": [text(value) for value in new if value not in old],
-        "lost": [text(value) for value in old if value not in new],
+        "gained": [text for value, text in zip(new, after, strict=True) if value not in old],
+        "lost": [text for value, text in zip(old, before, strict=True) if value not in new],
     }
 
 
@@ -94,9 +121,12 @@ class Deltas:
         way = None
         if kind not in NAMING_KINDS:
             way = Way().into(symbol if context in NAMED_CONTEXTS else "").into(location)
-            if kind in LISTED_KINDS and way.secret:
-                # The scenario reads them from the two texts, where those withheld all read alike.
-                metadata |= _apart(old, new, way)
+        texts = [_redacted(location, side, way) for side in (old, new)]
+        if kind in LISTED_KINDS and way is not None:
+            # The scenario reads them from the two texts, where those redacted can read alike, and
+            # where the marks of some can leave no room for others.
+            lists = [(text or "").removeprefix(f"{location}: ") for text in texts]
+            metadata |= _apart(old, new, way, lists)
         if len(symbol) > MAX_SYMBOL_CHARS:
             symbol = symbol[: MAX_SYMBOL_CHARS - 3] + "..."
         self.items.append(
@@ -104,8 +134,8 @@ class Deltas:
                 path=self.path,
                 symbol=symbol,
                 kind=kind,
-                old=shown(location, old, way),
-                new=shown(location, new, way),
+                old=_cut(texts[0]),
+                new=_cut(texts[1]),
                 old_lines=None,
                 new_lines=None,
                 hunk_id=None,

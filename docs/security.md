@@ -38,12 +38,14 @@ import.
   default, one line of several. In an API schema or a configuration file, the names on the way to a
   value do, so it is withheld at any depth under a sensitive one: the `default` and the `enum` of a
   property `password`, and what stands under `credentials`. What only describes a secret, such as
-  that property's `type` or `minLength`, stays shown. A literal that none of these tells is shown,
-  such as that of `compare_digest(token, '…')`, or what `secretKey` is given; `docs/decisions.md`
-  lists the others. Where two texts read alike once redacted, an obligation says that they differ
-  only in what is redacted, and gives no digest or length of it, which a guess could be checked
-  against. The search takes time and memory linear in the text, whatever the repository wrote there:
-  no deadline can stop a regular expression that has started.
+  that property's `type` or `minLength`, stays shown. A string of either can hold a name and its
+  secret both, as a description that shows a JSON example does, so each is redacted as the document
+  means it, not only as the JSON that shows it escapes its quotes and line breaks. A literal that
+  none of these tells is shown, such as that of `compare_digest(token, '…')`, or what `secretKey` is
+  given; `docs/decisions.md` lists the others. Where two texts read alike once redacted, an
+  obligation says that they differ only in what is redacted, and gives no digest or length of it,
+  which a guess could be checked against. The search takes time and memory linear in the text,
+  whatever the repository wrote there: no deadline can stop a regular expression that has started.
   `tests/security/test_redaction_inputs.py` and `tests/security/test_secret_literals.py` hold the
   adversarial regressions.
 - Decorator arguments are never retained as evidence; only bounded decorator names are recorded.

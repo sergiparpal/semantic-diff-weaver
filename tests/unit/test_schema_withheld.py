@@ -1,16 +1,18 @@
 """What a document gives a sensitive name is withheld as its text is written, by the names on the
-way to it: the patterns of `redact_text` read a name only right beside its value."""
+way to it: the patterns of `redact_text` read a name only right beside its value. And what a string
+of it gives one, as a JSON example in a description does, is told by reading that string itself."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 
 from semantic_diff_weaver.ast_diff import StructuralDelta
-from semantic_diff_weaver.path_policy import redact_text
-from semantic_diff_weaver.schema_diff import deltas, withheld
+from semantic_diff_weaver.path_policy import redact_text, secret_spans
+from semantic_diff_weaver.schema_diff import withheld
 from semantic_diff_weaver.schema_diff.compare import compare_documents
 from semantic_diff_weaver.schema_diff.deltas import MAX_SHOWN_CHARS, MAX_SYMBOL_CHARS, shown
 from semantic_diff_weaver.schema_diff.settings import compare_settings
@@ -281,6 +283,124 @@ def test_a_credential_that_ends_past_what_is_shown_is_redacted(length: int) -> N
     assert _text("limits", held).endswith(f'"url": "{redacted}"}}')
 
 
+TOKEN = "ghp_" + "a1" * 10
+KEY = "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----"
+# What a string says, and what is shown of it. The JSON of a document escapes its quotes and its
+# line breaks, and the patterns read no name and no value past an escape.
+EXAMPLES = {
+    "JSON example": (
+        'Send {"user": "owl", "password": "purple tiger"} first.',
+        'Send {"user": "owl", "password": [REDACTED]} first.',
+    ),
+    "one in single quotes": (
+        "Send {'password': 'purple tiger'}\nfirst.",
+        "Send {'password': [REDACTED]}\nfirst.",
+    ),
+    "assignment": ('set password = "purple tiger" here', "set password = [REDACTED] here"),
+    "comparison": ('if token == "purple tiger":', "if token == [REDACTED]:"),
+    "fallback": ('getenv("API_KEY", "purple tiger")', 'getenv("API_KEY", [REDACTED])'),
+    "name in camel case": ('dbPassword: "purple tiger"', "dbPassword: [REDACTED]"),
+    "value left open": (
+        'password = " purple tiger\nthen "wait"',
+        'password = [REDACTED]\nthen "wait"',
+    ),
+    "value left open to the end": ('password = "purple tiger', "password = [REDACTED]"),
+    # Their names, or they, come right after an escape that ends with a letter.
+    "line of its own": (
+        "First:\npassword: purple\nthen wait",
+        "First:\npassword: [REDACTED]\nthen wait",
+    ),
+    "after a tab": ("First:\tpassword: purple", "First:\tpassword: [REDACTED]"),
+    "after a control": ("First:\x1fpassword: purple", "First:\x1fpassword: [REDACTED]"),
+    "header": (
+        "Send:\nAuthorization: Basic purple\nfirst",
+        "Send:\nAuthorization: [REDACTED] [REDACTED]\nfirst",
+    ),
+    "scheme": ("Send:\nBearer purple", "Send:\nBearer [REDACTED]"),
+    "token": (f"Send:\n{TOKEN}\nfirst", "Send:\n[REDACTED]\nfirst"),
+    "web token": (
+        "Send:\n" + ".".join(("eyJ" + "c3" * 5, "d4" * 5, "e5" * 5)),
+        "Send:\n[REDACTED]",
+    ),
+    "private key": (f"Send:\n{KEY}\nfirst", "Send:\n[REDACTED]\nfirst"),
+    # A text within the string's own escapes quotes too, and one within that text escapes them again.
+    "command": (
+        r"""curl -d "{\"user\": \"owl\", \"password\": \"purple tiger\"}" now""",
+        r"""curl -d "{\"user\": \"owl\", \"password\": [REDACTED]}" now""",
+    ),
+    "command within a command": (
+        r'''sh -c "curl -d \"{\\\"password\\\": \\\"purple tiger\\\"}\" now"''',
+        r'''sh -c "curl -d \"{\\\"password\\\": [REDACTED]}\" now"''',
+    ),
+    # A pattern takes the mark that another left for a type, and reads on to what follows it.
+    "annotated name": (
+        "Authorization: str = 'purple tiger'\nthen wait",
+        "Authorization: [REDACTED]\nthen wait",
+    ),
+}
+HOLDERS = {
+    "alone": lambda text: text,
+    "description": lambda text: {"description": text, "type": "string"},
+    "list": lambda text: [7, {"x-notes": [text, None]}],
+    "key": lambda text: {text: {"type": "string"}},
+}
+
+
+@pytest.mark.parametrize("holding", HOLDERS.values(), ids=HOLDERS)
+@pytest.mark.parametrize(("text", "told"), EXAMPLES.values(), ids=EXAMPLES)
+def test_a_secret_that_a_string_gives_a_name_is_redacted_within_it(
+    text: str, told: str, holding: Callable[[str], Any]
+) -> None:
+    """As it is in the string itself. The rest of the string is shown, and escaped, as it was."""
+    expected = f"Login schema: {_json(holding(told))}"
+    assert _text("Login schema", holding(text)) == expected
+    # What names schemes and scopes is read without the names on the way to it.
+    assert shown("Login schema", holding(text), None) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'Send {"user": "orange falcon", "tries": 3}\nfirst.',
+        'A "password" is asked for,\nnever "shown".',
+        'Ask "https://login.example/token" for one:\n\t"tokenUrl" names it.',
+        "It stands in C:\\temp\\password\\orange",
+        r"""curl -d "{\"user\": \"orange falcon\"}" now""",
+        '\x00\x1f \\ " / \b\f\r é \u2028 \U0001f989 \ud800',
+    ],
+)
+def test_a_string_that_gives_no_name_a_secret_is_shown_as_it_is(text: str) -> None:
+    for holding in HOLDERS.values():
+        assert _text("Login schema", holding(text)) == f"Login schema: {_json(holding(text))}"
+
+
+def test_what_the_patterns_redact_in_the_document_stays_redacted_beside_its_strings() -> None:
+    example = 'Send {"password": "purple tiger"} first.'
+    # They read from one string to another, as from where a private key opens to where one closes.
+    key = {"a": "owl -----BEGIN PRIVATE KEY-----", "b": example, "c": "-----END PRIVATE KEY-----"}
+    assert _text("vault", {**key, "d": "owl"}) == f'vault: {{"a": "owl {MARK}", "d": "owl"}}'
+    told = _json(example.replace('"purple tiger"', MARK))
+    assert shown("vault", {"token": "purple", "use": example}, None) == (
+        f'vault: {{"token": {MARK}, "use": {told}}}'
+    )
+    # And a value that is withheld whole still is.
+    read_on = {"credentials": {"value": "purple pass=x("}, "host": "orange falcon"}
+    assert _text("vault", {**read_on, "use": example}) == f"vault: {MARK}"
+
+
+@pytest.mark.parametrize(
+    "example",
+    ['{"password": "SECRET", "token": "purple"}', "\npassword: SECRET\ntoken: purple\n"],
+    ids=["quotes", "lines"],
+)
+def test_a_string_is_read_as_far_as_its_document_is(example: str) -> None:
+    """The text can be cut within an escape or a secret, and a long secret brings where it is cut
+    into what is shown."""
+    for length in range(MAX_READ_CHARS - 60, MAX_READ_CHARS):
+        text = _text("note", {"a": example.replace("SECRET", "s" * length)})
+        assert MARK in text and "sss" not in text and "purp" not in text
+
+
 def test_a_place_that_takes_all_the_room_shows_no_value() -> None:
     for names in (MAX_READ_CHARS, 100_000):
         location = "a" * names
@@ -294,19 +414,23 @@ def test_a_place_that_takes_all_the_room_shows_no_value() -> None:
 def test_the_patterns_read_no_more_of_a_text_than_decides_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    read: list[int] = []
+    read: dict[str, list[int]] = {"redact_text": [], "secret_spans": []}
 
-    def spied(text: str, *, max_chars: int = 2000) -> str:
-        read.append(len(text))
-        return redact_text(text, max_chars=max_chars)
+    def spied(reading: Callable[..., Any]) -> Callable[..., Any]:
+        def read_it(text: str, **bounds: int) -> Any:
+            read[reading.__name__].append(len(text))
+            return reading(text, **bounds)
 
-    for module in (deltas, withheld):
-        monkeypatch.setattr(module, "redact_text", spied)
+        return read_it
+
+    for reading in (redact_text, secret_spans):
+        monkeypatch.setattr(withheld, reading.__name__, spied(reading))
     value = {"a": "orange " * 20_000, "credentials": ["purple " * 20_000] * 9, "host": "x" * 9000}
     for location in ("vault", "v" * 100_000):
-        assert "purple" not in _text(location, value)
-        shown(location, value, None)
-    assert read and max(read) == MAX_READ_CHARS
+        for told in (value, {**value, "a": 'token: "purple" ' * 20_000}):
+            assert "purple" not in _text(location, told)
+            shown(location, told, None)
+    assert all(lengths and max(lengths) == MAX_READ_CHARS for lengths in read.values())
 
 
 def test_no_more_of_a_value_is_written_than_they_read(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -430,6 +554,28 @@ def test_an_enum_of_secrets_counts_the_values_each_side_lacks() -> None:
     many = [f"key {index}" for index in range(100)]
     assert _enum(many, many[1:]) == {"gained": [], "lost": [MARK]}
     assert _enum([*many, "a"], many) == {}
+
+
+def test_an_enum_whose_examples_read_alike_once_redacted_tells_which_each_side_lacks() -> None:
+    def example(password: str) -> str:
+        return f'{{"password": "{password}"}}'
+
+    told = _json(example("SECRET")).replace(_json(_json("SECRET"))[1:-1], MARK)
+    old, new = ([example(password), "kept", 7] for password in ("purple", "orange falcon"))
+    assert _enum(old, new, "login") == {"gained": [told], "lost": [told]}
+    assert _enum([7, "kept"], [example("purple"), "kept"], "login") == {
+        "gained": [told],
+        "lost": ["7"],
+    }
+    # Nor does one past what is shown go untold, since a mark can take more room than its secret.
+    many = [example("x")] * 11
+    assert len(_json([*many, "owl"])) < MAX_SHOWN_CHARS and "owl" not in _text("e", [*many, "owl"])
+    assert _enum([*many, "owl"], many, "login") == {"gained": [], "lost": ['"owl"']}
+    # Not where a side is cut before its list ends, or is no list, as for any other name.
+    assert _enum([example("purple"), "x" * MAX_READ_CHARS], old, "login") == {}
+    assert _enum(example("purple"), old, "login") == {}
+    # Nor where the patterns read on past a value, and what is left is no list.
+    assert _enum(["token='", "'orange'"], old, "login") == {}
 
 
 def test_a_setting_under_a_sensitive_key_is_a_finding_without_its_value() -> None:
