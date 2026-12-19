@@ -122,12 +122,13 @@
   pytest steps took 3 to 5 minutes on macOS, 6 on Windows 3.11, and 4 to 5 on Windows 3.14, where
   the single step of the twelve runs before had taken 12, 11, and 10 in the median. A worker that
   dies ends the run, as the one process's death did, rather than leaving its test to a new worker.
-  Development needs two more packages, `pytest-xdist` and `execnet`. Two ceilings of five seconds,
-  on reading a flood of test labels and on redacting hostile text, are performance tests of their
-  own now: with three other workers loading the processors, the read took 5.7 to 9.0 seconds on
-  three of CI's seven legs, and the redaction of one text 4.97 on one of them. What each makes of
-  its input is still checked on every leg. The test that compares a schema's long names in little
-  memory now has 120 seconds, not 30.
+  Development needs two more packages, `pytest-xdist` and `execnet`. Three ceilings, of five seconds
+  on reading a flood of test labels and on redacting hostile text, and of ten on checking a hostile
+  source before it is parsed, are performance tests of their own now: with three other workers
+  loading the processors, the read took 5.7 to 9.0 seconds on three of CI's seven legs, the
+  redaction of one text 4.97 on one of them, and the check of one source 11.87 on macOS. What each
+  makes of its input is still checked on every leg. The test that compares a schema's long names in
+  little memory now has 120 seconds, not 30.
 - **Tests:** CI tests Hermes v1.0.7, the current release, which came out on 2026-12-18. The
   `hermes-current` job builds it from its tag, pinned to commit `364f6582`, with uv 0.13.5, which
   its installer still pins. From 2026-12-16 it tested v1.0.5, and it skips v1.0.6, which came out
