@@ -30,6 +30,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..ast_diff import StructuralDelta
+from ..ast_diff.limits import Deadline
 from .deltas import ABSENT, Deltas
 from .load import JsonValue
 from .withheld import MAX_READ_CHARS
@@ -174,6 +175,7 @@ def _compare_schema(
     deltas: Deltas,
     depth: int = 0,
 ) -> None:
+    deltas.check_time()
     if old == new:
         return
     location = _location(prefix, pointer)
@@ -708,14 +710,18 @@ def _json_schemas(root: Any) -> dict[str, Any]:
 
 
 def compare_documents(
-    path: str, old: JsonValue | None, new: JsonValue | None, kind: str
+    path: str,
+    old: JsonValue | None,
+    new: JsonValue | None,
+    kind: str,
+    deadline: Deadline | None = None,
 ) -> tuple[list[StructuralDelta], bool]:
     """The deltas between two revisions of one API schema, and whether their budget ran out.
 
     A side that is None — absent, or not a document of this kind — is compared as empty, so
-    everything on the other side is added or removed.
+    everything on the other side is added or removed. Past the deadline it raises DocumentError.
     """
-    deltas = Deltas(path)
+    deltas = Deltas(path, deadline)
     if kind == "json_schema":
         _compare_named(_json_schemas(old), _json_schemas(new), context="schema", deltas=deltas)
         return deltas.items, deltas.truncated

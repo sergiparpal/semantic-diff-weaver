@@ -17,7 +17,6 @@ from semantic_diff_weaver.skeletons import (
     _Analysis,
     _analysis_arguments,
     _comment,
-    _escaped,
     _file_diff,
     _load_analysis,
     _module_bindings,
@@ -81,21 +80,6 @@ def _target(existing: str | None, *obligations: dict[str, Any]) -> _Target:
             (item, tuple(behaviors[behavior] for behavior in item.behavior_change_ids))
         )
     return target
-
-
-@pytest.mark.parametrize(
-    "character", ["\n", "\r", "\x00", "\x0b", "\x0c", "\x1c", "\x85", "\u2028", "\u202e", "\u2066"]
-)
-def test_a_character_that_could_end_or_reorder_a_comment_line_is_escaped(character: str) -> None:
-    escaped = _escaped(f"before{character}after")
-    assert character not in escaped
-    assert escaped == f"before{ascii(character)[1:-1]}after"
-
-
-def test_printable_text_is_kept_as_it_is() -> None:
-    assert _escaped('Ünïcode café — ok # "quotes" and \\ backslash') == (
-        'Ünïcode café — ok # "quotes" and \\ backslash'
-    )
 
 
 def test_every_comment_line_is_a_comment_and_nothing_else() -> None:

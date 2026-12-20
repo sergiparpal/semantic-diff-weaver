@@ -8,7 +8,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..ast_diff import StructuralDelta
+from ..ast_diff.limits import Deadline
 from ..ast_diff.withheld import REDACTED
+from .load import check_time
 from .withheld import MAX_READ_CHARS, NAMES_ALONE, Way, redacted_json
 
 MAX_DOCUMENT_DELTAS = 500
@@ -98,8 +100,13 @@ class Deltas:
     """One document's deltas, up to the budget, and whether one past it was left out."""
 
     path: str
+    # The end of the time that the documents of the change have, which each comparison asks.
+    deadline: Deadline | None = None
     items: list[StructuralDelta] = field(default_factory=list)
     truncated: bool = False
+
+    def check_time(self) -> None:
+        check_time(self.deadline)
 
     def add(
         self,

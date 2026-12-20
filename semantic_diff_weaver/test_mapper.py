@@ -38,6 +38,7 @@ from .source_layout import (
     package_of,
 )
 from .taxonomy import CATEGORY_PROFILES
+from .textutil import shown_name
 
 TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 CAMEL_BOUNDARY_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
@@ -1389,10 +1390,11 @@ def build_test_index(repo: GitRepository, head_commit: str, config: WeaverConfig
                 warnings.append(INDEX_CUT_SHORT)
                 break
             warnings.append(
-                f"Candidate test file {path!r} exceeded the bounds for reading it; mapping is "
-                "incomplete."
+                f"Candidate test file '{shown_name(path)}' exceeded the bounds for reading it; "
+                "mapping is incomplete."
                 if isinstance(exc, (AstResourceLimit, MemoryError, RecursionError))
-                else f"Could not parse candidate test file {path!r}; mapping is incomplete."
+                else f"Could not parse candidate test file '{shown_name(path)}'; mapping is "
+                "incomplete."
             )
     layout = SourceLayout.of(
         repository_files,

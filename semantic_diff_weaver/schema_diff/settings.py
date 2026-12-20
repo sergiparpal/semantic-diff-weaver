@@ -21,6 +21,7 @@ from itertools import chain
 from typing import Any, NamedTuple
 
 from ..ast_diff import StructuralDelta
+from ..ast_diff.limits import Deadline
 from .deltas import ABSENT, Deltas
 from .load import MAX_DOCUMENT_NODES, DocumentError, JsonValue
 from .withheld import MAX_READ_CHARS
@@ -230,18 +231,20 @@ def value_type(value: Any) -> str | None:
 
 
 def compare_settings(
-    path: str, old: JsonValue | None, new: JsonValue | None
+    path: str, old: JsonValue | None, new: JsonValue | None, deadline: Deadline | None = None
 ) -> tuple[list[StructuralDelta], bool]:
     """The deltas between two revisions of a configuration file, and whether their budget ran
     out. A side that is None — absent, or empty — sets nothing. A side whose keys hold more names
-    than `MAX_KEY_NAMES` raises DocumentError, as one past the budgets of its reading does."""
-    deltas = Deltas(path)
+    than `MAX_KEY_NAMES` raises DocumentError, as one past the budgets of its reading does, and so
+    does a comparison past the deadline."""
+    deltas = Deltas(path, deadline)
     places = _Places()
     if old is not None:
         places.set(old, new=False)
     if new is not None:
         places.set(new, new=True)
     for trail in places.ordered():
+        deltas.check_time()
         place = _end(trail[-1][1])
         old_value, new_value = place.old, place.new
         old_type, new_type = value_type(old_value), value_type(new_value)

@@ -12,11 +12,40 @@ if TYPE_CHECKING:
 
 _CANONICAL_PHRASE_RE = re.compile(r"[^a-z0-9]+")
 _BACKTICK_RUN_RE = re.compile(r"`+")
+# How much of a name a message shows, as much as a finding does of a symbol.
+MAX_SHOWN_NAME_CHARS = 200
 
 
 def canonical_phrase(text: str) -> str:
     """Normalize free text for semantic equality checks."""
     return _CANONICAL_PHRASE_RE.sub(" ", text.casefold()).strip()
+
+
+def escape_unprintable(text: str) -> str:
+    """`text` with each character that is not printable written as its escape.
+
+    A line break ends its line, a terminal obeys an escape sequence, and a bidirectional control
+    reorders what a reader sees of the text around it. None of them is printable, so `ascii`
+    spells each out.
+    """
+    return "".join(char if char.isprintable() else ascii(char)[1:-1] for char in text)
+
+
+def shown_name(name: str) -> str:
+    """A path, a key, or a symbol as a message names it: an error, a warning, or a reason, which a
+    terminal or the log of a run shows.
+
+    The repository chooses most names, so one is written as text alone and cut where it is long.
+    GitHub Actions runs a command such as `##[error]` wherever a line of either output holds it,
+    and Azure Pipelines one such as `##vso[...]`, so each `[` after a `#` is escaped as well,
+    whatever stands between the two: the first looks for its commands past any character that has
+    no weight of its own in a comparison, and many of those are printable.
+    """
+    head, mark, rest = escape_unprintable(name[: MAX_SHOWN_NAME_CHARS + 1]).partition("#")
+    shown = head + mark + rest.replace("[", "\\[")
+    if len(shown) <= MAX_SHOWN_NAME_CHARS:
+        return shown
+    return f"{shown[: MAX_SHOWN_NAME_CHARS - 3]}..."
 
 
 def code_span(text: str) -> str:

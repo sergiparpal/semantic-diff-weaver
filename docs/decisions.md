@@ -716,6 +716,134 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A name in a message is shown as text alone (2026-12-20)
+
+The tool's own configuration is a file of the repository it analyzes, so a pull request can change
+it. When a value there is refused, the error names the keys down to it, and the command line printed
+them as the file holds them, for an analysis and for `select`. So the key `"x\n::warning::w"` put
+`::warning::w` on a line of its own, a terminal's escape sequence or a bidirectional control reached
+the terminal, and a key of 100,000 characters was printed whole. `select` printed paths the same way
+in its reasons. The warnings wrote a name as Python writes a string, with `repr`, which escapes a
+line break and cuts nothing.
+
+- **What a runner does with one.** GitHub Actions reads the commands of a step from its standard
+  error as well as from its standard output. A command such as `::warning::` has to open its line,
+  but the older form, `##[warning]`, counts anywhere in one, and `repr` leaves it as it is. Either
+  can write an annotation on the pull request, mask a word in the log, stop the reading of other
+  commands, and set an output of the step. The outputs of the action come from that step, so a
+  workflow that goes on when the analysis fails could read a `verdict` that the pull request wrote.
+  The two that reached later steps, `set-env` and `add-path`, are refused by default. Azure
+  Pipelines finds its own, `##vso[...]`, anywhere in a line too.
+- **One function writes them all (chosen).** `shown_name` in `textutil.py` writes each character
+  that is not printable as its escape and each `[` after a `#` as `\[`, and cuts the name at 200
+  characters, as a finding cuts a symbol. Every error, warning, and reason that names a key, a path,
+  or a symbol goes through it. An ordinary one reads as it did, as in `Invalid configuration value
+  at paths.include.0.`
+- **Why the `[`.** The runner looks for `##[` with a search that passes over characters with no
+  weight of their own in a comparison: 960 of them, 731 printable, so one between the two signs
+  hides nothing from it. Escaping those was rejected, since Hebrew, Arabic, and emoji are written
+  with them, and which they are depends on the runner's Unicode data. So was escaping each `#`: `C#`
+  and `#12` are ordinary names.
+- **`repr` everywhere was rejected.** It leaves `##[`, cuts nothing, and doubles each backslash.
+- **`::` is left as it is.** Each message opens with words of its own, and a name that is shown
+  holds no line break, so none can open a line.
+- **What holds it.** Six hostile names and a plain one were put in every such place, in 120 runs of
+  the command. 78 showed one raw or at full length before, and none does now.
+  `tests/security/test_message_names.py` keeps a run for each place, and
+  `tests/unit/test_shown_names.py` the function's own cases.
+- **What is left.** The JSON and the brief hold names as data, and the action writes both to files,
+  not to its log. A workflow that prints either to its own log gives the runner what they hold.
+
+## The time that the documents of a change take is bounded (2026-12-20)
+
+A document has a budget of bytes, of nodes, and of depth, and had none of time, while a change may
+hold 64 MiB of documents. Two things made a YAML file of 1 MB take far longer than others of its
+size. The entry below left the first open.
+
+Keys can be chosen to meet. Python looks for a number in a mapping at a place that its value alone
+decides. Integers with the same remainder by `2**61 - 1` have the same one, so each new key is
+compared with every key before it. Others meet later: where a place is taken, the next one tried is,
+after a few steps, five times it plus one, so the keys of a mapping all go round one cycle of
+places, and integers of eight digits are enough to fill a stretch of it and then to enter it where
+it starts.
+
+A long string can be set at many places. An alias takes a few characters and no memory to repeat
+one, and comparing two revisions goes through the whole string at each place. A schema is compared
+whole before each of its parts is, so nesting multiplies it again.
+
+Each document below was analyzed against the same one with another value at its end. The seconds are
+of processor time, for both.
+
+| Document | Characters | Before | Now |
+| --- | --- | --- | --- |
+| 32,000 integer keys of one remainder | 961,905 | 10.8 | 2.9 |
+| 87,380 integer keys of at most eight digits, all of different remainders | 642,843 | 14.8 | 5.5 |
+| A string of 990 KB that aliases set in 88,741 places | 995,427 | 3.3 | refused, 0.4 |
+| The same under 27 levels of `properties` | 993,405 | 41.4 | refused, 0.4 |
+| The same under 30 levels of `items` | 992,166 | 89.5 | refused, 0.4 |
+| The same as the values of a password's `enum` | 991,815 | 46.2 | refused, 0.4 |
+
+- **A key that is a number or a date is read as its text (chosen).** The loader writes it as it
+  composes the document, before any mapping is built. Where Python looks for a string is drawn anew
+  in each process, so nobody can choose strings that meet, unless `PYTHONHASHSEED` sets it. Every
+  key of a document was written as its text already, once it was read, so what is compared is the
+  same, but for three things, which no real document below has. A mapping with the keys `1`, `1.0`,
+  and `true`, which are three in YAML and one in Python, kept the last value alone, and now keeps
+  all three. One that writes a key as a number, as a string, and as a number again, as `16`, `'16'`,
+  and `0x10`, kept the value of the string, and now keeps the last. And the members of a `!!set`,
+  which are keys, are text in the list it is read as.
+- **Doing so for long integers alone was tried first, and rejected.** Those of fewer than 18
+  characters have all different remainders, but for -1 and -2, so it ended the first kind of key and
+  left the second.
+- **A budget of integer keys was rejected.** The most in a mapping of a real document is 325, but a
+  table of identifiers may well hold thousands, and the schema beside it would go unread. Text
+  refuses none.
+- **The characters that aliases repeat have a budget (chosen)**: 16,000,000 in a document, nearly
+  twice what the largest file read can hold, counted where the nodes are. Comparing that much once
+  takes less than a thousandth of a second. Of the real YAML documents below, 343 hold an alias, and
+  theirs repeat 74,556 characters at most, and at most 4.3 times what the document holds. One past
+  the budget is left unread, as one past any other is.
+- **Sharing one string between the two revisions was rejected.** Python compares a string with
+  itself at once, but two that differ at their end would still be gone through at each place.
+- **All the documents share a deadline (chosen)**, 120 seconds of processor time, like those of
+  `ast_diff/`: the budgets bound what one document takes, and nothing else bounds 64 MiB of them. As
+  lists within lists, two characters a node, they would take some 18 minutes. It is asked at each
+  node that is composed, and at each schema and each value that is compared.
+- **Why 120.** Of 12,324 real commits that change a document, in 40 repositories, 99 percent change
+  less than 1.9 million characters of YAML and TOML. The largest, moby's `6b2c8b9eb3`, changes 29
+  million, in 36 versions of its API, and takes 27 seconds. 64 MiB at that rate take about a minute.
+  Twice that leaves room for a slower machine, and the 20 seconds that `ast_diff/` has would stop
+  moby's.
+- **A budget of nodes for the whole change was rejected.** It would stop at the same node on every
+  machine, which a deadline does not, but a node's time varies too much to bound it so. CPython 3.12
+  keeps the frames of calls in chunks of 16 KiB, and where one ends inside a busy loop, each call
+  there maps and unmaps memory. So the same document can take 17 times as long at one depth of the
+  stack as at the next, nearly all of it in the system.
+- **What the deadline stops is never silent.** A document that says it is an API schema is a finding
+  of its own, as one that does not parse is, and so is each configuration file that the repository
+  names, which are read first. Any other is omitted as `document_limit`, like those past the count
+  or the bytes, with a warning that says how many: whether it was a schema cannot be told, so it is
+  not counted as none. All of them truncate the analysis.
+- **Real documents read as they did.** The histories of 45 repositories and the last commit of 35
+  more hold 126,068 distinct YAML, JSON, and TOML documents of up to 1 MB, and a search of GitHub
+  gave 2,209 files more. None reads otherwise, in its values, their types, or their order, and the
+  same ones are left unread. The nine configurations of the tool itself at hand load as they did.
+- **What it costs.** Reading a real YAML document takes 1.3 to 1.5 percent more instructions, and a
+  JSON or a TOML one less than 1 percent more. moby's change takes 27.0 seconds where it took 26.7.
+- **What holds it.** On 60,000 random documents, whose keys are numbers, dates, words, and aliases
+  of them, what each version reads was compared with a model of its rule written apart, and the text
+  that aliases repeat with that of the document with each alias written out. 44 other shapes of
+  document were read at a quarter, at half, and at the whole of 400,000 characters, and none takes
+  time that grows faster than its size. `tests/unit/test_schema_diff.py` reads keys of every kind
+  and counts repeated text by hand, `tests/unit/test_document_deadline.py` stops a document at a
+  node, a comparison at a value, and a change between two documents, and
+  `tests/security/test_schema_inputs.py` and `tests/security/test_config_inputs.py` analyze a commit
+  with a long string under aliases.
+- **What is left.** One document's parse or copy is not interrupted, so the last one read may go
+  seconds past the deadline. And `tomllib` takes memory that grows with the square of the parts of
+  one dotted key: 16,000 parts, in 32 KB, take 1.0 GB. A TOML file is read only where
+  `paths.config_files` names it.
+
 ## A YAML alias counts as all the nodes it stands for (2026-12-20)
 
 An alias is written as one node and stands for all that the node it names holds.
@@ -781,9 +909,10 @@ it before the document is read.
   YAML one takes up to 1.9 percent more instructions, a TOML one up to 2.5, and a JSON one, the
   quickest to read, up to 49: 4.4 million for a file of 862 KB, nearly all to search it for the
   escape of a half, which takes about a millisecond.
-- **What is left.** Python reads a mapping whose keys are integers with the same hash in time that
-  grows with the square of their number: 30,000 of them, a document of 865 KB, take 4.5 seconds,
-  where as many others take 1.
+- **What is left.** A budget of nodes bounds the memory a document takes, and not its time: 30,000
+  integer keys with the same hash, a document of 865 KB, took 4.5 seconds to read, where as many
+  others take 1. The entry above bounds that. It bounds the text that aliases repeat too, so the
+  last document of the table is now refused.
 
 ## Half of a surrogate pair is shown as its escape (2026-12-20)
 

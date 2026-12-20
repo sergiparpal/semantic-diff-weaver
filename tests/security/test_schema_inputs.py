@@ -119,15 +119,17 @@ def _levels(count: int, first: str, above: str, line: str = "x-{0}: &{0} {1}") -
         "x-a: &a {" + ", ".join(["<<: *a"] * 20) + ", k: 1}\n",
         "x-a: !!pairs\n" + _levels(6, "[lol, lol]", "[{}]", "  - {0}: &{0} {1}"),
         "x-a: !!omap\n" + _levels(6, "[lol, lol]", "[{}]", "  - {0}: &{0} {1}"),
+        _levels(3, "lol" * 10_000, "[{}]"),
     ],
-    ids=["lists", "merge-keys", "merged-into-itself", "pairs", "omap"],
+    ids=["lists", "merge-keys", "merged-into-itself", "pairs", "omap", "long-string"],
 )
 def test_an_alias_bomb_is_a_schema_left_unread_not_a_hang(repo_factory, bomb: str) -> None:
     """Fewer aliases than their own budget allows, each level of which stands for ten times the one
     below. PyYAML up to 6.0.3 copies the pairs of a mapping at each merge key that names it, twice
     over at one that names the mapping it is in, and what `!!pairs` and `!!omap` hold was written
     whole, so two more levels, in a schema of 670 bytes, took over 1.6 GB before any budget counted
-    a node."""
+    a node. A long string takes no memory at each of its places, but comparing two revisions took
+    time at each, and again at each level of a schema above them: a minute and a half for 1 MB."""
     envelope = _envelope(repo_factory, {"api.yaml": SIMPLE}, {"api.yaml": SIMPLE + bomb})
     assert _parse_incomplete(envelope)
 
@@ -428,13 +430,13 @@ def test_a_security_requirement_that_aliases_fill_is_shown_in_memory_linear_in_t
 
 def test_what_aliases_repeat_is_written_as_text_once(repo_factory) -> None:
     """A key that is no string, and a value that JSON has no form for, are compared by their text,
-    which was written at each of their places: 7,500 bytes that aliases set 900 times as both, in a
-    schema of 11 KB, took the analysis 112 MB."""
+    which was written at each of their places: 7,500 bytes that aliases set 750 times as both, in a
+    schema of 10 KB, took the analysis 94 MB."""
     data = [
         f"x-data: &data !!binary {'A' * 10_000}",
         "x-l0: &l0 {*data : *data}",
         f"x-l1: &l1 [{', '.join(['*l0'] * 30)}]",
-        f"x-l2: [{', '.join(['*l1'] * 30)}]",
+        f"x-l2: [{', '.join(['*l1'] * 25)}]",
     ]
     added = "  /added: {get: {responses: {'200': {description: ok}}}}\n"
     old = "\n".join([*data, SIMPLE])

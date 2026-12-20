@@ -33,7 +33,7 @@ from .models import (
     RiskLabel,
     _repository_relative_posix_path,
 )
-from .textutil import read_bounded_text
+from .textutil import read_bounded_text, shown_name
 
 # More findings than any analysis reports: `rules.max_changed_symbols` caps symbols at 10,000.
 MAX_BASELINE_FINDINGS = 20_000
@@ -171,8 +171,8 @@ def _analysis(document: Any) -> _Analysis:
         raise baseline_error("The baseline analysis does not have the expected shape.") from exc
     if analysis.schema_version.split(".", 1)[0] != SUPPORTED_SCHEMA_MAJOR:
         raise baseline_error(
-            f"The baseline analysis has schema version {analysis.schema_version!r}; only 1.x "
-            "can be compared."
+            f"The baseline analysis has schema version '{shown_name(analysis.schema_version)}'; "
+            "only 1.x can be compared."
         )
     return analysis
 

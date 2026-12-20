@@ -12,7 +12,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from .ast_diff import AstAnalysis, StructuralDelta, analyze_ast
-from .ast_diff.limits import MAX_CHANGED_VALUE_CHARS
+from .ast_diff.limits import MAX_CHANGED_VALUE_CHARS, Deadline
 from .ast_diff.withheld import Span, redacted_source
 from .baseline import Baseline, compare_with_baseline, load_baseline
 from .call_graph import build_call_graph
@@ -25,7 +25,7 @@ from .coverage_map import (
     load_coverage_data,
     summarize,
 )
-from .errors import ErrorCode, WeaverError
+from .errors import ErrorCode, WeaverError, refused_location
 from .evidence_scenarios import Change, Context, UnrunLine, changes_by_evidence, contexts_of
 from .git_diff import (
     ChangedFile,
@@ -66,6 +66,7 @@ from .path_policy import (
 )
 from .renderer import render_transport
 from .schema_diff import DocumentAnalysis, analyze_schemas, analyze_settings
+from .schema_diff.load import DOCUMENTS_TIMEOUT_SECONDS
 from .schema_scenarios import schema_changes_by_evidence
 from .scoring import advisory_verdict, confidence_score, score_risk
 from .selection import select_tests
@@ -103,10 +104,9 @@ INCOMPLETE_EXCLUSION_REASONS = (
 
 
 def _validation_error(exc: ValidationError) -> WeaverError:
-    location = ".".join(str(item) for item in exc.errors()[0].get("loc", ())) or "request"
     return WeaverError(
         ErrorCode.CONFIGURATION_ERROR,
-        f"Invalid tool argument at {location}.",
+        f"Invalid tool argument at {refused_location(exc, 'request')}.",
         "Check required fields, output_format, include/exclude patterns, and unknown fields.",
     )
 
@@ -329,6 +329,12 @@ def _collect_scope(
     incomplete_exclusions = sum(
         collection.excluded_counts.get(reason, 0) for reason in INCOMPLETE_EXCLUSION_REASONS
     )
+    if schema_result.out_of_time:
+        # Past the documents' time, as others are past their count or their bytes.
+        collection.omitted_counts["document_limit"] = (
+            collection.omitted_counts.get("document_limit", 0) + schema_result.out_of_time
+        )
+        collection.truncated = True
     state.omitted.extend(
         OmittedScope(reason=reason, count=count)
         for reason, count in sorted(collection.omitted_counts.items())
@@ -1202,11 +1208,15 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
         repository_files=_head_files(repo, head_commit),
     )
     state.warnings.extend(ast_result.warnings)
-    schema_result = analyze_schemas([item.as_revision_pair() for item in collection.documents])
-    state.warnings.extend(schema_result.warnings)
+    # All documents share one deadline, and the configuration files, which were asked for, go first.
+    deadline = Deadline(DOCUMENTS_TIMEOUT_SECONDS)
     settings_result = analyze_settings(
-        [item.as_revision_pair() for item in collection.config_files]
+        [item.as_revision_pair() for item in collection.config_files], deadline
     )
+    schema_result = analyze_schemas(
+        [item.as_revision_pair() for item in collection.documents], deadline
+    )
+    state.warnings.extend(schema_result.warnings)
     state.warnings.extend(settings_result.warnings)
     deltas, changed_symbols, incomplete_exclusions = _collect_scope(
         collection, ast_result, schema_result, settings_result, config, state

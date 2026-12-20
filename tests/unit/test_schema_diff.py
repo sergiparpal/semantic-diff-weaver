@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from semantic_diff_weaver import config
 from semantic_diff_weaver.ast_diff import StructuralDelta
 from semantic_diff_weaver.evidence_scenarios import quote
 from semantic_diff_weaver.models import BehaviorCategory, RulesConfig
@@ -119,6 +120,80 @@ def test_an_alias_counts_as_all_the_nodes_it_stands_for(
     monkeypatch.setattr(loader, "max_depth", depth - 1)
     with pytest.raises(DocumentError, match="depth limit"):
         load_document("a.yaml", text)
+
+
+@pytest.mark.parametrize(
+    ("text", "repeated"),
+    [
+        # Two aliases of five characters each.
+        ("a: &a [ab, cde]\nb: [*a, *a]\n", 10),
+        # An alias of a node that holds aliases repeats what they do.
+        ("a: &a [abc]\nb: &b [*a, *a]\nc: [*b]\n", 12),
+        ("a: &a {key: 1}\nb: {<<: [*a, *a]}\n", 8),
+        ("&a key: [*a, *a]\n", 6),
+        ('a: &a "\\U0001F680 x"\nb: *a\n', 3),
+        ("a: [abc, def]\n", 0),
+    ],
+    ids=["list", "nested", "merged", "key", "escape", "no-alias"],
+)
+def test_an_alias_repeats_all_the_text_it_stands_for(monkeypatch, text: str, repeated: int) -> None:
+    """Two revisions that each set one string of 900,000 characters at 160,000 places took three
+    seconds to compare, and a minute and a half below 30 levels of `items`."""
+    monkeypatch.setattr(config, "MAX_YAML_REPEATED_CHARS", repeated)
+    load_document("a.yaml", text)
+    if repeated:
+        monkeypatch.setattr(config, "MAX_YAML_REPEATED_CHARS", repeated - 1)
+        with pytest.raises(DocumentError, match="repeated text"):
+            load_document("a.yaml", text)
+
+
+@pytest.mark.parametrize("loader", [load._DocumentLoader, config.BoundedSafeLoader])
+@pytest.mark.parametrize(
+    "mapping", ["{{{}}}", "!!set {{{}}}", "{{<<: {{{}}}}}"], ids=["mapping", "set", "merged"]
+)
+def test_a_key_that_is_a_number_or_a_date_is_its_text(mapping: str, loader) -> None:
+    """Python looks for a number in a mapping where its value alone says, so keys chosen to meet
+    took time that grows with the square of their number: 30,000 integers of one hash, in 865 KB,
+    took 4.5 seconds to read, and 87,380 of eight digits and different hashes, in 640 KB, took 7,
+    where as many others take 2. Where it looks for a string changes with each process."""
+    texts = {
+        "2305843009213693951": "2305843009213693951",
+        "-0x1fffffffffffffff": "-2305843009213693951",
+        "+1_000": "1000",
+        "0b101": "5",
+        "017": "15",
+        "1:30": "90",
+        "1.0": "1.0",
+        "6.0221e+23": "6.0221e+23",
+        ".inf": "inf",
+        "2026-11-01": "2026-11-01",
+        "2026-11-01T10:00:00Z": "2026-11-01 10:00:00+00:00",
+        "!!int '7'": "7",
+    }
+    keys = ", ".join(f"? {written} : 1" for written in texts)
+    read = loader(f"a: {mapping.format(keys)}\n").get_single_data()["a"]
+    assert list(read) == list(texts.values())
+
+
+def test_a_key_is_its_text_and_a_value_stays_a_number() -> None:
+    """The text of a key is the one that every key of a document is given, so an integer written
+    twice is one key still, in its first place."""
+    read = load_document("a.yaml", "{&a 16: 1, b: *a, 0x10: 2, c: [16, 1.0], '16': 3, *a : 4}\n")
+    assert list(read.items()) == [("16", 4), ("b", 16), ("c", [16, 1.0])]
+    assert load_document("a.yaml", "16\n") == 16
+    # Python compares these as one, so the last one's value was the first one's.
+    read = load_document("a.yaml", "{1: a, 1.0: b, true: c}\n")
+    assert read == {"1": "a", "1.0": "b", "True": "c"}
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["0x" + "f" * 4_000, "1" + ":1" * 200 + ".5", "!!int x", "!!float x", "2026-13-01"],
+    ids=["digits", "base-60-float", "int-tag", "float-tag", "date"],
+)
+def test_a_key_that_does_not_read_leaves_the_document_unread(key: str) -> None:
+    with pytest.raises(DocumentError, match="reads within its budgets"):
+        load_document("a.yaml", f"? {key}\n: 1\n")
 
 
 @pytest.mark.parametrize(

@@ -179,8 +179,12 @@ Documents are read apart from Python source, under ceilings of their own that co
 cannot raise: at most 200 changed YAML and JSON files, critical paths first, and 64 MiB of base and
 head text in all. Those past either are omitted as `document_limit`, which truncates the analysis.
 Parsing allows a document 200,000 nodes, a depth of 64, 100 YAML aliases, each counted as all the
-nodes it stands for, and integers of up to 4,300 digits, and the comparison of one document stops at
-500 changes, as `schema_delta_limit`.
+nodes it stands for, 16,000,000 characters that those aliases repeat, and integers of up to 4,300
+digits, and the comparison of one document stops at 500 changes, as `schema_delta_limit`.
+
+Reading and comparing all of them has 120 seconds of processor time. A document that is not read for
+it is omitted as `document_limit` too, with a warning, or is a schema that does not parse, above,
+when its text opens as one.
 
 `paths.include` narrows documents as it narrows Python: an include of `src/**/*.py` alone analyzes
 no schema and counts each as `path_filter`, so name the schemas too, as `api/openapi.yaml`. A
@@ -235,8 +239,10 @@ one that does not parse within its budgets is a finding of its own, counted as
 the file. A named file is compared as configuration even when it is also an API schema.
 
 Named files share the documents' ceilings, ahead of the YAML and JSON files read for API schemas:
-200 files and 64 MiB of base and head text in all, and 500 changes compared per file, past which
-one is counted as `config_delta_limit`. A finding's candidate tests are those whose body uses the
+200 files, 64 MiB of base and head text in all, the same limits on what parsing allows each one, and
+120 seconds of processor time. One that the time leaves unread is a finding, as one that does not
+parse is. At most 500 changes are compared per file, past which one is counted as
+`config_delta_limit`. A finding's candidate tests are those whose body uses the
 key's last name when that is several words, `max_retries` or `maxRetries`, ranked higher when they
 use every other name of its path too, and otherwise those that use every name of a path of
 several, `database` and `timeout`; a key of one word alone, `timeout`, names no test.

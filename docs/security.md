@@ -180,7 +180,16 @@ import.
   nesting is a schema left unread, never a hang. An alias counts as all the nodes it stands for, as
   deep as they go, while the document is composed, since PyYAML up to 6.0.3 then copies the pairs of
   a mapping at each merge key that names it, and a few hundred characters of `<<: [*base, *base]`
-  took gigabytes; a node that holds an alias of itself is refused. An ordered map, a list of pairs,
+  took gigabytes; a node that holds an alias of itself is refused. The text that aliases repeat is
+  counted there too, up to 16,000,000 characters: a long string takes no memory at each of its
+  places, and comparing two revisions of it takes time at each. A key that is a number or a date is
+  read as its text, since Python looks for one in a mapping where its value alone says, and keys
+  chosen to meet there took time that grows with the square of their number; where it looks for a
+  string is drawn anew in each process. All the documents of a change share a deadline besides, of
+  120 seconds of processor time, asked at each node that is composed and at each schema and each
+  value that is compared. One document's parse or copy is not interrupted, and takes seconds at
+  most; a document that the deadline stops, or that comes after it, is left unread and the analysis
+  says so. The configuration files a repository names come first. An ordered map, a list of pairs,
   and a set are read as lists, so redaction follows the names within them, and what JSON has no form
   for, such as binary data, is written as text once, however many places aliases give it. A document
   with an integer of more than 4,300 digits, or than the process sets as its limit, is left unread
@@ -235,6 +244,14 @@ import.
 
 Expected errors expose safe normalized counts or paths only. Raw source, prompts, provider responses,
 environment values, credentials, and absolute repository paths are not returned.
+
+Most names that an error, a warning, or a reason holds are the repository's: a key of its
+configuration, a path, a symbol. A terminal shows those messages, and the runner of a CI job reads
+them for commands, from standard error as well as from standard output. So each name is shown as
+text alone: a character that is not printable, such as a line break, a terminal's escape, or a
+bidirectional control, is written as its escape, the `[` of a command such as `##[error]` gets a
+backslash before it, and a name of more than 200 characters is cut.
+`tests/security/test_message_names.py` holds the adversarial regressions.
 
 ## Authorization on the command line
 
@@ -309,5 +326,7 @@ any baseline, so it cannot change what the brief claims. Each call is argument-l
 `shell=False`, the untrusted comment body goes through a file rather than the command line, and
 the repository and pull-request number are constrained to their documented shapes before they
 are interpolated into a `gh api` resource path, so neither can retarget the request at another
-endpoint. The analyzer itself still makes no network request and reads no pull-request API. See
-[github-action.md](github-action.md).
+endpoint. The envelope and the brief go to files, never to the step's log, where the runner would
+read a command out of what they quote; what the analyzer does print there, an error, names things of
+the repository as text alone. The analyzer itself still makes no network request and reads no
+pull-request API. See [github-action.md](github-action.md).
