@@ -84,6 +84,35 @@
   integer in the 80,831 YAML, JSON, and TOML documents that the histories of 45 repositories hold
   has 20 digits, and none of those documents reads otherwise. `docs/decisions.md` records why the
   file is left unread. No error code, evidence ID, or schema changes.
+- **Security:** an alias of a YAML document counts as all the nodes it stands for, as deep as they
+  go, toward the limits on what is read: 200,000 nodes and 64 levels for an API schema or a
+  configuration file, and 20,000 and 50 for the tool's own configuration. It counted as one node
+  while PyYAML read the document, and PyYAML up to 6.0.3 copies the pairs of a mapping at each merge
+  key that names it, so levels of `<<: [*base, *base]` multiplied with nothing to count them: 471
+  characters took 3 seconds and 203 MB, and 646 ran out of the 3 GB they were given in 20 seconds.
+  An ordered map (`!!omap`) and a list of pairs (`!!pairs`) were written as the text of Python's
+  tuples, with all that aliases repeat in them, 351 MB from 475 characters, and 100 KB of binary
+  data under aliases took 2.1 GB. A pull request could end a CI runner or the MCP server's process
+  this way, also through `.semantic-diff-weaver.yaml`. Each such document is now left unread, or is
+  a `configuration_error`, in less than a hundredth of a second, and so is one with a node that
+  holds an alias of itself; binary data, a date, and a key that is no string are written as text
+  once, however many places aliases give them. The two collections and a set (`!!set`) are read as
+  lists, so a secret that one gives its name is redacted, where the text showed
+  `('password', 'hunter2')`, and the patterns of a set in the tool's own configuration are checked
+  as those of a list are. Of 126,064 real documents, 320 with an alias and 100 of them with a merge
+  key, none reads otherwise for this. `docs/decisions.md` records the ways weighed and the counts.
+  No error code, evidence ID, or schema changes.
+- **Security:** half of a surrogate pair, which JSON and YAML can hold as an escape and UTF-8 does
+  not write, is shown as that escape, as in `sale\ud83d`. A text cut in the middle of an emoji
+  leaves one, and in a path, a parameter's name, a default, an `enum`, or a property's name of an
+  API schema it ended the analysis with a `configuration_error` that blamed the tool's arguments. In
+  a configuration file it ended the command in a traceback. Neither left a report on the rest of the
+  change. Two halves side by side are now the character they stand for in YAML as in JSON: PyYAML
+  leaves them apart, so an emoji written as its escapes, as 177 of 1,303 public YAML files found by
+  a search have one, did the same. An escape past the last character, such as `"\UFFFFFFFF"` in
+  YAML, ended the analysis with an `internal_error`, and now leaves its document unread.
+  `docs/decisions.md` records why a half is shown and what that gives up. No error code, evidence
+  ID, or schema changes.
 - **Security:** what a name in camel case is given is redacted where its last word is sensitive, as
   in `dbPassword`, `adminPassword`, `refreshToken`, `DBPassword`, and `githubAPIToken`. A sensitive
   word was told only at the start of a name or after a `_` or a `-`, so `dbPassword = '…'`,
@@ -103,6 +132,10 @@
   instructions on the lines of real code, withholding in its files 21.8% fewer, and a whole analysis
   from 0.1% fewer to 0.4% more. `docs/decisions.md` records the counts and what stays shown. No
   error code, evidence ID, or schema changes.
+- **Fix:** `critical_paths: 1` or `mapping: 1` in the tool's own configuration is a
+  `configuration_error` that names the section, where it was an `internal_error`. The MCP server
+  answers a message nested too deep to read, as 100,000 lists within one another are, as one that is
+  not valid JSON, and goes on; before, it stopped.
 - **Performance:** an analysis lists the files of its head revision once. Test selection, the test
   index, the call graph, and the README lookup each listed them with a Git process of their own, so
   most analyses started three more than they needed, each of which costs tens of milliseconds on

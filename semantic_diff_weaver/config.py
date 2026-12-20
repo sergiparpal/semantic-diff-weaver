@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from copy import deepcopy
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, ClassVar
@@ -20,6 +21,25 @@ MAX_YAML_DEPTH = 50
 MAX_YAML_ALIASES = 100
 # An integer of 4,300 decimal digits, the most Python writes, takes 14,287 characters in binary.
 MAX_YAML_INTEGER_CHARS = 20_000
+# What reading untrusted YAML raises: PyYAML's own errors, those of running out of room, and
+# whatever error a conversion does, of a scalar that is not what its tag says, as in `!!bool maybe`,
+# of a date of no calendar, and of an escape past the last character, as `"\UFFFFFFFF"`.
+YAML_ERRORS = (
+    ArithmeticError,
+    AttributeError,
+    LookupError,
+    MemoryError,
+    RecursionError,
+    ValueError,
+    yaml.YAMLError,
+)
+
+
+def _set_members(loader: yaml.SafeLoader, node: yaml.nodes.MappingNode) -> Iterator[list[Any]]:
+    """A set as the list of its members, which it is written with as the keys of a mapping."""
+    members: list[Any] = []
+    yield members
+    members.extend(loader.construct_mapping(node))
 
 
 class BoundedSafeLoader(yaml.SafeLoader):
@@ -29,6 +49,11 @@ class BoundedSafeLoader(yaml.SafeLoader):
     which parsed every configuration file twice. Composing is the single point every node
     passes through, so counting here bounds the same untrusted input in one pass.
 
+    An alias counts as all the nodes it stands for, as deep as they go, since whatever walks the
+    document walks them again there. PyYAML up to 6.0.3 does so itself, before it gives anyone the
+    document: it copies the pairs of a mapping at each merge key that names it, so a few levels of
+    `<<: [*base, *base]` made a few hundred characters take gigabytes.
+
     A subclass reading other untrusted YAML sets its own budgets, the noun its messages name,
     and the error a spent budget raises; these are the configuration's.
     """
@@ -37,43 +62,69 @@ class BoundedSafeLoader(yaml.SafeLoader):
     max_depth: ClassVar[int] = MAX_YAML_DEPTH
     max_aliases: ClassVar[int] = MAX_YAML_ALIASES
     noun: ClassVar[str] = "YAML configuration"
+    # An ordered map and a list of pairs are read as the list of mappings they are written as, and a
+    # set as the list of its members. PyYAML makes tuples and a Python set of them, which are no
+    # plain data: a document's reader can only write them as text, where no name is one that
+    # redaction reads, and the configuration's takes a set for a list, whose patterns it checks only
+    # where they are one.
+    yaml_constructors: ClassVar[dict[str | None, Any]] = {
+        **yaml.SafeLoader.yaml_constructors,
+        "tag:yaml.org,2002:omap": yaml.SafeLoader.construct_yaml_seq,
+        "tag:yaml.org,2002:pairs": yaml.SafeLoader.construct_yaml_seq,
+        "tag:yaml.org,2002:set": _set_members,
+    }
 
     def __init__(self, stream: str) -> None:
         super().__init__(stream)
         self._depth = 0
+        self._deepest = 0
         self._nodes = 0
         self._aliases = 0
+        # How many nodes each node with an anchor holds, itself included, and how many levels.
+        self._anchored: dict[yaml.nodes.Node, tuple[int, int]] = {}
 
     def budget_error(self, message: str) -> Exception:
         return _configuration_error(message)
 
-    def compose_node(self, parent: yaml.nodes.Node | None, index: object) -> yaml.nodes.Node:
-        self._nodes += 1
+    def _count(self, nodes: int, levels: int) -> None:
+        self._nodes += nodes
         if self._nodes > self.max_nodes:
             raise self.budget_error(f"The {self.noun} exceeds its event limit.")
-        if self.check_event(yaml.AliasEvent):
-            self._aliases += 1
-            if self._aliases > self.max_aliases:
-                raise self.budget_error(f"The {self.noun} exceeds its alias limit.")
-        self._depth += 1
-        if self._depth > self.max_depth:
+        self._deepest = max(self._deepest, self._depth + levels)
+        if self._deepest > self.max_depth:
             raise self.budget_error(f"The {self.noun} exceeds its depth limit.")
+
+    def compose_node(self, parent: yaml.nodes.Node | None, index: object) -> yaml.nodes.Node:
+        event = self.peek_event()
+        if isinstance(event, yaml.AliasEvent):
+            return self._compose_alias(parent, index)
+        nodes, deepest = self._nodes, self._deepest
+        self._count(1, 1)
+        self._depth += 1
+        self._deepest = self._depth
         try:
             node = super().compose_node(parent, index)
         finally:
             self._depth -= 1
+        if event.anchor is not None:
+            self._anchored[node] = self._nodes - nodes, self._deepest - self._depth
+        self._deepest = max(self._deepest, deepest)
         # An integer in base 60, as `1:30:45`, takes time quadratic in its length to read.
         if node.tag == "tag:yaml.org,2002:int" and len(node.value) > MAX_YAML_INTEGER_CHARS:
             raise self.budget_error(f"The {self.noun} exceeds its integer length limit.")
         return node
 
-    def construct_document(self, node: yaml.nodes.Node) -> Any:
-        """The document's data. A scalar that is not what its tag says, as in `!!bool maybe`, or a
-        date of no calendar, raises whatever error its conversion does; here it is a YAML error."""
-        try:
-            return super().construct_document(node)
-        except (ArithmeticError, AttributeError, LookupError, ValueError) as exc:
-            raise yaml.YAMLError("A scalar does not read as its tag says.") from exc
+    def _compose_alias(self, parent: yaml.nodes.Node | None, index: object) -> yaml.nodes.Node:
+        self._aliases += 1
+        if self._aliases > self.max_aliases:
+            raise self.budget_error(f"The {self.noun} exceeds its alias limit.")
+        node = super().compose_node(parent, index)
+        held = self._anchored.get(node)
+        if held is None:
+            # The alias is within the node it names, which then has no end.
+            raise self.budget_error(f"The {self.noun} holds a node within itself.")
+        self._count(*held)
+        return node
 
 
 def _configuration_error(message: str) -> WeaverError:
@@ -101,6 +152,11 @@ def _validate_relative_pattern(value: str, label: str) -> str:
     return normalized
 
 
+def _items(value: Any) -> list[Any]:
+    """A section's items where it is a list. What is no list is left for the model to refuse."""
+    return value if isinstance(value, list) else []
+
+
 def _validate_config_paths(data: dict[str, Any]) -> None:
     paths = data.get("paths", {})
     if isinstance(paths, dict):
@@ -117,10 +173,10 @@ def _validate_config_paths(data: dict[str, Any]) -> None:
         selection["ignore"] = [
             _validate_relative_pattern(value, "selection.ignore") for value in selection["ignore"]
         ]
-    for item in data.get("critical_paths", []) or []:
+    for item in _items(data.get("critical_paths")):
         if isinstance(item, dict) and "pattern" in item:
             item["pattern"] = _validate_relative_pattern(item["pattern"], "critical_paths.pattern")
-    for item in data.get("mapping", []) or []:
+    for item in _items(data.get("mapping")):
         if not isinstance(item, dict):
             continue
         if "source" in item:
@@ -145,12 +201,12 @@ def _read_yaml(path: Path, *, containment_root: Path | None = None) -> dict[str,
         raise _configuration_error("The configuration file exceeds the 262144-byte limit.")
     try:
         content = resolved.read_text(encoding="utf-8")
-        # Bounded subclass of SafeLoader: it adds budget enforcement and no constructors,
-        # so it cannot instantiate arbitrary objects.
+        # Bounded subclass of SafeLoader: it adds budget enforcement and no constructor beyond
+        # the safe ones, so it cannot instantiate arbitrary objects.
         loaded = yaml.load(content, Loader=BoundedSafeLoader)  # noqa: S506
     except WeaverError:
         raise
-    except (MemoryError, OSError, RecursionError, UnicodeError, yaml.YAMLError) as exc:
+    except (OSError, *YAML_ERRORS) as exc:
         raise _configuration_error("The configuration file is not valid safe UTF-8 YAML.") from exc
     if loaded is None:
         return {}

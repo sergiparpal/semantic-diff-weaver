@@ -129,6 +129,40 @@ def test_yaml_depth_and_alias_budgets_fail_closed(tmp_path: Path) -> None:
         _read_yaml(aliases)
 
 
+def _levels(count: int, above: str) -> str:
+    """A mapping under an anchor and `count` levels above it, each ten aliases of the one below."""
+    levels = [
+        f"l{at}: &l{at} " + above.format(", ".join([f"*l{at - 1}"] * 10))
+        for at in range(1, count + 1)
+    ]
+    return "\n".join(["l0: &l0 {k: 1}", *levels]) + "\n"
+
+
+@pytest.mark.parametrize(
+    ("content", "budget"),
+    [
+        (_levels(5, "[{}]"), "event limit"),
+        (_levels(5, "{{<<: [{}]}}"), "event limit"),
+        (
+            "a: &a " + "[" * 30 + "]" * 30 + "\nb: " + "[" * 30 + "*a" + "]" * 30 + "\n",
+            "depth limit",
+        ),
+        ("a: &a [*a]\n", "within itself"),
+        ("a: &a {" + ", ".join(["<<: *a"] * 16) + ", k: 1}\n", "within itself"),
+    ],
+    ids=["lists", "merge-keys", "depth", "itself", "merged-into-itself"],
+)
+def test_a_yaml_alias_counts_as_all_it_stands_for(
+    tmp_path: Path, content: str, budget: str
+) -> None:
+    """It counted as one node, whatever it stands for, so nine levels of eleven merge keys, in a
+    file of 646 characters, had taken 1.8 GB and 20 seconds when they ran out of memory."""
+    profile = tmp_path / "profile.yaml"
+    profile.write_text(content, encoding="utf-8")
+    with pytest.raises(WeaverError, match=budget):
+        _read_yaml(profile)
+
+
 @pytest.mark.parametrize(
     "value",
     [
@@ -139,11 +173,21 @@ def test_yaml_depth_and_alias_budgets_fail_closed(tmp_path: Path) -> None:
         "!!int ''",
         "!!timestamp noon",
         "2026-13-01",
+        '"\\UFFFFFFFF"',
     ],
-    ids=["digits", "base-60-float", "base-60", "bool-tag", "int-tag", "timestamp-tag", "date"],
+    ids=[
+        "digits",
+        "base-60-float",
+        "base-60",
+        "bool-tag",
+        "int-tag",
+        "timestamp-tag",
+        "date",
+        "escape",
+    ],
 )
 def test_a_value_that_does_not_read_is_a_configuration_error(tmp_path: Path, value: str) -> None:
-    """PyYAML raises whatever error the conversion of a value does."""
+    """PyYAML raises whatever error the conversion of a value, or of an escape, does."""
     profile = tmp_path / "profile.yaml"
     profile.write_text(f"version: {value}\n", encoding="utf-8")
     with pytest.raises(WeaverError) as caught:
@@ -218,6 +262,32 @@ def test_malformed_path_sections_are_left_for_strict_model_validation() -> None:
     _validate_config_paths(data)
     assert data["paths"] == "invalid"
     assert data["selection"] == {"ignore": "invalid"}
+
+
+@pytest.mark.parametrize("section", ["critical_paths", "mapping"])
+@pytest.mark.parametrize("value", ["1", "true", "2026-11-01"])
+def test_a_section_that_is_no_list_is_a_configuration_error(
+    tmp_path: Path, section: str, value: str
+) -> None:
+    """The check of its patterns took it for a list, and the user was told of an internal error."""
+    (tmp_path / ".semantic-diff-weaver.yaml").write_text(f"{section}: {value}\n", encoding="utf-8")
+    with pytest.raises(WeaverError) as caught:
+        load_config(tmp_path)
+    assert caught.value.code is ErrorCode.CONFIGURATION_ERROR
+    assert caught.value.safe_message == f"Invalid configuration value at {section}."
+
+
+def test_patterns_in_a_yaml_set_are_checked_as_those_in_a_list(tmp_path: Path) -> None:
+    """PyYAML makes a Python set of `!!set`, which the model takes for a list of patterns and the
+    check that each stays in the repository does not."""
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("paths: {include: !!set {src/**, 'lib\\**'}}\n", encoding="utf-8")
+    config, _ = load_config(tmp_path, request(tmp_path, risk_profile=str(profile)))
+    assert config.paths.include == ["src/**", "lib/**"]
+    profile.write_text("paths: {include: !!set {src/**, '../outside/*.py'}}\n", encoding="utf-8")
+    with pytest.raises(WeaverError) as caught:
+        load_config(tmp_path, request(tmp_path, risk_profile=str(profile)))
+    assert caught.value.code is ErrorCode.CONFIGURATION_ERROR
 
 
 def test_empty_pattern_and_single_hermes_config_are_covered(tmp_path: Path) -> None:

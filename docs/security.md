@@ -175,13 +175,20 @@ import.
   schema and to compare it: as strict UTF-8 under `max_file_bytes`, at most 200 files and 64 MiB
   of base and head text in all, JSON with the standard library and YAML with a budgeted
   `SafeLoader` subclass that constructs nothing but plain data, so a `!!python` tag is a parse
-  failure, and so is a scalar that does not read as its tag says, as in `!!bool maybe`. The result
-  is copied under a budget of 200,000 nodes, a depth of 64, and 100 aliases, so an alias bomb or
-  deep nesting is a schema left unread, never a hang. One with an integer of more than 4,300 digits,
-  or than the process sets as its limit, is left unread too: Python reads such an integer in
-  hexadecimal, octal, or binary, as YAML and TOML may write it, and raises an error if asked to
-  write it in decimal. A YAML integer of more than 20,000 characters is refused before it is read:
-  in base 60, as `1:30:45`, one takes time quadratic in its length. A symbolic link is never
+  failure, and so is a scalar that does not read as its tag says, as in `!!bool maybe`. A document
+  is read under a budget of 200,000 nodes, a depth of 64, and 100 aliases, so an alias bomb or deep
+  nesting is a schema left unread, never a hang. An alias counts as all the nodes it stands for, as
+  deep as they go, while the document is composed, since PyYAML up to 6.0.3 then copies the pairs of
+  a mapping at each merge key that names it, and a few hundred characters of `<<: [*base, *base]`
+  took gigabytes; a node that holds an alias of itself is refused. An ordered map, a list of pairs,
+  and a set are read as lists, so redaction follows the names within them, and what JSON has no form
+  for, such as binary data, is written as text once, however many places aliases give it. A document
+  with an integer of more than 4,300 digits, or than the process sets as its limit, is left unread
+  too: Python reads such an integer in hexadecimal, octal, or binary, as YAML and TOML may write it,
+  and raises an error if asked to write it in decimal. A YAML integer of more than 20,000 characters
+  is refused before it is read: in base 60, as `1:30:45`, one takes time quadratic in its length.
+  Half of a surrogate pair, which JSON and YAML can hold as an escape and UTF-8 does not write, is
+  read as the text of that escape, so every string can be written. A symbolic link is never
   read. Nothing a document names is followed: `$ref` is compared as text, and no URL, file, or
   server in it is fetched or opened. What a delta shows is redacted, without what the document gives
   a sensitive name, and cut to 300 characters, and its symbol, a key of the document, to 200; the
@@ -277,10 +284,11 @@ default root, so the project must be listed too. A model that receives it can te
 what to do instead of trying another path or reading the source to find out.
 
 Stdout carries the protocol and nothing else: while serving, `sys.stdout` points at stderr. Each
-message is bounded to 1 MiB and an oversized line is discarded without being buffered whole. An
-unexpected exception becomes a generic JSON-RPC internal error that never echoes its text, and an
-analysis failure is returned as a tool result carrying the stable error payload. A successful default
-result is the brief as plain Markdown rather than a JSON string, so the renderer's escaping is what
+message is bounded to 1 MiB and an oversized line is discarded without being buffered whole. One
+nested too deep to read is answered as one that is not JSON, and the server goes on. An unexpected
+exception becomes a generic JSON-RPC internal error that never echoes its text, and an analysis
+failure is returned as a tool result carrying the stable error payload. A successful default result
+is the brief as plain Markdown rather than a JSON string, so the renderer's escaping is what
 keeps repository content from posing as the server's own structure: names are escaped, expression
 evidence stays on prefixed lines inside a fence it cannot close, and the closing comment carries only
 the pattern-validated analysis ID. `tests/security/test_mcp_brief.py` plants a forged footer and

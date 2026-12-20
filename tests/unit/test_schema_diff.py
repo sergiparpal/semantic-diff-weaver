@@ -11,7 +11,7 @@ import pytest
 from semantic_diff_weaver.ast_diff import StructuralDelta
 from semantic_diff_weaver.evidence_scenarios import quote
 from semantic_diff_weaver.models import BehaviorCategory, RulesConfig
-from semantic_diff_weaver.schema_diff import analyze_schemas, compare
+from semantic_diff_weaver.schema_diff import analyze_schemas, compare, load
 from semantic_diff_weaver.schema_diff.compare import (
     MAX_SCHEMA_DEPTH,
     compare_documents,
@@ -89,6 +89,82 @@ def test_yaml_and_json_load_as_plain_data_with_string_keys() -> None:
 def test_a_document_that_does_not_read_within_its_budgets_is_an_error(text: str) -> None:
     with pytest.raises(DocumentError):
         load_document("a.yaml", text)
+
+
+@pytest.mark.parametrize(
+    ("text", "nodes", "depth"),
+    [
+        # The root, its two keys, a list of three nodes, and another that holds it twice.
+        ("a: &a [1, 2]\nb: [*a, *a]\n", 13, 4),
+        # An alias of a node that holds aliases stands for what they do.
+        ("a: &a [1]\nb: &b [*a, *a]\nc: [*b]\n", 17, 5),
+        ("a: &a {k: 1}\nb: {<<: [*a, *a]}\n", 15, 5),
+        ("a: &a 1\nb: !!pairs [k: *a]\n", 8, 4),
+        ("&a k: [*a, *a]\n", 5, 3),
+    ],
+    ids=["list", "nested", "merged", "pairs", "key"],
+)
+def test_an_alias_counts_as_all_the_nodes_it_stands_for(
+    monkeypatch, text: str, nodes: int, depth: int
+) -> None:
+    """PyYAML up to 6.0.3 walks them again itself, at each alias that a merge key names."""
+    loader = load._DocumentLoader
+    monkeypatch.setattr(loader, "max_nodes", nodes)
+    monkeypatch.setattr(loader, "max_depth", depth)
+    load_document("a.yaml", text)
+    monkeypatch.setattr(loader, "max_nodes", nodes - 1)
+    with pytest.raises(DocumentError, match="event limit"):
+        load_document("a.yaml", text)
+    monkeypatch.setattr(loader, "max_nodes", nodes)
+    monkeypatch.setattr(loader, "max_depth", depth - 1)
+    with pytest.raises(DocumentError, match="depth limit"):
+        load_document("a.yaml", text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["&a [*a]\n", "a: &a {b: [*a]}\n", "a: &a {<<: *a}\n", "a: &a !!pairs [k: *a]\n"],
+    ids=["list", "mapping", "merged", "pairs"],
+)
+def test_a_yaml_node_within_itself_has_no_end_to_read(text: str) -> None:
+    with pytest.raises(DocumentError, match="within itself"):
+        load_document("a.yaml", text)
+
+
+def test_a_tagged_yaml_collection_reads_as_a_list() -> None:
+    """PyYAML makes tuples and a Python set of them, whose text was compared instead: a set's in an
+    order that changes with each process."""
+    written = "a: !!omap [x: 1, y: 2]\nb: !!pairs [x: 1, x: 2]\nc: !!set {y, x, 2026-11-01}\n"
+    assert load_document("a.yaml", written) == {
+        "a": [{"x": 1}, {"y": 2}],
+        "b": [{"x": 1}, {"x": 2}],
+        "c": ["y", "x", "2026-11-01"],
+    }
+
+
+@pytest.mark.parametrize("path", ["a.json", "a.yaml"])
+def test_a_surrogate_pair_is_its_character_and_a_half_alone_its_escape(path: str) -> None:
+    """JSON's decoder joins a pair and PyYAML does not. Both read a half alone, which UTF-8 does
+    not write."""
+    high, low, rocket = chr(0xD83D), chr(0xDE80), chr(0x1F680)
+    shown_high, shown_low = chr(92) + "ud83d", chr(92) + "ude80"
+    strings = {
+        rocket: rocket,
+        f"a {high}": f"a {shown_high}",
+        f"{low} b": f"{shown_low} b",
+        f"{low}{high}": f"{shown_low}{shown_high}",
+        f"{high}{rocket}{low}": f"{shown_high}{rocket}{shown_low}",
+        f"{chr(0xE9)} {shown_high}": f"{chr(0xE9)} {shown_high}",
+        chr(0xFEFF) + high: chr(0xFEFF) + shown_high,
+    }
+    # `json.dumps` writes each half as its escape, and so each pair as two.
+    read = load_document(path, json.dumps({text: [text] for text in strings}))
+    assert read == {shown: [shown] for shown in strings.values()}
+
+
+def test_the_long_escape_of_half_a_surrogate_pair_is_found() -> None:
+    long, short = (chr(92) + escape for escape in ("U0000DE80", "ude80"))
+    assert load_document("a.yaml", f'a: "{long}"\n') == {"a": short}
 
 
 def test_a_json_document_is_bounded_in_depth_and_nodes() -> None:

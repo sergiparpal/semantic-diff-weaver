@@ -716,6 +716,118 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A YAML alias counts as all the nodes it stands for (2026-12-20)
+
+An alias is written as one node and stands for all that the node it names holds.
+`BoundedSafeLoader`, which documents share with the tool's own configuration, counted it as one, and
+`load.py` counted the rest later, as it copied what had been read. By then PyYAML had written out
+part of it. Up to 6.0.3, it copies the pairs of a mapping at each merge key that names it, as
+`<<: *base` does, so levels of `<<: [*base, *base]` multiply, and as every copy holds the same key,
+the mapping that comes out is small and no budget sees what it took. And it makes tuples of an
+ordered map (`!!omap`) and of a list of pairs (`!!pairs`), which are no plain data, so the copy
+wrote each as its text, with all that aliases repeat in it. Each document below was read with PyYAML
+6.0.3, in a process of its own that could take 3 GB; the memory is the most it held, 33 to 39 MB of
+it before the document is read.
+
+| Document | Characters | Before | Now |
+| --- | --- | --- | --- |
+| Seven levels of ten merge keys | 471 | 3.0 s, 203 MB | refused, 34 MB |
+| Nine levels of eleven merge keys | 646 | out of memory after 20 s | refused, 34 MB |
+| The same, as the tool's own configuration | 646 | out of memory after 20 s | refused, 39 MB |
+| A mapping that merges itself 40 times | 333 | out of memory after 20 s | refused, 39 MB |
+| Eight levels of nine aliases in a list of pairs | 475 | 351 MB of text, 3.5 s, 1.0 GB | refused, 33 MB |
+| 100 KB of binary data that aliases repeat 6,561 times | 100,234 | 2.5 s, 2.1 GB | read, 39 MB |
+
+- **The loader counts it (chosen).** As it composes a document, before PyYAML copies anything, it
+  keeps how many nodes each node with an anchor holds, and how many levels, and adds both at each
+  alias of it. All that PyYAML and the code after it walk is then within the budgets: 200,000 nodes
+  and 64 levels for a document, and 20,000 and 50 for the configuration. Each document refused above
+  takes less than a hundredth of a second. The limit of 100 aliases stays.
+- **A node that holds an alias of itself is refused.** It has no end, so no count of it is right,
+  and PyYAML doubles a mapping's pairs at each merge key that names the mapping it is in. A document
+  with one was unread already, as one nested too deep, unless a merge key or the text of a tuple hid
+  it.
+- **Counting what PyYAML copies was rejected.** It would take a version of our own of a private step
+  of PyYAML's, `flatten_mapping`, and each other way to write out what aliases repeat, as the text
+  of those tuples was, would need a count too.
+- **Requiring PyYAML 6.0.4 was rejected.** That release and the next copy each pair once, so there
+  the first four documents of the table cost nothing. The other two cost what they did, and under
+  Hermes 1.0.7 the plugin reads with Hermes's own PyYAML, which its lock resolves to 6.0.3. The
+  count holds with every release the package admits, 6.0.2 to 6.0.5 today.
+- **Refusing merge keys was rejected.** Of the 320 real documents below that read with an alias, 100
+  have one.
+- **An ordered map, a list of pairs, and a set are read as lists**, the first two of the mappings
+  they are written as, and the third of its members. Redaction reads no name in the text of a tuple,
+  so `database: !!omap [password: hunter2]` was shown as `('password', 'hunter2')`, and the text of
+  a set came in an order that changed with each run. In the tool's own configuration a set passed
+  for a list of patterns, while the check that each pattern stays in the repository reads a list
+  alone, so `../outside` went through; it is now refused there too. Reading a set as the mapping it
+  is written as was tried first, and rejected: its members would be names of settings, which are
+  shown as they are, and one such as `password=hunter2` would be too.
+- **What JSON has no form for is written as text once.** Binary data, a date, and a key that is no
+  string are compared by their text, which the copy made again at each of their places.
+- **Real documents read as they did.** The histories of 45 repositories and the last commit of 35
+  more hold 126,064 distinct YAML, JSON, and TOML documents of up to 1 MB. 320 read with an alias,
+  100 of them with a merge key; 3 hold binary data, and none an ordered map, a list of pairs, or a
+  set. The one that its aliases make largest counts 11,938 nodes, 6 percent of the budget. None
+  reads otherwise for this change, and the 2 that hold a node within itself were unread before, as
+  too deep.
+- **What holds it.** On 83,000 random documents, the loader's counts were compared with those of the
+  same document with each alias written out, and what it reads, the three collections above aside,
+  with what it read before. `tests/unit/test_schema_diff.py` has small documents counted by hand,
+  and `tests/unit/test_config.py`, `tests/security/test_schema_inputs.py`, and
+  `tests/security/test_config_inputs.py` read the hostile ones.
+- **What it costs.** Together with the change of the entry below, and on nine real files, reading a
+  YAML one takes up to 1.9 percent more instructions, a TOML one up to 2.5, and a JSON one, the
+  quickest to read, up to 49: 4.4 million for a file of 862 KB, nearly all to search it for the
+  escape of a half, which takes about a millisecond.
+- **What is left.** Python reads a mapping whose keys are integers with the same hash in time that
+  grows with the square of their number: 30,000 of them, a document of 865 KB, take 4.5 seconds,
+  where as many others take 1.
+
+## Half of a surrogate pair is shown as its escape (2026-12-20)
+
+JSON and a double-quoted string of YAML can write a character past `U+FFFF` as two escapes, the
+halves of a surrogate pair: `"\ud83d\ude80"` is a rocket. Python also reads a half alone, as a text
+cut in the middle of an emoji leaves it, and UTF-8 does not write one. So an API schema with a half
+in a path, a parameter's name, a default, an `enum`, or a property's name ended the analysis with a
+`configuration_error` that blamed the tool's arguments, and a configuration file with one in a key
+or a value ended the command in a traceback, with no report on the rest of the change. PyYAML does
+not join the two halves of a pair, as JSON's decoder does, so a whole rocket did the same in a YAML
+document.
+
+- **How many there are.** Of the files that GitHub's code search lists for `ud83d`, 2,209 could be
+  fetched: 1,303 in YAML, and 906 in JSON that name OpenAPI or Swagger. Of those in YAML, 194, in
+  114 repositories, hold halves as PyYAML reads them: in 177 each stands beside its other, as in a
+  title, an example, or a pattern of 4 API schemas, and in 17 one is alone. 3 of those in JSON hold
+  one alone. So do 7 of the 126,064 documents that the entry above counts, the test data of two
+  projects.
+- **The escape is shown (chosen).** The copy that `load.py` makes of a document joins the two halves
+  of a pair into their character, and writes a half alone as its escape, `\ud83d`. Every string
+  after the copy is then one that UTF-8 writes, so nothing that redacts, validates, or prints one
+  has to know of halves. The rest of the document is compared, and the reader sees what the file
+  holds.
+- **Leaving the document unread was rejected.** So it is with an integer that Python does not write,
+  which no real document holds. Real ones hold pairs and halves, and one cut emoji in an example
+  would hide every other change of its schema.
+- **The replacement character, `U+FFFD`, was rejected.** Two different halves would read alike, and
+  the reader could not find in the file what the report shows.
+- **Escaping a half where each string is written was rejected.** A half would still reach the
+  models, which refuse it, and each new place that writes a string would need the case.
+- **What it gives up.** A string that holds the escape's own text, `"\\ud83d"`, reads as the half
+  does, so a change from one to the other is not seen. A value is shown as its JSON, which doubles
+  the backslash, `"sale\\ud83d"`, and a name is not.
+- **An escape past the last character**, such as `"\UFFFFFFFF"` in YAML, raised an error that
+  nothing caught, so the analysis ended in an `internal_error`. It now leaves its document unread,
+  as one that does not parse, and is a `configuration_error` in the tool's own configuration.
+- **What holds it.** 38 values, hostile or odd, 7 of them with halves and one with that escape, were
+  each put at 40 places of a schema, and the document compared with a plain one both ways and with
+  itself changed elsewhere, as a schema and as a configuration file. 240 of those 9,120 comparisons
+  raised an error, and 38 whole analyses, each of 40 such documents, all ended in one; none does
+  now. `tests/security/test_schema_inputs.py` and `tests/security/test_config_inputs.py` analyze a
+  commit with a half at each place that ended in an error, and `tests/unit/test_schema_diff.py`
+  reads pairs and halves in both formats.
+
 ## An integer that Python does not write leaves its document unread (2026-12-19)
 
 Python turns an integer into decimal text, or reads one from it, only up to 4,300 digits, since
@@ -738,9 +850,10 @@ key of a mapping, it already left the document unread.
 - **What else ended the analysis there.** PyYAML raises whatever error the conversion of a scalar
   does: `KeyError` for `!!bool maybe`, `IndexError` for `!!int ''`, `AttributeError` for
   `!!timestamp noon`, and `OverflowError` for a number in base 60 of more than 174 places and a
-  fraction. The loader that documents share with the tool's own configuration, `BoundedSafeLoader`,
-  makes each a YAML error. In that configuration they were an `internal_error`, as a date of month
-  13 and an integer of 5,000 decimal digits were, and all are now a `configuration_error`.
+  fraction. Both readers of YAML, that of documents and that of the tool's own configuration, now
+  take each as they take a YAML error. In that configuration they were an `internal_error`, as a
+  date of month 13 and an integer of 5,000 decimal digits were, and all are now a
+  `configuration_error`.
 - **Base 60.** YAML 1.1 reads `1:30:45` as 5,445, and PyYAML multiplies and adds an ever longer
   integer for each place: 2.2 seconds of processor time for one of 200 KB, 8.6 for 400 KB, and 76
   for 1 MB, the most `rules.max_file_bytes` allows by default. The loader refuses an integer of more
@@ -763,9 +876,10 @@ key of a mapping, it already left the document unread.
 - **What it costs.** Of nine real files, reading a YAML one takes up to 0.2 percent more
   instructions, a TOML one up to 2.2, and a JSON one, the quickest to read, up to 11.2: 0.9 million
   for a file of 34 KB, a fraction of a millisecond.
-- **What is left.** Two more ways a document can end an analysis are cases of their own: aliases
-  that PyYAML multiplies itself, in merge keys and in pairs, before the node budget counts what they
-  make, and a string with half of a surrogate pair, which UTF-8 does not write.
+- **What was left.** Two more ways a document could end an analysis were cases of their own, which
+  the two entries above close: aliases that PyYAML multiplies itself, in merge keys and in pairs,
+  before the node budget counts what they make, and a string with half of a surrogate pair, which
+  UTF-8 does not write.
 
 ## A string of a document is read by itself for secrets too (2026-12-19)
 

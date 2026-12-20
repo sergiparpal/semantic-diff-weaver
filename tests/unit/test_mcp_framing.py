@@ -49,7 +49,11 @@ def test_blank_lines_are_skipped() -> None:
     assert [item["id"] for item in _serve(b"\n  \n" + _ping(4))] == [4]
 
 
-@pytest.mark.parametrize("line", [b"{not json\n", b"\xff\xfe\n"])
+@pytest.mark.parametrize(
+    "line",
+    [b"{not json\n", b"\xff\xfe\n", b"[" * 500_000 + b"]" * 500_000 + b"\n"],
+    ids=["syntax", "encoding", "nesting"],
+)
 def test_an_undecodable_line_is_a_parse_error_and_serving_continues(line: bytes) -> None:
     responses = _serve(line + _ping(5))
     assert responses[0] == {

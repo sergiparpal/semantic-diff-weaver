@@ -65,10 +65,11 @@ that is not listed at all: listing a path at zero asserts it is not critical, wh
 statement than silence. Use it to deprioritize generated or legacy trees, and simply omit paths you
 have no opinion about. Mapping entries use `{source, tests}` and influence only static candidate
 ranking. YAML is size-bounded and loaded with a `SafeLoader` subclass that enforces node, depth,
-alias, and integer-length budgets in a single composing pass. Unknown sections, custom tags, values
-that do not read as their tag says, unsupported versions, a scalar where a section is expected
-(`language: python` rather than a `language:` mapping with `primary: python`), invalid ranges,
-duplicate mapping sources, absolute patterns, drive paths, NULs, and parent traversal are rejected
+alias, and integer-length budgets in a single composing pass, where an alias counts as all the nodes
+it stands for. Unknown sections, custom tags, values that do not read as their tag says, unsupported
+versions, a scalar where a section or a list is expected (`language: python` rather than a
+`language:` mapping with `primary: python`), invalid ranges, duplicate mapping sources, absolute
+patterns, drive paths, NULs, and parent traversal are rejected
 as `configuration_error`; an unsupported `language.primary` is rejected as `unsupported_language`.
 Repository-local configuration and every file it resolves through must remain inside the repository
 after symlink resolution; an explicitly named external `risk_profile` is the only exception to
@@ -177,8 +178,9 @@ counted as `parse_incomplete_documents`, and the analysis is truncated.
 Documents are read apart from Python source, under ceilings of their own that configuration
 cannot raise: at most 200 changed YAML and JSON files, critical paths first, and 64 MiB of base and
 head text in all. Those past either are omitted as `document_limit`, which truncates the analysis.
-Parsing allows a document 200,000 nodes, a depth of 64, 100 YAML aliases, and integers of up to
-4,300 digits, and the comparison of one document stops at 500 changes, as `schema_delta_limit`.
+Parsing allows a document 200,000 nodes, a depth of 64, 100 YAML aliases, each counted as all the
+nodes it stands for, and integers of up to 4,300 digits, and the comparison of one document stops at
+500 changes, as `schema_delta_limit`.
 
 `paths.include` narrows documents as it narrows Python: an include of `src/**/*.py` alone analyzes
 no schema and counts each as `path_filter`, so name the schemas too, as `api/openapi.yaml`. A
