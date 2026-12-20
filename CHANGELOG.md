@@ -113,6 +113,33 @@
   YAML, ended the analysis with an `internal_error`, and now leaves its document unread.
   `docs/decisions.md` records why a half is shown and what that gives up. No error code, evidence
   ID, or schema changes.
+- **Security:** the time that the documents of a change take is bounded. Nothing bounded it, and a
+  YAML file of 1 MB, of the 64 MiB that a change may hold, could take a minute and a half. A key
+  that is a number or a date is now read as its text, as every key of a document was once it had
+  been read. Python looks for a number in a mapping at a place that its value alone decides, so keys
+  chosen to meet took time that grows with the square of their number: 87,380 integers of at most
+  eight digits took 15 seconds to read and compare, where they now take 5. The characters that the
+  aliases of a document repeat are limited to 16,000,000, past which it is left unread, as it is
+  past any other limit: a string of 990 KB that aliases set in 88,741 places took 89 seconds to
+  compare below 30 levels of a schema. And all the documents of a change share 120 seconds of
+  processor time. One left unread for it is a finding where it says that it is an API schema, or
+  where the repository names it as configuration, and is counted as `document_limit` otherwise, with
+  a warning; either truncates the analysis. The keys `1`, `1.0`, and `true` of one mapping are now
+  three, as in YAML, where Python made them one. None of 128,277 real documents reads otherwise, and
+  the largest of 12,324 real commits, 29 million characters of YAML, takes 27 seconds, as it did.
+  `docs/decisions.md` records the ways weighed and the counts. No error code, evidence ID, or schema
+  changes.
+- **Security:** a name that a repository chooses, such as a key, a path, or a symbol, is shown as
+  text alone in every error, warning, and reason, and cut at 200 characters. The command line
+  printed a refused key of `.semantic-diff-weaver.yaml` as the file holds it, for an analysis and
+  for `select`, and `select` printed the paths in its reasons the same way. So a pull request could
+  put a line of its own, such as `::warning::`, a terminal's escape sequence, or a key of 100,000
+  characters in the log of a run. GitHub Actions reads such commands from standard error too, and
+  one can write annotations and set the outputs of the step that ran the tool. The warnings escaped
+  a line break, but not `##[error]`, which counts anywhere in a line. A character that is not
+  printable is now written as its escape, and the `[` of such a command has a backslash before it.
+  An ordinary name reads as it did. `docs/decisions.md` records what a runner reads and the ways
+  weighed. No error code, evidence ID, or schema changes.
 - **Security:** what a name in camel case is given is redacted where its last word is sensitive, as
   in `dbPassword`, `adminPassword`, `refreshToken`, `DBPassword`, and `githubAPIToken`. A sensitive
   word was told only at the start of a name or after a `_` or a `-`, so `dbPassword = '…'`,

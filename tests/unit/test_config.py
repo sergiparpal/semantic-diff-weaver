@@ -147,10 +147,11 @@ def _levels(count: int, above: str) -> str:
             "a: &a " + "[" * 30 + "]" * 30 + "\nb: " + "[" * 30 + "*a" + "]" * 30 + "\n",
             "depth limit",
         ),
+        (f"a: &a {'k' * 200_000}\nb: [{', '.join(['*a'] * 81)}]\n", "repeated text"),
         ("a: &a [*a]\n", "within itself"),
         ("a: &a {" + ", ".join(["<<: *a"] * 16) + ", k: 1}\n", "within itself"),
     ],
-    ids=["lists", "merge-keys", "depth", "itself", "merged-into-itself"],
+    ids=["lists", "merge-keys", "depth", "text", "itself", "merged-into-itself"],
 )
 def test_a_yaml_alias_counts_as_all_it_stands_for(
     tmp_path: Path, content: str, budget: str

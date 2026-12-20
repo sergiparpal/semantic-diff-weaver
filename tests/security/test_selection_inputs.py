@@ -174,8 +174,11 @@ def test_the_brief_escapes_the_paths_a_reason_names(repo_factory: Factory) -> No
         )
     )
     assert result.test_selection is not None
-    assert name in result.test_selection.reasons[0]
+    shown = name.replace("\x1b", "\\x1b")
+    assert result.test_selection.reasons == [
+        f"Tests may read changed files that are not Python: {shown}."
+    ]
     markdown = render_markdown(result)
     assert "\x1b" not in markdown
     assert "](javascript:" not in markdown
-    assert "\\[x\\]\\(javascript:alert\\(1\\)\\)\\\\u001b\\[31m\\.md" in markdown
+    assert "\\[x\\]\\(javascript:alert\\(1\\)\\)\\\\x1b\\[31m\\.md" in markdown

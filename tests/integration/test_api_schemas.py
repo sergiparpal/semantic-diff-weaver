@@ -6,7 +6,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import pytest
+
 import semantic_diff_weaver.git_diff.limits as git_limits
+from semantic_diff_weaver import service
 from semantic_diff_weaver.service import analyze
 from semantic_diff_weaver.skeletons import generate_skeletons
 
@@ -242,6 +245,33 @@ def test_documents_past_their_byte_total_are_omitted(repo_factory, monkeypatch) 
     assert scope["truncated"] is True
     assert {"reason": "document_limit", "count": 2} in scope["omitted"]
     assert scope["analyzed_files"] == [] and envelope["summary"]["verdict"] != "pass"
+
+
+@pytest.mark.parametrize("most", [3, 2], ids=["time-alone", "count-too"])
+def test_documents_past_their_time_are_omitted(repo_factory, monkeypatch, most: int) -> None:
+    """One that says it is an API schema is a finding, and any other is omitted scope, like those
+    past the documents' count, with which it makes one entry."""
+    monkeypatch.setattr(service, "DOCUMENTS_TIMEOUT_SECONDS", 0.0)
+    monkeypatch.setattr(git_limits, "MAX_DOCUMENTS", most)
+    names = ("a/openapi.yaml", "b/values.yaml", "c/values.yaml")
+    old, new = (
+        {names[0]: api, **dict.fromkeys(names[1:], f"replicas: {count}\n")}
+        for api, count in ((OLD_API, 1), (NEW_API, 2))
+    )
+    envelope = _analysis(repo_factory, old, new, output_format="json")
+    scope = envelope["scope"]
+    omitted = [item for item in scope["omitted"] if "document" in item["reason"]]
+    assert omitted == [
+        {"reason": "document_limit", "count": 2},
+        {"reason": "parse_incomplete_documents", "count": 1},
+    ]
+    assert scope["excluded_counts"] == {}
+    assert scope["truncated"] is True
+    assert (
+        "Could not parse the API schema 'a/openapi.yaml' within its budgets."
+        in (envelope["warnings"])
+    )
+    assert envelope["summary"]["verdict"] != "pass"
 
 
 def test_a_skeleton_for_an_api_obligation_goes_beside_its_candidate(repo_factory) -> None:

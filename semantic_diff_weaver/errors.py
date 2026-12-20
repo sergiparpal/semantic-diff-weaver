@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from .textutil import shown_name
+
 
 class ErrorCode(StrEnum):
     NOT_A_GIT_REPOSITORY = "not_a_git_repository"
@@ -52,6 +54,15 @@ def internal_error() -> WeaverError:
         "Retry with a narrower diff, using closer refs or include patterns; details of "
         "unexpected failures are deliberately withheld.",
     )
+
+
+def refused_location(exc: ValidationError, whole: str) -> str:
+    """Where in what it was given a model refused a value, or `whole` where it refused all of it.
+
+    It names the keys down to the value, and those of a configuration are the repository's.
+    """
+    location = ".".join(str(part) for part in exc.errors()[0].get("loc", ()))
+    return shown_name(location) or whole
 
 
 def as_public_error(exc: BaseException) -> dict[str, Any]:

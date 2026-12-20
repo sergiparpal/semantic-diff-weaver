@@ -9,6 +9,7 @@ from difflib import SequenceMatcher
 from typing import TypeVar
 
 from ..source import SourceRevisionPair
+from ..textutil import shown_name
 from . import limits
 from .limits import Deadline, check_deadline
 from .types import SymbolPair, SymbolSnapshot
@@ -69,10 +70,11 @@ def mark_ambiguous(
     warnings: list[str],
     message: str,
 ) -> None:
+    """Mark a symbol and those it may match, and warn with `message`, which names it as `{name}`."""
     primary.match_ambiguous = True
     for peer in peers:
         peer.match_ambiguous = True
-    warnings.append(message)
+    warnings.append(message.format(name=f"'{shown_name(primary.qualified_name)}'"))
 
 
 def pick_unique_match(
@@ -141,7 +143,8 @@ def match_symbols(
                     matched_new.add(id(new))
         else:
             warnings.append(
-                f"Large overload-like group for {name!r} was matched conservatively by source order."
+                f"Large overload-like group for '{shown_name(name)}' was matched conservatively by "
+                "source order."
             )
         remaining_old_same = [item for item in old_group if id(item) not in matched_old]
         remaining_new_same = [item for item in new_group if id(item) not in matched_new]
@@ -153,8 +156,8 @@ def match_symbols(
             matched_new.add(id(new))
         if len(old_group) != len(new_group) and max(len(old_group), len(new_group)) > 1:
             warnings.append(
-                f"Overload-like definition count changed for {name!r}; unmatched definitions "
-                "were retained explicitly."
+                f"Overload-like definition count changed for '{shown_name(name)}'; unmatched "
+                "definitions were retained explicitly."
             )
     remaining_old = sorted(
         (item for item in old_symbols if id(item) not in matched_old),
@@ -181,7 +184,7 @@ def match_symbols(
                 old,
                 possible[: limits.MAX_SIMILARITY_CANDIDATES],
                 warnings,
-                f"Ambiguous symbol match for {old.qualified_name!r}; treated conservatively.",
+                "Ambiguous symbol match for {name}; treated conservatively.",
             )
         else:
             unresolved.append(old)
@@ -218,7 +221,7 @@ def match_symbols(
                 old,
                 plausible_peers,
                 warnings,
-                f"Ambiguous similarity match for {old.qualified_name!r}; treated conservatively.",
+                "Ambiguous similarity match for {name}; treated conservatively.",
             )
             continue
         if winner is None:
@@ -292,7 +295,7 @@ def match_cross_file_symbols(
                 old,
                 [new for new, _ in exact],
                 warnings,
-                f"Ambiguous cross-file move for {old.qualified_name!r}; treated conservatively.",
+                "Ambiguous cross-file move for {name}; treated conservatively.",
             )
 
     # An exact signature and behavior fingerprint is strong move evidence even after a rename.
@@ -310,8 +313,7 @@ def match_cross_file_symbols(
                 old,
                 [new for new, _ in exact],
                 warnings,
-                f"Ambiguous cross-file fingerprint match for {old.qualified_name!r}; "
-                "treated conservatively.",
+                "Ambiguous cross-file fingerprint match for {name}; treated conservatively.",
             )
 
     for old, old_file in removed:
@@ -324,8 +326,8 @@ def match_cross_file_symbols(
                 old,
                 [new for new, _ in candidates[: limits.MAX_SIMILARITY_CANDIDATES]],
                 warnings,
-                f"Cross-file similarity candidates for {old.qualified_name!r} exceeded the "
-                "safety cap; treated conservatively.",
+                "Cross-file similarity candidates for {name} exceeded the safety cap; treated "
+                "conservatively.",
             )
             continue
         scored = sorted(
@@ -350,8 +352,7 @@ def match_cross_file_symbols(
                 old,
                 plausible_peers,
                 warnings,
-                f"Ambiguous cross-file similarity match for {old.qualified_name!r}; "
-                "treated conservatively.",
+                "Ambiguous cross-file similarity match for {name}; treated conservatively.",
             )
             continue
         if winner is None:

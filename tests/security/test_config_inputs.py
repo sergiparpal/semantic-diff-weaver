@@ -130,6 +130,8 @@ def test_a_secret_in_a_tagged_collection_reaches_no_output(repo_factory, shape: 
         # Each dot of a key is one more name on the way to its value, and an alias takes them
         # again: 262,440 names, past the 200,000 a revision's keys may hold.
         ("config/names.yaml", _aliased(".".join(["n"] * 40), 1)),
+        # A key of 40,000 characters, of which aliases repeat 295 million: 40 KB.
+        ("config/text.yaml", _aliased("k" * 40_000, 1)),
         # 4,817 decimal digits, where Python writes no integer of more than 4,300.
         ("config/huge.yaml", "a: 0x" + "f" * 4_000 + "\n"),
         ("settings.toml", "a = 0x" + "f" * 4_000 + "\n"),
@@ -142,6 +144,7 @@ def test_a_secret_in_a_tagged_collection_reaches_no_output(repo_factory, shape: 
         "deep-json",
         "python-tag",
         "aliased-names",
+        "aliased-text",
         "huge-yaml-integer",
         "huge-toml-integer",
     ],
@@ -186,16 +189,15 @@ def test_a_long_key_above_many_values_is_compared_in_memory_linear_in_the_file(
     repo_factory, shape: str
 ) -> None:
     """Each value's dotted key path was written out whole: a key of 40,000 characters above 5,000
-    values, in a file of 99 KB, took 400 MB to compare, and above the 6,561 values that aliases
-    make of one, in a file of 40 KB, 600 MB."""
-    key = "k" * 40_000
+    values, in a file of 99 KB, took 400 MB to compare, and one of 2,000 above the 6,561 values that
+    aliases make of one, in a file of 2 KB, 35 MB."""
     if shape == "long-key":
-        name = "config/app.json"
+        name, key, most = "config/app.json", "k" * 40_000, 40_000_000
         old, new = (
             json.dumps({key: {f"v{index}": value for index in range(5_000)}}) for value in (0, 1)
         )
     else:
-        name = "config/app.yaml"
+        name, key, most = "config/app.yaml", "k" * 2_000, 15_000_000
         old, new = _aliased(key, 0), _aliased(key, 1)
     repo, base, head = repo_factory(
         {".semantic-diff-weaver.yaml": NAMED, name: old},
@@ -207,7 +209,7 @@ def test_a_long_key_above_many_values_is_compared_in_memory_linear_in_the_file(
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
-    assert peak < 40_000_000
+    assert peak < most
     analysis = envelope["analysis"]
     # Every value changed, and the first changes are each named by its path, cut as a symbol is.
     warning = f"Only the first changes of the configuration file {name!r} were compared."

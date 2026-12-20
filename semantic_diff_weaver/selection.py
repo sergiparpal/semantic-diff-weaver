@@ -52,6 +52,7 @@ from .source_layout import (
     source_roots,
 )
 from .test_mapper import READING_ERRORS, ReadingBudget, has_tests, loads_at_run_time
+from .textutil import shown_name
 
 MAX_SELECTION_FILES = 2000
 MAX_SELECTION_BYTES = 32 * 1024 * 1024
@@ -287,7 +288,7 @@ def _read(tree: ast.Module, package: str, reading: _Reading, depth: int = 0) -> 
 def _named(paths: Iterable[str]) -> str:
     """The first few paths, and how many more there are."""
     ordered = sorted(set(paths))
-    named = ", ".join(ordered[:MAX_NAMED_PATHS])
+    named = ", ".join(map(shown_name, ordered[:MAX_NAMED_PATHS]))
     rest = len(ordered) - MAX_NAMED_PATHS
     return f"{named}, and {rest} more" if rest > 0 else named
 
@@ -410,7 +411,7 @@ def _follow(
                 else None
             )
             if source is None:
-                return UNREADABLE.format(path=path)
+                return UNREADABLE.format(path=shown_name(path))
             read_bytes += len(source.encode("utf-8"))
             reading = _Reading(budget=ReadingBudget(deadline=deadline))
             targets: set[str] = set()
@@ -425,7 +426,8 @@ def _follow(
                     reading.budget.check()
                     targets |= resolve(program) | resolve(f"{program}.__main__")
             except READING_ERRORS:
-                return SLOW if time.monotonic() >= deadline else UNPARSED.format(path=path)
+                slow = time.monotonic() >= deadline
+                return SLOW if slow else UNPARSED.format(path=shown_name(path))
             # A tree takes hundreds of times its source's memory, so it goes before the next one.
             del tree
             modules[path] = module
@@ -472,9 +474,11 @@ def _reasons(
         if source == path:
             reasons.append("It changed.")
         elif through == source:
-            reasons.append(f"It loads {source}, which changed.")
+            reasons.append(f"It loads {shown_name(source)}, which changed.")
         else:
-            reasons.append(f"It reaches {source}, which changed, through {through}.")
+            reasons.append(
+                f"It reaches {shown_name(source)}, which changed, through {shown_name(through)}."
+            )
     if unknown is not None:
         source, through = unknown
         if source in withheld:
@@ -484,8 +488,8 @@ def _reasons(
             reasons.append("It loads modules it does not name, so any change may reach it.")
         else:
             reasons.append(
-                f"It reaches {source}, which loads modules it does not name, so any change may "
-                "reach it."
+                f"It reaches {shown_name(source)}, which loads modules it does not name, so any "
+                "change may reach it."
             )
     return reasons
 

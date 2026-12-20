@@ -13,6 +13,7 @@ from typing import Any
 
 from ..models import LineRange
 from ..source import SourceHunk, SourceRevisionPair
+from ..textutil import shown_name
 from . import limits
 from .compare import changed_value_metadata, compare_symbol, first_party_names, own_call_names
 from .extract import extract_symbols
@@ -428,11 +429,13 @@ def _record_incomplete_file(
     path = changed.path
     if resource_limited:
         warnings.append(
-            f"Changed Python source {path!r} exceeded an immutable AST safety budget; "
+            f"Changed Python source '{shown_name(path)}' exceeded an immutable AST safety budget; "
             "analysis is incomplete."
         )
     else:
-        warnings.append(f"Could not parse changed Python source {path!r}; analysis is incomplete.")
+        warnings.append(
+            f"Could not parse changed Python source '{shown_name(path)}'; analysis is incomplete."
+        )
     deltas.append(_parse_incomplete_delta(path, changed, resource_limited=resource_limited))
     changed_symbol_keys.add((path, "<unparsed>"))
 

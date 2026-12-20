@@ -36,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from .ast_diff.extract import parse_python
 from .baseline import MAX_BASELINE_EVIDENCE, MAX_BASELINE_FINDINGS, SUPPORTED_SCHEMA_MAJOR
 from .config import load_config
-from .errors import ErrorCode, WeaverError
+from .errors import ErrorCode, WeaverError, refused_location
 from .git_diff import GitRepository, GitTreeEntry
 from .models import (
     MAX_OBLIGATION_TEXT_CHARS,
@@ -60,7 +60,7 @@ from .path_policy import (
     is_test_support_path,
 )
 from .test_mapper import CAMEL_BOUNDARY_RE, WORD_SPLIT_RE, _as_module, _mirrored, defines_tests
-from .textutil import read_bounded_text, split_code_spans
+from .textutil import escape_unprintable, read_bounded_text, shown_name, split_code_spans
 
 # The obligations one request may approve: as many as an analysis reports by default.
 MAX_SKELETONS = 100
@@ -252,7 +252,8 @@ def _load_analysis(path: Path, limit: int) -> _Analysis:
         raise analysis_error("The analysis does not have the expected shape.") from exc
     if analysis.schema_version.split(".", 1)[0] != SUPPORTED_SCHEMA_MAJOR:
         raise analysis_error(
-            f"The analysis has schema version {analysis.schema_version!r}; only 1.x can be read."
+            f"The analysis has schema version '{shown_name(analysis.schema_version)}'; only 1.x "
+            "can be read."
         )
     return analysis
 
@@ -268,10 +269,9 @@ def _request(arguments: dict[str, Any]) -> SkeletonRequest:
     try:
         request = SkeletonRequest.model_validate(arguments)
     except ValidationError as exc:
-        location = ".".join(str(item) for item in exc.errors()[0].get("loc", ())) or "request"
         raise WeaverError(
             ErrorCode.CONFIGURATION_ERROR,
-            f"Invalid skeleton argument at {location}.",
+            f"Invalid skeleton argument at {refused_location(exc, 'request')}.",
             "Pass repo_path, obligation IDs such as to-001, a framework of pytest or unittest, "
             "and the analysis: analysis_path, or base_ref and the other analysis arguments.",
         ) from exc
@@ -456,8 +456,7 @@ class _Placement:
         # this repository's `test_mapper.py` is production code. One that cannot be read may be
         # a test, and is counted as one, so no second file of its name is created beside it.
         is_test = text is None or is_test_support_path(path, self._roots) or defines_tests(text)
-        # A reason reaches a terminal, so the path in it is escaped as a comment's text is.
-        shown = _escaped(path)
+        shown = shown_name(path)
         unusable = None
         if not SAFE_PATH_RE.fullmatch(path):
             unusable = f"{shown} is not a path a patch names as it is"
@@ -499,10 +498,10 @@ class _Placement:
             return f"its test file {existing[0].unusable}"
         path = self._new_paths[stem]
         if not SAFE_PATH_RE.fullmatch(path):
-            return f"its new test file {_escaped(path)} is not a path a patch names as it is"
+            return f"its new test file {shown_name(path)} is not a path a patch names as it is"
         if path in self._files:
             # Beside a candidate outside the test roots, a production module can bear the name.
-            return f"{path} exists and is not a test file a skeleton can be added to"
+            return f"{shown_name(path)} exists and is not a test file a skeleton can be added to"
         return path, None
 
 
@@ -521,20 +520,11 @@ def _test_file_names(stem: str) -> tuple[str, ...]:
     )
 
 
-def _escaped(text: str) -> str:
-    """The text with every character that is not printable written as its escape.
-
-    A comment ends at a line break, and a bidirectional control reorders what a reader sees of
-    the code around it. Neither is printable, so `ascii` spells both out, and a crafted title
-    cannot end its comment to continue as code or disguise what the line does.
-    """
-    return "".join(char if char.isprintable() else ascii(char)[1:-1] for char in text)
-
-
 def _comment(indent: str, text: str, *, lead: str = "", hang: str = "    ") -> list[str]:
-    """The text as comment lines, escaped and wrapped, each line nothing but a comment."""
+    """The text as comment lines, escaped and wrapped, each line nothing but a comment: a crafted
+    title can neither end its comment to continue as code nor disguise what the line does."""
     lines = textwrap.wrap(
-        _escaped(text),
+        escape_unprintable(text),
         width=COMMENT_WIDTH,
         initial_indent=f"{indent}# {lead}",
         subsequent_indent=f"{indent}# {hang}",

@@ -16,6 +16,7 @@ from ..path_policy import (
     is_test_support_path,
 )
 from ..source import SourceHunk
+from ..textutil import shown_name
 from . import limits
 from .parse import parse_hunks, parse_hunks_by_path, parse_name_status, parse_numstat
 from .repository import GitRepository
@@ -241,7 +242,9 @@ def _read_texts(
                 reading.truncated = True
             else:
                 reading.excluded["oversized_or_non_utf8"] += 1
-            reading.warnings.append(f"Skipped bounded source parsing for {changed.path!r}.")
+            reading.warnings.append(
+                f"Skipped bounded source parsing for '{shown_name(changed.path)}'."
+            )
             continue
         read.append(changed)
     return read

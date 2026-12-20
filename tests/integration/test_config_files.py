@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 import semantic_diff_weaver.git_diff.limits as git_limits
+from semantic_diff_weaver import service
 from semantic_diff_weaver.service import analyze
 
 NAMED = (
@@ -189,3 +190,25 @@ def test_named_files_come_first_when_documents_run_past_their_count(
     assert analysis["scope"]["analyzed_files"] == ["z/app.yaml"]
     assert {"reason": "document_limit", "count": 1} in analysis["scope"]["omitted"]
     assert analysis["scope"]["truncated"] is True
+
+
+def test_named_files_come_first_when_documents_run_past_their_time(
+    repo_factory, monkeypatch
+) -> None:
+    """Both analyses share one deadline, so the second has the time that the first left."""
+    asked: list[tuple[str, object]] = []
+
+    def recorded(name: str):
+        original = getattr(service, name)
+
+        def call(pairs, deadline):
+            asked.append((name, deadline))
+            return original(pairs, deadline)
+
+        return call
+
+    for name in ("analyze_settings", "analyze_schemas"):
+        monkeypatch.setattr(service, name, recorded(name))
+    _analysis(repo_factory, {"config/app.yaml": OLD_APP}, {"config/app.yaml": NEW_APP})
+    assert [name for name, _ in asked] == ["analyze_settings", "analyze_schemas"]
+    assert asked[0][1] is asked[1][1] is not None

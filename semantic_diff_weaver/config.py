@@ -6,12 +6,12 @@ import re
 from collections.abc import Iterator
 from copy import deepcopy
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, ClassVar
+from typing import Any, ClassVar, NamedTuple
 
 import yaml
 from pydantic import ValidationError
 
-from .errors import ErrorCode, WeaverError
+from .errors import ErrorCode, WeaverError, refused_location
 from .models import MAX_PATTERN_CHARS, AnalyzeRequest, WeaverConfig
 from .path_policy import ensure_authorized_path, ensure_contained
 
@@ -21,6 +21,16 @@ MAX_YAML_DEPTH = 50
 MAX_YAML_ALIASES = 100
 # An integer of 4,300 decimal digits, the most Python writes, takes 14,287 characters in binary.
 MAX_YAML_INTEGER_CHARS = 20_000
+# How many characters the aliases of a document may repeat in all, nearly twice as many as the
+# largest file read holds. Two texts take time to compare that grows with their length, at each
+# place aliases give them. In 62,189 real documents they repeat 74,556 at most.
+MAX_YAML_REPEATED_CHARS = 16_000_000
+INTEGER_TAG = "tag:yaml.org,2002:int"
+# The values that Python finds in a mapping by a number anyone can work out. That of a string it
+# draws anew in each process.
+PREDICTABLE_TAGS = frozenset(
+    {INTEGER_TAG, "tag:yaml.org,2002:float", "tag:yaml.org,2002:timestamp"}
+)
 # What reading untrusted YAML raises: PyYAML's own errors, those of running out of room, and
 # whatever error a conversion does, of a scalar that is not what its tag says, as in `!!bool maybe`,
 # of a date of no calendar, and of an escape past the last character, as `"\UFFFFFFFF"`.
@@ -42,6 +52,14 @@ def _set_members(loader: yaml.SafeLoader, node: yaml.nodes.MappingNode) -> Itera
     members.extend(loader.construct_mapping(node))
 
 
+class _Held(NamedTuple):
+    """What a node holds, itself and all it stands for included."""
+
+    nodes: int
+    levels: int
+    characters: int
+
+
 class BoundedSafeLoader(yaml.SafeLoader):
     """A ``SafeLoader`` that enforces the node, depth, and alias budgets while composing.
 
@@ -49,10 +67,14 @@ class BoundedSafeLoader(yaml.SafeLoader):
     which parsed every configuration file twice. Composing is the single point every node
     passes through, so counting here bounds the same untrusted input in one pass.
 
-    An alias counts as all the nodes it stands for, as deep as they go, since whatever walks the
-    document walks them again there. PyYAML up to 6.0.3 does so itself, before it gives anyone the
-    document: it copies the pairs of a mapping at each merge key that names it, so a few levels of
-    `<<: [*base, *base]` made a few hundred characters take gigabytes.
+    An alias counts as all the nodes it stands for, as deep as they go, and as all their text, since
+    whatever walks the document walks them again there. PyYAML up to 6.0.3 does so itself, before it
+    gives anyone the document: it copies the pairs of a mapping at each merge key that names it, so
+    a few levels of `<<: [*base, *base]` made a few hundred characters take gigabytes.
+
+    A key that is a number or a date is read as its text. Python looks for one in a mapping at a
+    place that its value alone decides, and then at others that follow from it, so keys chosen to
+    meet there took time that grows with the square of their number.
 
     A subclass reading other untrusted YAML sets its own budgets, the noun its messages name,
     and the error a spent budget raises; these are the configuration's.
@@ -80,8 +102,11 @@ class BoundedSafeLoader(yaml.SafeLoader):
         self._deepest = 0
         self._nodes = 0
         self._aliases = 0
-        # How many nodes each node with an anchor holds, itself included, and how many levels.
-        self._anchored: dict[yaml.nodes.Node, tuple[int, int]] = {}
+        # How many characters the nodes hold, and how many of them aliases repeat.
+        self._characters = 0
+        self._repeated = 0
+        # What each node with an anchor holds.
+        self._anchored: dict[yaml.nodes.Node, _Held] = {}
 
     def budget_error(self, message: str) -> Exception:
         return _configuration_error(message)
@@ -98,7 +123,7 @@ class BoundedSafeLoader(yaml.SafeLoader):
         event = self.peek_event()
         if isinstance(event, yaml.AliasEvent):
             return self._compose_alias(parent, index)
-        nodes, deepest = self._nodes, self._deepest
+        nodes, deepest, characters = self._nodes, self._deepest, self._characters
         self._count(1, 1)
         self._depth += 1
         self._deepest = self._depth
@@ -106,12 +131,20 @@ class BoundedSafeLoader(yaml.SafeLoader):
             node = super().compose_node(parent, index)
         finally:
             self._depth -= 1
+        if isinstance(node, yaml.ScalarNode):
+            self._characters += len(node.value)
         if event.anchor is not None:
-            self._anchored[node] = self._nodes - nodes, self._deepest - self._depth
+            self._anchored[node] = _Held(
+                self._nodes - nodes, self._deepest - self._depth, self._characters - characters
+            )
         self._deepest = max(self._deepest, deepest)
         # An integer in base 60, as `1:30:45`, takes time quadratic in its length to read.
-        if node.tag == "tag:yaml.org,2002:int" and len(node.value) > MAX_YAML_INTEGER_CHARS:
+        if node.tag == INTEGER_TAG and len(node.value) > MAX_YAML_INTEGER_CHARS:
             raise self.budget_error(f"The {self.noun} exceeds its integer length limit.")
+        # The composer gives a key no index, as it gives the document's root no parent.
+        if node.tag in PREDICTABLE_TAGS and parent is not None and index is None:
+            text = str(self.construct_object(node))
+            return yaml.ScalarNode(self.DEFAULT_SCALAR_TAG, text, node.start_mark, node.end_mark)
         return node
 
     def _compose_alias(self, parent: yaml.nodes.Node | None, index: object) -> yaml.nodes.Node:
@@ -123,7 +156,11 @@ class BoundedSafeLoader(yaml.SafeLoader):
         if held is None:
             # The alias is within the node it names, which then has no end.
             raise self.budget_error(f"The {self.noun} holds a node within itself.")
-        self._count(*held)
+        self._count(held.nodes, held.levels)
+        self._characters += held.characters
+        self._repeated += held.characters
+        if self._repeated > MAX_YAML_REPEATED_CHARS:
+            raise self.budget_error(f"The {self.noun} exceeds its limit of repeated text.")
         return node
 
 
@@ -282,5 +319,5 @@ def load_config(
     try:
         return WeaverConfig.model_validate(data), warnings
     except ValidationError as exc:
-        field = ".".join(str(part) for part in exc.errors()[0].get("loc", ())) or "configuration"
-        raise _configuration_error(f"Invalid configuration value at {field}.") from exc
+        location = refused_location(exc, "configuration")
+        raise _configuration_error(f"Invalid configuration value at {location}.") from exc

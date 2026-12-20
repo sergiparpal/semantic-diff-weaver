@@ -6,6 +6,9 @@ data and counts an alias as all it stands for: a few can make a small file a lar
 What was parsed is then copied into plain JSON-shaped values under the same node and depth budgets,
 whatever its format, and every string of the copy is one that UTF-8 writes. Nothing a document
 names — a `$ref`, a URL, a file — is ever followed.
+
+The budgets bound one document, and a change may hold 64 MiB of them, so all of them share a
+deadline too: a document that it stops, or that comes after, is one left unread.
 """
 
 from __future__ import annotations
@@ -17,8 +20,7 @@ import tomllib
 from functools import lru_cache
 from typing import Any, ClassVar
 
-import yaml
-
+from ..ast_diff.limits import Deadline
 from ..config import YAML_ERRORS, BoundedSafeLoader
 
 MAX_DOCUMENT_NODES = 200_000
@@ -26,6 +28,11 @@ MAX_DOCUMENT_DEPTH = 64
 MAX_DOCUMENT_ALIASES = 100
 # Python's own limit on the decimal digits of an integer it writes, or reads, in decimal.
 MAX_DOCUMENT_INTEGER_DIGITS = 4_300
+# How long the documents of a change may take to read and compare, in seconds of processor time (see
+# `Deadline`). The most that one of 12,324 real commits changes, 29 million characters of YAML, took
+# 27, and 64 MiB like them would take about 60. A character of a hostile one can take 80 times as
+# long.
+DOCUMENTS_TIMEOUT_SECONDS = 120.0
 
 # The escape of half a surrogate pair, the only way that a document in UTF-8 gives a half.
 _HALF_ESCAPE = re.compile(r"\\(?:u|U0000)[dD][89a-fA-F]")
@@ -38,22 +45,41 @@ class DocumentError(ValueError):
     """A document that cannot be read within its budgets."""
 
 
+def check_time(deadline: Deadline | None) -> None:
+    """Stop reading or comparing a document once the time of all of them is spent.
+
+    Checked at each node a YAML document is composed of, since no budget of nodes or characters
+    bounds what one takes: from some depths of the call stack, CPython 3.12 maps and unmaps memory
+    at every call, and the same document takes 17 times as long.
+    """
+    if deadline is not None and deadline.reached():
+        raise DocumentError("The documents of the change exceed their time limit.")
+
+
 class _DocumentLoader(BoundedSafeLoader):
     max_nodes: ClassVar[int] = MAX_DOCUMENT_NODES
     max_depth: ClassVar[int] = MAX_DOCUMENT_DEPTH
     max_aliases: ClassVar[int] = MAX_DOCUMENT_ALIASES
     noun: ClassVar[str] = "document"
 
+    def __init__(self, stream: str, deadline: Deadline | None = None) -> None:
+        super().__init__(stream)
+        self._deadline = deadline
+
     def budget_error(self, message: str) -> Exception:
         return DocumentError(message)
+
+    def _count(self, nodes: int, levels: int) -> None:
+        check_time(self._deadline)
+        super()._count(nodes, levels)
 
 
 class _PlainCopy:
     """A copy of a parsed document as plain data, within the node and depth budgets: every mapping
     key a string, every integer one that Python writes, and every string one that UTF-8 does.
 
-    What aliases repeat is copied at each of its places, but its text is made once: a key or a
-    binary value of a hundred thousand characters may have a hundred thousand places."""
+    What aliases repeat is copied at each of its places, but its text is made once, however many
+    places a long key or binary value has."""
 
     def __init__(self, digits: int, *, halves: bool) -> None:
         self._room = MAX_DOCUMENT_NODES
@@ -103,9 +129,10 @@ def _least_longer_than(digits: int) -> int:
     return 10**digits
 
 
-def load_document(path: str, text: str) -> JsonValue:
+def load_document(path: str, text: str, deadline: Deadline | None = None) -> JsonValue:
     """The document's data: JSON for a `.json` file, TOML for a `.toml` one, safe YAML for any
     other."""
+    check_time(deadline)
     # YAML and TOML read an integer of any length in hexadecimal, octal, or binary, and showing one
     # that Python does not write would raise an error. A process can set a limit of fewer digits.
     digits = min(
@@ -118,7 +145,11 @@ def load_document(path: str, text: str) -> JsonValue:
             loaded = tomllib.loads(text)
         else:
             # A bounded subclass of SafeLoader: budgets, and no constructor beyond the safe ones.
-            loaded = yaml.load(text, Loader=_DocumentLoader)  # noqa: S506
+            loader = _DocumentLoader(text, deadline)
+            try:
+                loaded = loader.get_single_data()
+            finally:
+                loader.dispose()
         return _PlainCopy(digits, halves=_HALF_ESCAPE.search(text) is not None).of(loaded)
     except DocumentError:
         raise
