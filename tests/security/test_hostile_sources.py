@@ -235,28 +235,47 @@ def test_a_source_whose_tree_would_take_gigabytes_is_refused() -> None:
     assert isinstance(parse_python('"""' + "word " * 250_000 + '"""\n'), ast.Module)
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
-        "import a" + " " * 2_000_000,
-        "import a" + " ." * 1_000_000,
-        "import a " * 222_000,
-        "import " + "a " * 1_000_000,
-        "import " + "a," * 1_000_000,
-        "\\\n" * 1_000_000,
-        "from " * 400_000,
-        "f'" * 1_000_000,
-        "{!" * 1_000_000,
-    ],
-    ids=lambda source: repr(source[:10]),
-)
-def test_checking_a_source_takes_time_linear_in_it(source: str) -> None:
-    """The check runs before every parse, so it must not be what a hostile source slows down."""
-    started = time.perf_counter()
+TOO_MANY_TOKENS = "source token budget exceeded"
+# Two million characters of each thing that the check before a parse looks for, and why it refuses
+# them, or None where it does not.
+CHECKED = {
+    "import a" + " " * 2_000_000: None,
+    "import a" + " ." * 1_000_000: TOO_MANY_TOKENS,
+    "import a " * 222_000: None,
+    "import " + "a " * 1_000_000: TOO_MANY_TOKENS,
+    "import " + "a," * 1_000_000: TOO_MANY_TOKENS,
+    "\\\n" * 1_000_000: TOO_MANY_TOKENS,
+    "from " * 400_000: None,
+    "f'" * 1_000_000: TOO_MANY_TOKENS,
+    "{!" * 1_000_000: TOO_MANY_TOKENS,
+}
+
+
+def _refusal(source: str) -> str | None:
+    """Why the check before a parse refuses a source, or None where it does not."""
     try:
         extract._check_parsable(source)
-    except AstResourceLimit:
-        pass
+    except AstResourceLimit as error:
+        return str(error)
+    return None
+
+
+@pytest.mark.parametrize("source", CHECKED, ids=lambda source: repr(source[:10]))
+def test_a_source_long_to_check_is_refused_for_its_tokens_alone(source: str) -> None:
+    assert _refusal(source) == CHECKED[source]
+
+
+@pytest.mark.performance
+@pytest.mark.no_cover
+@pytest.mark.parametrize("source", CHECKED, ids=lambda source: repr(source[:10]))
+def test_checking_a_source_takes_time_linear_in_it(source: str) -> None:
+    """The check runs before every parse, so it must not be what a hostile source slows down.
+
+    Timed alone, as a performance test: on 2026-12-19, with three pytest-xdist workers loading the
+    processors, the check of `import a,a` took 11.87 seconds on CI's macOS leg, and from 1.85 to
+    9.43 in the runs that passed there."""
+    started = time.perf_counter()
+    _refusal(source)
     assert time.perf_counter() - started < 10.0
 
 

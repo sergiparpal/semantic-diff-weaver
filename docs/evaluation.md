@@ -161,11 +161,11 @@ went into the analyzer, consistent with the 2026-07-17 fixture-label review. See
 `docs/decisions.md`, "Output-affecting corrections (2026-07-25, statement ordering)".
 
 CI times the performance suite on its Ubuntu and Windows legs, in one process, once the other tests
-have run in four, so that no other test loads the processors meanwhile. With it run two ceilings of
-`tests/security`, on reading a flood of test labels and on redacting hostile text. The macOS leg
-leaves it out, since the speed of its Intel runner varies too much for wall-clock ceilings: its
-slowest attempts missed ceilings that every other leg met, in code the change being tested had not
-touched.
+have run in four, so that no other test loads the processors meanwhile. With it run three ceilings
+of `tests/security`, on reading a flood of test labels, on redacting hostile text, and on checking a
+hostile source before it is parsed. The macOS leg leaves it out, since the speed of its Intel runner
+varies too much for wall-clock ceilings: its slowest attempts missed ceilings that every other leg
+met, in code the change being tested had not touched.
 
 From 0.36.0 the performance suite also reads a module at the AST node limit, both of its revisions
 and then its calls, under ceilings of eight and five seconds. The first is three times what a quiet
