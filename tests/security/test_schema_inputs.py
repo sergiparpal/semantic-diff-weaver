@@ -23,6 +23,7 @@ METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 # An integer of 4,817 decimal digits, in 4,002 characters: Python reads it, and writes none of more
 # than 4,300.
 HUGE = "0x" + "f" * 4_000
+BACKSLASH = chr(92)
 
 
 def _long_name(kind: str) -> str:
@@ -104,17 +105,31 @@ def _parse_incomplete(envelope: dict) -> bool:
     )
 
 
-def test_an_alias_bomb_is_a_schema_left_unread_not_a_hang(repo_factory) -> None:
-    """Nine laughs a level, nine levels: 72 aliases, which the alias budget allows, stand for
-    nine to the ninth nodes, which the walk after loading refuses at its node budget."""
-    laughs = "".join(
-        f"    l{level}: &l{level} [{', '.join([f'*l{level - 1}'] * 9)}]\n" for level in range(1, 9)
-    )
-    bomb = (
-        HEAD + "paths: {}\ncomponents:\n  schemas:\n"
-        "    l0: &l0 [lol, lol, lol, lol, lol, lol, lol, lol, lol]\n" + laughs
-    )
-    assert _parse_incomplete(_envelope(repo_factory, {"api.yaml": SIMPLE}, {"api.yaml": bomb}))
+def _levels(count: int, first: str, above: str, line: str = "x-{0}: &{0} {1}") -> str:
+    """A node under an anchor and `count` levels above it, each ten aliases of the one below."""
+    nodes = [first] + [above.format(", ".join([f"*l{at}"] * 10)) for at in range(count)]
+    return "\n".join(line.format(f"l{at}", node) for at, node in enumerate(nodes)) + "\n"
+
+
+@pytest.mark.parametrize(
+    "bomb",
+    [
+        _levels(8, "[lol, lol]", "[{}]"),
+        _levels(6, "{k: 1}", "{{<<: [{}]}}"),
+        "x-a: &a {" + ", ".join(["<<: *a"] * 20) + ", k: 1}\n",
+        "x-a: !!pairs\n" + _levels(6, "[lol, lol]", "[{}]", "  - {0}: &{0} {1}"),
+        "x-a: !!omap\n" + _levels(6, "[lol, lol]", "[{}]", "  - {0}: &{0} {1}"),
+    ],
+    ids=["lists", "merge-keys", "merged-into-itself", "pairs", "omap"],
+)
+def test_an_alias_bomb_is_a_schema_left_unread_not_a_hang(repo_factory, bomb: str) -> None:
+    """Fewer aliases than their own budget allows, each level of which stands for ten times the one
+    below. PyYAML up to 6.0.3 copies the pairs of a mapping at each merge key that names it, twice
+    over at one that names the mapping it is in, and what `!!pairs` and `!!omap` hold was written
+    whole, so two more levels, in a schema of 670 bytes, took over 1.6 GB before any budget counted
+    a node."""
+    envelope = _envelope(repo_factory, {"api.yaml": SIMPLE}, {"api.yaml": SIMPLE + bomb})
+    assert _parse_incomplete(envelope)
 
 
 @pytest.mark.parametrize(
@@ -143,8 +158,9 @@ def test_deep_nesting_is_a_schema_left_unread_not_a_crash(
         SIMPLE + "x-timeout: 1" + ":1" * 3_000 + "\n",
         SIMPLE + "x-timeout: 1" + ":1" * 200 + ".5\n",
         SIMPLE + "x-beta: !!bool maybe\n",
+        SIMPLE + 'x-icon: "\\UFFFFFFFF"\n',
     ],
-    ids=["value", "parameter-name", "base-60", "base-60-float", "bool-tag"],
+    ids=["value", "parameter-name", "base-60", "base-60-float", "bool-tag", "escape"],
 )
 def test_a_value_python_cannot_read_or_write_costs_the_schema_not_the_analysis(
     repo_factory, schema: str
@@ -164,6 +180,35 @@ def test_a_value_python_cannot_read_or_write_costs_the_schema_not_the_analysis(
     }
     assert {"reason": "parse_incomplete_documents", "count": 1} in analysis["scope"]["omitted"]
     assert "Could not parse the API schema 'api.yaml' within its budgets." in analysis["warnings"]
+
+
+@pytest.mark.parametrize("name", ["api.json", "api.yaml"])
+@pytest.mark.parametrize(
+    "shape",
+    [
+        {"paths": {"/%s": {"get": {"responses": {"200": {"description": "ok"}}}}}},
+        {"paths": {"/a": {"get": {"parameters": [{"in": "query", "name": "%s"}]}}}},
+        {"components": {"schemas": {"Order": {"type": "string", "default": "%s"}}}},
+        {"components": {"schemas": {"Order": {"type": "string", "enum": ["a", "%s"]}}}},
+        {"components": {"schemas": {"Order": {"properties": {"%s": {"type": "string"}}}}}},
+    ],
+    ids=["path", "parameter", "default", "enum", "property"],
+)
+def test_half_a_surrogate_pair_is_shown_as_its_escape(repo_factory, shape: dict, name: str) -> None:
+    """JSON and YAML can hold one as an escape, as an example cut in the middle of an emoji does,
+    and UTF-8 writes none, so the analysis ended in an error that blamed the tool's arguments."""
+    half = BACKSLASH + "ud83d"
+    old, new = (
+        json.dumps({"openapi": "3.0.3", **shape}).replace("%s", value)
+        for value in ("sale", "sale" + half)
+    )
+    envelope = _envelope(repo_factory, {name: old}, {name: new})
+    json.dumps(envelope, ensure_ascii=False).encode("utf-8")
+    assert envelope["analysis"]["scope"]["omitted"] == []
+    changes = envelope["analysis"]["behavior_changes"]
+    shown = " ".join(item["new"] or "" for change in changes for item in change["evidence"])
+    # A value is shown as JSON, where the backslash of the escape is two.
+    assert "sale" + half in shown.replace(BACKSLASH * 2, BACKSLASH)
 
 
 def test_a_python_tag_constructs_nothing(repo_factory, tmp_path: Path) -> None:
@@ -379,6 +424,24 @@ def test_a_security_requirement_that_aliases_fill_is_shown_in_memory_linear_in_t
     evidence = behavior["evidence"][0]
     assert evidence["kind"] == "api_security_change"
     assert evidence["new"] == 'global security: [{"oauth": [[["' + "s" * 268
+
+
+def test_what_aliases_repeat_is_written_as_text_once(repo_factory) -> None:
+    """A key that is no string, and a value that JSON has no form for, are compared by their text,
+    which was written at each of their places: 7,500 bytes that aliases set 900 times as both, in a
+    schema of 11 KB, took the analysis 112 MB."""
+    data = [
+        f"x-data: &data !!binary {'A' * 10_000}",
+        "x-l0: &l0 {*data : *data}",
+        f"x-l1: &l1 [{', '.join(['*l0'] * 30)}]",
+        f"x-l2: [{', '.join(['*l1'] * 30)}]",
+    ]
+    added = "  /added: {get: {responses: {'200': {description: ok}}}}\n"
+    old = "\n".join([*data, SIMPLE])
+    analysis, peak = _traced(repo_factory, old, old + added)
+    assert peak < 10_000_000
+    (behavior,) = analysis["behavior_changes"]
+    assert behavior["evidence"][0]["kind"] == "api_operation_added"
 
 
 def test_the_search_for_a_schema_marker_is_linear() -> None:

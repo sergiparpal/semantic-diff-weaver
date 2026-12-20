@@ -10,12 +10,14 @@ from pathlib import Path
 
 import pytest
 
+from semantic_diff_weaver.cli import EXIT_SUCCESS, main
 from semantic_diff_weaver.schema_diff.deltas import MAX_SYMBOL_CHARS
 from semantic_diff_weaver.service import analyze
 from tests.conftest import git
 
 NAMED = "version: 1\npaths:\n  config_files: ['config/**', 'settings.toml']\n"
 ESC, RLO = chr(0x1B), chr(0x202E)
+BACKSLASH = chr(92)
 
 
 def _aliased(key: str, value: int) -> str:
@@ -69,6 +71,33 @@ def test_secrets_a_configuration_file_holds_reach_no_output(repo_factory) -> Non
 
 
 @pytest.mark.parametrize(
+    "shape",
+    [
+        "[password: {0}]",
+        "!!omap [password: {0}]",
+        "!!pairs [password: {0}]",
+        "!!set {{password={0}}}",
+    ],
+    ids=["list", "omap", "pairs", "set"],
+)
+def test_a_secret_in_a_tagged_collection_reaches_no_output(repo_factory, shape: str) -> None:
+    """The pairs of `!!omap` and `!!pairs` were shown as the text of Python's tuples, where a name
+    is followed by a comma, which redaction does not read as giving it a value."""
+    envelope = _envelope(
+        repo_factory,
+        *(
+            {"config/app.yaml": f"database: {shape.format(secret)}\n"}
+            for secret in (SECRETS["password"], SECRETS["uri"])
+        ),
+    )
+    (behavior,) = envelope["analysis"]["behavior_changes"]
+    assert behavior["evidence"][0]["symbol"] == "database"
+    shown = json.dumps(envelope)
+    assert "password" in shown and "[REDACTED]" in shown
+    assert SECRETS["password"] not in shown and SECRETS["uri"] not in shown
+
+
+@pytest.mark.parametrize(
     ("name", "text"),
     [
         (
@@ -77,6 +106,22 @@ def test_secrets_a_configuration_file_holds_reach_no_output(repo_factory) -> Non
             + "".join(
                 f"l{level}: &l{level} [{', '.join([f'*l{level - 1}'] * 9)}]\n"
                 for level in range(1, 9)
+            ),
+        ),
+        (
+            "config/merged.yaml",
+            "l0: &l0 {k: 1}\n"
+            + "".join(
+                f"l{level}: &l{level} {{<<: [{', '.join([f'*l{level - 1}'] * 10)}]}}\n"
+                for level in range(1, 7)
+            ),
+        ),
+        (
+            "config/pairs.yaml",
+            "a: !!pairs\n  - l0: &l0 [lol, lol]\n"
+            + "".join(
+                f"  - l{level}: &l{level} [{', '.join([f'*l{level - 1}'] * 10)}]\n"
+                for level in range(1, 7)
             ),
         ),
         ("settings.toml", "a = " + "[" * 50_000 + "]" * 50_000 + "\n"),
@@ -91,6 +136,8 @@ def test_secrets_a_configuration_file_holds_reach_no_output(repo_factory) -> Non
     ],
     ids=[
         "alias-bomb",
+        "merge-keys",
+        "pairs",
         "deep-toml",
         "deep-json",
         "python-tag",
@@ -109,6 +156,29 @@ def test_a_hostile_configuration_file_is_left_unread_not_run(
     ]
     assert {"reason": "parse_incomplete_config_files", "count": 1} in analysis["scope"]["omitted"]
     assert analysis["summary"]["verdict"] != "pass"
+
+
+@pytest.mark.parametrize("name", ["config/app.json", "config/app.yaml"])
+def test_half_a_surrogate_pair_in_a_key_and_a_value_is_printed(
+    repo_factory, capsys, name: str
+) -> None:
+    """UTF-8 writes none, so one in a configuration file, as a message cut in the middle of an
+    emoji holds, ended the command in a traceback. A whole pair is the character it stands for,
+    which PyYAML reads as its two halves."""
+    half, pair = BACKSLASH + "ud83d", BACKSLASH + "ud83d" + BACKSLASH + "ude80"
+    files = [
+        {".semantic-diff-weaver.yaml": NAMED, name: f'{{"sale{half}": "{value}", "{pair}": 1}}'}
+        for value in ("none", f"{pair} today {half}")
+    ]
+    repo, base, head = repo_factory(*files)
+    arguments = ["--repo", str(repo), "--base", base, "--head", head, "--no-llm"]
+    assert main([*arguments, "--format", "both"]) == EXIT_SUCCESS
+    envelope = json.loads(capsys.readouterr().out)
+    (behavior,) = envelope["analysis"]["behavior_changes"]
+    (evidence,) = behavior["evidence"]
+    assert evidence["symbol"] == f"sale{half}"
+    # The value is shown as JSON, where the backslash of the escape is two.
+    assert evidence["new"] == f'sale{half}: "{chr(0x1F680)} today {BACKSLASH}{half}"'
 
 
 @pytest.mark.parametrize("shape", ["long-key", "aliases"])

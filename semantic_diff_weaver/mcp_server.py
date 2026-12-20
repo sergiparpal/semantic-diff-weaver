@@ -347,7 +347,7 @@ def _decode(line: bytes | object) -> tuple[Any, dict[str, Any] | None]:
         return None, _error(None, INVALID_REQUEST, "Message exceeds the size limit.")
     try:
         return json.loads(line.decode("utf-8")), None
-    except (UnicodeDecodeError, ValueError):
+    except (RecursionError, UnicodeDecodeError, ValueError):
         return None, _error(None, PARSE_ERROR, "Message is not valid UTF-8 JSON.")
 
 
