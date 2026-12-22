@@ -716,6 +716,96 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A TOML document is counted before it is parsed (2026-12-23)
+
+A TOML file is read only where `paths.config_files` names it, with the standard library's
+`tomllib`, and the copy of `load.py` then counts its nodes and its depth. `tomllib` checks no budget
+while it parses, and the deadline that the documents of a change share cannot stop it. For each key
+written with dots it keeps the path of every table on the key's way as a tuple of its own, the
+header's parts and as many of the key's, until the next header: its memory and its time grow with
+the square of one key's parts, and with a header's parts times the dotted keys below it. Each table
+that a header or a dotted key makes costs it more than a kilobyte besides, six times what the JSON
+decoder takes for a mapping. Each document below was left unread after its parse, for its depth or
+its nodes. The seconds are of processor time, and the memory is the process's peak, of which Python
+itself takes about 33 MB.
+
+| Document | Characters | Before | Now |
+| --- | --- | --- | --- |
+| A key of 16,000 parts | 32,004 | 1.9 s, 1,015 MB | 0.00 s, 35 MB |
+| A key of 32,000 parts | 64,004 | 7.3 s, past 3 GB | 0.00 s, 38 MB |
+| One key of as many parts as fit | 1,000,000 | past 60 s | 0.00 s, 35 MB |
+| 40,000 keys of 2 parts below a header of 1,000 | 510,892 | 6.4 s, 357 MB | 0.00 s, 39 MB |
+| Keys of 64 parts, then a header | 1,000,126 | 5.8 s, 671 MB | 0.10 s, 70 MB |
+| Keys of 8 parts, then a header | 1,000,019 | 3.0 s, 359 MB | 0.14 s, 66 MB |
+| Keys of 8 parts in one inline table | 1,000,016 | 0.4 s, 121 MB | 0.15 s, 66 MB |
+
+- **The document is read before it is parsed (chosen).** `schema_diff/toml_scan.py` reads it as
+  `tomllib` does, as far as where each header, key, and value starts and ends, and builds no value:
+  strings, multi-line ones included, and comments are passed over whole, so nothing in them is taken
+  for a key. It counts every table, array, and value at its depth, as the copy counts it, so a
+  document that the copy would refuse is refused before it is parsed, with the same message, and
+  one that it would not is not. A key or a header is refused as soon as its parts pass the depth
+  budget, before the next part is read. Only the tables that headers and dotted keys make are kept,
+  as a tree of their names, since a name may be written again to reach a table already made; each
+  is a node, so the tree holds no more than the node budget. The deadline is asked at each header
+  and each key. What `tomllib` would not read either, such as a string that its line leaves open,
+  is refused as such, and what a number, a date, or a boolean holds is left to `tomllib`.
+- **A budget of parts alone was not enough.** Refusing a key or a header of more parts than the
+  depth budget ends the first four documents above, but a megabyte of keys of 64 parts, each
+  within it, still took 5.8 seconds and 671 MB, and keys of 8 parts 3.0 seconds. So every node is
+  counted.
+- **Two counts of characters let most documents through unread (chosen).** Each node needs its own
+  `=`, `[`, `.`, or `,` outside a string: a value its key's `=`, an array's first value its `[` and
+  the others a comma, a table a header's `[` or a dot of a key or a header, and the element of an
+  array of tables its second `[`. And a key or a header lies on one line. A document with fewer of
+  those characters than the node budget, and with no line of 32 dots, half the depth budget, gives
+  `tomllib` no more to build than one within the budgets does: no key or header of more than 32
+  parts, and no more tables than the budget. The copy counts it after, as before. The dots of each
+  line that holds one are counted from its first, which takes two passes over the text at most and
+  a step for each such line. A regular expression that looked for 32 dots on a line was tried
+  first, and rejected: it tried each dot as the first, and took up to 32 passes.
+- **A regular expression over the text alone was rejected.** It cannot tell a key from a string or
+  a comment that looks like one, and a multi-line string spans lines, so it would refuse a document
+  for a URL with many dots in a string or let through a key that a string seemed to hide.
+- **Parsing in a process of its own, with limits on its memory and time, was rejected.** A process
+  for each document costs tens of milliseconds, and macOS and Windows cap a process's memory
+  otherwise than Linux does, or not at all.
+- **Changing `tomllib`'s private functions was rejected.** They are no interface: in Python 3.13.14
+  and 3.14.6 they refuse a key of more parts than the recursion limit, 1,000, which 3.11 and 3.12 do
+  not, and which still leaves the product of a header's parts and the keys below it. **Copying a
+  parser with budgets of its own into the package was rejected** too: it would be a second parser
+  of TOML to keep, and to keep up with TOML 1.1.
+- **A budget of bytes was rejected.** 32 KB took 1.0 GB, and real files hold up to 169 KB.
+- **A budget of tables for TOML alone was rejected.** The most tables that a real document makes is
+  2,150, so one of 20,000 would refuse none of them, but a document within the node budget would be
+  read as JSON or YAML and not as TOML. Within the budgets, `tomllib` takes at most about 300 MB,
+  for 410 KB of keys of 64 parts, and a megabyte of YAML up to 150 MB.
+- **What real files hold.** The histories of 19 public repositories that hold many TOML files, the
+  last commit of 20 more, and 18 other repositories hold 18,975 distinct TOML documents of up to
+  1 MB. Of those that `tomllib` parses, no key has more than 6 parts, no header more than 7, and no
+  path more than 8; the deepest is 12 levels deep, and the most nodes are 8,612, in 2,150 tables,
+  helix's `languages.toml`.
+- **Real documents read as they did.** Each of the 18,026 that `tomllib` parses, and of the 18,063
+  that `tomli` 2.5, which reads TOML 1.1, parses, is let through with budgets of its own depth and
+  nodes, and refused with one less of either. With the budgets of `load.py`, 4 of them are read
+  before they are parsed, `tomli`'s tests of lines of 40,000 characters, and the two counts let the
+  rest through. Every TOML document there reads as it did, or is left unread as it was, with the
+  same message.
+- **What it costs.** Reading the largest real TOML files and some at the 99th, 90th, and 50th
+  percentile of size takes 2.8 percent more instructions. Rust's `bootstrap.example.toml`, nearly
+  all comments, takes 33 percent more, 4 million instructions, to count the dots of its lines, and
+  no other more than 7 percent. A document within the budgets that the two counts do not let
+  through is read whole, and takes up to 43 percent more, as 40,000 keys of 6 parts, 829 KB, do.
+- **TOML 1.1 is read too.** It lets an inline table span lines and end in a comma, so a `tomllib`
+  that reads it is not refused a document that it parses.
+- **What holds it.** `tests/unit/test_toml_scan.py` counts documents of every form against what
+  `tomllib` parses, `tests/security/test_config_inputs.py` bounds the memory of the reading and
+  analyzes a commit with each shape, `tests/unit/test_document_deadline.py` stops the reading at a
+  key, and `tests/performance/test_performance.py` times a megabyte of keys and headers at the
+  budgets.
+- **What is left.** `tomllib`'s own parse is not interrupted, and within the budgets it takes up to
+  2.4 seconds and 300 MB.
+
 ## A name in a message is shown as text alone (2026-12-20)
 
 The tool's own configuration is a file of the repository it analyzes, so a pull request can change
@@ -840,9 +930,9 @@ of processor time, for both.
   `tests/security/test_schema_inputs.py` and `tests/security/test_config_inputs.py` analyze a commit
   with a long string under aliases.
 - **What is left.** One document's parse or copy is not interrupted, so the last one read may go
-  seconds past the deadline. And `tomllib` takes memory that grows with the square of the parts of
-  one dotted key: 16,000 parts, in 32 KB, take 1.0 GB. A TOML file is read only where
-  `paths.config_files` names it.
+  seconds past the deadline. `tomllib` took memory that grows with the square of the parts of one
+  dotted key, 1.0 GB for 16,000 parts in 32 KB, until the entry of 2026-12-23 above counted a TOML
+  document before it is parsed.
 
 ## A YAML alias counts as all the nodes it stands for (2026-12-20)
 

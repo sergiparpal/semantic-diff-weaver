@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import time
 
 import pytest
@@ -20,6 +21,7 @@ from semantic_diff_weaver.models import (
     ScoreExplanation,
     WeaverConfig,
 )
+from semantic_diff_weaver.schema_diff.load import DocumentError, load_document
 from semantic_diff_weaver.selection import MAX_SELECTION_FILES, select_tests
 from semantic_diff_weaver.semantic_candidates import build_candidates
 from semantic_diff_weaver.service import analyze
@@ -395,3 +397,35 @@ def test_finding_where_packages_are_is_bounded_in_time() -> None:
     assert layout.found == {("scripts", "a")}
     assert all(len(homes[path]) == 50_000 for path in imports)
     assert elapsed < 5.0
+
+
+def _toml_lines(line: str, size: int, tail: str = "") -> str:
+    """`line`, numbered from 0, as many times as reach `size` characters, then `tail`."""
+    lines, length = [], 0
+    while length < size:
+        lines.append(line.format(len(lines)))
+        length += len(lines[-1])
+    return "".join(lines) + tail
+
+
+A_MEGABYTE_OF_TOML = {
+    "keys-at-the-depth-budget": _toml_lines(
+        "k{}." + ".".join("a" * 63) + " = 1\n", 1_000_000, "[z]\n"
+    ),
+    "keys-of-8": _toml_lines("k{}." + ".".join("a" * 7) + " = 1\n", 1_000_000, "[z]\n"),
+    "headers-at-the-depth-budget": _toml_lines("[" + ".".join("a" * 63) + ".t{}]\n", 1_000_000),
+}
+
+
+@pytest.mark.performance
+@pytest.mark.no_cover
+@pytest.mark.parametrize("text", A_MEGABYTE_OF_TOML.values(), ids=A_MEGABYTE_OF_TOML)
+def test_a_megabyte_of_toml_at_its_budgets_is_read_in_time(text: str) -> None:
+    """Dotted keys of as many parts as the depth budget, and of eight, each opening tables of its
+    own, took `tomllib` 5.5 and 3.0 seconds, and only then were they refused for their nodes. They
+    are refused as the reading before the parse reaches the node budget. Headers of as many parts
+    are read whole, and then parsed."""
+    started = time.process_time()
+    with contextlib.suppress(DocumentError):
+        load_document("a.toml", text)
+    assert time.process_time() - started < 2.0

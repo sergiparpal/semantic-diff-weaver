@@ -215,19 +215,29 @@ import.
   that does not parse from a file of no interest searches its text in time linear in its length.
   `tests/security/test_schema_inputs.py` holds the adversarial regressions.
 - A configuration file `paths.config_files` names is read the same way, a TOML one with the
-  standard library's `tomllib`, under the same budgets. Such files hold secrets more often than
-  any other, and every value a finding shows passes the same redaction, so a password, what is nested
-  under a key such as `credentials`, a credential-bearing DSN, an `Authorization` value, or a token
-  reaches no evidence, model input, or output. The globs are repository-relative patterns, validated
-  like `include`; they name files of the diff, never a path outside the repository, and a named
-  symbolic link is not read but counted as `unreadable_config_file`, which leaves the analysis
-  incomplete. The two revisions are compared in memory that grows with the documents read, not with
-  a key's length times the values under it: the dots of each key divide it into names, both
-  revisions set their values in one tree of those names, and a dotted path is written only for a
-  value that changed, as far as the 1,200 characters a finding reads of one. The keys of one
-  revision may hold 200,000 names, each dot one more and each alias counted again, so aliases of a
-  key of many dots cannot hold the analysis; past that the file is left unread, as one past the
-  budgets of its reading is.
+  standard library's `tomllib`, under the same budgets. `tomllib` checks none while it parses, and
+  keeps a tuple of its own for each table on a dotted key's way, the header's parts and as many of
+  the key's: a key of 16,000 parts, in 32 KB, took it 1.0 GB, and 40,000 short keys below a header
+  of 1,000 parts 6.4 seconds. So a TOML document is first read as far as where each header, key, and
+  value starts and ends, with strings, multi-line ones included, and comments passed over whole, and
+  one that the copy would refuse for its depth or its nodes is refused before it is parsed, a key
+  or a header as soon as its parts pass the depth budget; the deadline is asked at each header and
+  key. Two counts of its characters let most documents through unread: one with fewer `=`, `[`,
+  `.`, and `,` than the node budget, and no line of 32 dots, gives `tomllib` no more to build than
+  one within the budgets. Within them, `tomllib` still takes up to 300 MB and 2.4 seconds, for
+  410 KB of keys of 64 parts, and a megabyte of YAML up to 150 MB. Such files hold secrets more
+  often than any other, and every value a finding shows passes the same redaction, so a password,
+  what is nested under a key such as `credentials`, a credential-bearing DSN, an `Authorization`
+  value, or a token reaches no evidence, model input, or output. The globs are repository-relative
+  patterns, validated like `include`; they name files of the diff, never a path outside the
+  repository, and a named symbolic link is not read but counted as `unreadable_config_file`, which
+  leaves the analysis incomplete. The two revisions are compared in memory that grows with the
+  documents read, not with a key's length times the values under it: the dots of each key divide it
+  into names, both revisions set their values in one tree of those names, and a dotted path is
+  written only for a value that changed, as far as the 1,200 characters a finding reads of one. The
+  keys of one revision may hold 200,000 names, each dot one more and each alias counted again, so
+  aliases of a key of many dots cannot hold the analysis; past that the file is left unread, as one
+  past the budgets of its reading is.
   `tests/security/test_config_inputs.py` holds the adversarial regressions.
 - The commits up to the base are untrusted Git metadata, read for the test files that changed with
   the code: through the same Git boundary, with `git log --no-merges --no-renames --no-ext-diff

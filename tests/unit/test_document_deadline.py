@@ -59,6 +59,17 @@ def test_no_document_is_read_once_the_time_is_spent(path: str, text: str) -> Non
         load_document(path, text, Deadline(1.0))
 
 
+def test_a_toml_document_read_before_it_is_parsed_is_stopped_where_the_time_ends() -> None:
+    """One that two counts of its characters do not tell apart is read before `tomllib` parses it,
+    and the time is asked at each header and each key."""
+    # Once before the document, and at its key `a`, its header, and its key `c`.
+    text = "a = '" + "." * 40 + "'\n[b]\nc = 1\n"
+    assert load_document("a.toml", text, Deadline(5.0)) == {"a": "." * 40, "b": {"c": 1}}
+    for seconds in (1.0, 2.0, 3.0, 4.0):
+        with pytest.raises(DocumentError, match="time limit"):
+            load_document("a.toml", text, Deadline(seconds))
+
+
 def test_a_comparison_is_stopped_where_the_time_ends() -> None:
     old, new = _api("string"), _api("integer")
     deltas, _ = compare_documents("a.yaml", old, new, "openapi", Deadline(11.0))

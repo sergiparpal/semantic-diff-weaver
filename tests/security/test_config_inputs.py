@@ -12,6 +12,7 @@ import pytest
 
 from semantic_diff_weaver.cli import EXIT_SUCCESS, main
 from semantic_diff_weaver.schema_diff.deltas import MAX_SYMBOL_CHARS
+from semantic_diff_weaver.schema_diff.load import DocumentError, load_document
 from semantic_diff_weaver.service import analyze
 from tests.conftest import git
 
@@ -27,6 +28,27 @@ def _aliased(key: str, value: int) -> str:
         aliases = ", ".join(f"x{index}: *a{level - 1}" for index in range(9))
         lines.append(f"a{level}: &a{level} {{{aliases}}}\n")
     return "".join(lines)
+
+
+def _dotted(parts: int) -> str:
+    return ".".join(["a"] * parts)
+
+
+def _lines(line: str, size: int, tail: str = "") -> str:
+    """`line`, numbered from 0, as many times as reach `size` characters, then `tail`."""
+    lines, length = [], 0
+    while length < size:
+        lines.append(line.format(len(lines)))
+        length += len(lines[-1])
+    return "".join(lines) + tail
+
+
+# A key of 16,000 parts, in 32 KB, and 40,000 short dotted keys below a header of 1,000 parts, in
+# 511 KB: `tomllib` took 1.0 GB to parse the first and 6.4 seconds the second.
+LONG_TOML_KEY = f"{_dotted(16_000)} = 1\n"
+KEYS_BELOW_A_LONG_HEADER = f"[{_dotted(1_000)}]\n" + "".join(
+    f"k{index}.b = 1\n" for index in range(40_000)
+)
 
 
 def _envelope(repo_factory, old: dict[str, str], new: dict[str, str]) -> dict:
@@ -135,6 +157,8 @@ def test_a_secret_in_a_tagged_collection_reaches_no_output(repo_factory, shape: 
         # 4,817 decimal digits, where Python writes no integer of more than 4,300.
         ("config/huge.yaml", "a: 0x" + "f" * 4_000 + "\n"),
         ("settings.toml", "a = 0x" + "f" * 4_000 + "\n"),
+        ("settings.toml", LONG_TOML_KEY),
+        ("settings.toml", KEYS_BELOW_A_LONG_HEADER),
     ],
     ids=[
         "alias-bomb",
@@ -147,6 +171,8 @@ def test_a_secret_in_a_tagged_collection_reaches_no_output(repo_factory, shape: 
         "aliased-text",
         "huge-yaml-integer",
         "huge-toml-integer",
+        "long-toml-key",
+        "toml-keys-below-a-long-header",
     ],
 )
 def test_a_hostile_configuration_file_is_left_unread_not_run(
@@ -216,6 +242,33 @@ def test_a_long_key_above_many_values_is_compared_in_memory_linear_in_the_file(
     assert warning in analysis["warnings"]
     symbols = {item["evidence"][0]["symbol"] for item in analysis["behavior_changes"]}
     assert symbols and all(len(symbol) == MAX_SYMBOL_CHARS for symbol in symbols)
+
+
+@pytest.mark.parametrize(
+    ("text", "message", "most"),
+    [
+        (f"{_dotted(8_000)} = 1\n", "depth", 1_000_000),
+        (f"[{_dotted(1_000)}]\n" + _lines("k{}.b = 1\n", 50_000), "depth", 1_000_000),
+        (_lines("k{}." + _dotted(63) + " = 1\n", 1_000_000, "[z]\n"), "node", 64_000_000),
+    ],
+    ids=["long-key", "keys-below-a-long-header", "keys-at-the-depth-budget"],
+)
+def test_a_toml_document_past_its_budgets_is_refused_before_it_is_parsed(
+    text: str, message: str, most: int
+) -> None:
+    """Every key with dots kept `tomllib` a tuple for each table on its way, the header's parts and
+    as many of its own: a key of 8,000 parts, in 16 KB, took 260 MB, 1,000 parts of a header over
+    4,500 dotted keys, in 50 KB, 37 MB, and a megabyte of dotted keys of 64 parts 640 MB, each of
+    them refused only after the parse. A megabyte of keys at the depth budget is the most that the
+    reading before it takes."""
+    tracemalloc.start()
+    try:
+        with pytest.raises(DocumentError, match=message):
+            load_document("settings.toml", text)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < most
 
 
 def test_a_symlinked_configuration_file_is_not_read_and_is_not_complete(tmp_path: Path) -> None:
