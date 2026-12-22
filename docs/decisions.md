@@ -151,6 +151,42 @@ validate registration without requiring Hermes or a live model.
   loads in Hermes's dependency environment with both tools and analyzes a change with Pydantic
   2.14.1 and PyYAML 6.0.3, and entry-point and directory discovery pass.
 
+## Compatibility snapshot (2026-12-23)
+
+- Hermes v1.0.8 came out on 2026-12-20, 2,089 commits after v1.0.7 by GitHub's comparison, and the
+  weekly `hermes-release` workflow opened issue 258 for it the next day. `hermes-current` moves to
+  it: tag `v1.0.8`, commit `a6a705983d77be85fa50121eb5f7768f4f6c321d`, and uv 0.13.5, which its
+  installer still pins.
+- Compared file by file between v1.0.7 and v1.0.8:
+  - Identical: `agent/plugin_llm.py`; the module `tools.plugin_guard` that forwards to the scanner,
+    and the scanner's step-down of a finding in a test tree; the admission module; the publication
+    of a plugin selection; the plugin manager's module; the registration of skills; and
+    `hermes_cli/version_info.py`. The signatures of `register_tool`, `register_skill`,
+    `PluginManager.discover_and_load`, and `list_plugins` are as before, and Hermes still requires
+    Python 3.11 to 3.14.
+  - The install-time scanner is still `plugin-guard-v17`. Its pattern set is `skills-guard-v19`,
+    whose one new rule lowers a finding in a skill, not a plugin, and its report now shows an
+    unprintable character of a scanned path or match as its escape.
+  - Hermes's lock now resolves Pydantic 2.14.4 and PyYAML 6.0.4, where v1.0.7's resolved 2.14.1
+    and 6.0.3; both are inside the ranges this package admits.
+  - `hermes plugins list` names a plugin whose manifest does not parse "invalid manifest", where it
+    named it "enabled" when enabled, and its JSON is written from plain values. This plugin's
+    manifest parses, so the listing the install check reads names it "enabled" as before.
+  - The tag's `pyproject.toml` still declares 1.0.6, as v1.0.7's did. `scripts/verify_hermes.py`
+    tells a build from a tag by its install from a directory since the snapshot below, so it
+    names the release as Hermes names itself.
+  - What else changed is off this plugin's path: `PluginContext` gains `media`, `inventory`, and
+    `register_subagent_observer`, which the plugin does not use; a dependency environment that a
+    kill interrupts is marked so that it is reclaimed sooner; a selection of plugins is kept in a
+    cache between launches; and by default language servers are off and none is downloaded.
+- The job's steps ran locally first, in a sandbox that hid the home directory and passed on no
+  variable of the shell's. The install enabled the plugin at the first try, and the scan gave
+  `caution` with the counts v1.0.7 gives in CI for the code this change started from: 1 high, in
+  `tests/security/test_hidden_changes.py`, 175 medium, and 16 low. The plugin loaded with both tools
+  and analyzed a change on Pydantic 2.14.4 and PyYAML 6.0.4, and entry-point and directory
+  discovery passed. Both checks named the release "1.0.8 (source checkout a6a705983d77)", and the
+  scanner found the same findings in this change as in its parent.
+
 ## Compatibility snapshot (2026-12-18)
 
 - Hermes v1.0.6 came out on 2026-12-16, ten hours after v1.0.5, and v1.0.7 on 2026-12-18, 767
