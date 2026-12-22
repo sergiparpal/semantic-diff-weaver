@@ -77,7 +77,10 @@ content decides: an OpenAPI 3 or Swagger 2 root, or a JSON Schema whose `$schema
 meta-schema. `load.py` parses JSON with the standard library and YAML with a subclass of the
 configuration loader's budgeted `SafeLoader`, which counts an alias as all it stands for, since a
 few can make a small file a large tree. It then copies the result into plain data under the same
-node and depth budgets, whatever the format, with no string that UTF-8 does not write. `compare.py`
+node and depth budgets, whatever the format, with no string that UTF-8 does not write. A TOML
+document, which `tomllib` parses with no budget, is counted first by `toml_scan.py`, which reads
+where its keys and values start and end, and is refused before it is parsed where the copy would
+refuse it after. `compare.py`
 compares operations by method and route — parameters, request bodies, responses, media types,
 and the security each requires — then global security, servers, and reusable schemas, and within
 a schema the keywords that decide what is accepted or returned. Each delta records whether its

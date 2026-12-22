@@ -129,6 +129,22 @@
   the largest of 12,324 real commits, 29 million characters of YAML, takes 27 seconds, as it did.
   `docs/decisions.md` records the ways weighed and the counts. No error code, evidence ID, or schema
   changes.
+- **Security:** a TOML configuration file is refused before it is parsed where the copy of it would
+  be refused after, for its depth or its nodes. `tomllib` checks no budget, keeps a tuple for each
+  table on a dotted key's way, the header's parts and as many of the key's, and cannot be stopped
+  by the deadline that the documents of a change share. So a key of 16,000 parts, 32 KB of a pull
+  request that names the file in `paths.config_files`, took 1.0 GB to be left unread, one of 32,000
+  more than 3 GB, 40,000 short keys below a header of 1,000 parts took 6.4 seconds, and a megabyte
+  of dotted keys of 64 parts 5.8 seconds and 671 MB. The document is now
+  read first as far as where each header, key, and value starts and ends, with strings and comments
+  passed over whole, and counted as the copy counts it; the deadline is asked at each header and
+  key. Those files are refused in at most 0.17 seconds and 70 MB. Two counts of characters let most
+  documents through unread: in the histories of 57 repositories, 4 of the 18,026 TOML documents
+  that `tomllib` reads were read first, each with a line of 40,000 characters. Each of them was
+  counted as the copy counts it, every TOML document there reads as it did or is left unread as it
+  was, and a real file takes 2.8% more instructions. Within the budgets `tomllib` can still take
+  300 MB, for 410 KB of keys of 64 parts. `docs/decisions.md` records the ways weighed and the
+  counts. No error code, evidence ID, or schema changes.
 - **Security:** a name that a repository chooses, such as a key, a path, or a symbol, is shown as
   text alone in every error, warning, and reason, and cut at 200 characters. The command line
   printed a refused key of `.semantic-diff-weaver.yaml` as the file holds it, for an analysis and

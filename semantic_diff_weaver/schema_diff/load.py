@@ -4,8 +4,9 @@ The document is untrusted repository content. It is parsed with the standard lib
 TOML decoder, or with a budgeted subclass of PyYAML's SafeLoader, which builds nothing but plain
 data and counts an alias as all it stands for: a few can make a small file a large tree to walk.
 What was parsed is then copied into plain JSON-shaped values under the same node and depth budgets,
-whatever its format, and every string of the copy is one that UTF-8 writes. Nothing a document
-names — a `$ref`, a URL, a file — is ever followed.
+whatever its format, and every string of the copy is one that UTF-8 writes. A TOML document that
+the copy would refuse is refused before it is parsed (see `toml_scan`), since `tomllib` checks no
+budget. Nothing a document names — a `$ref`, a URL, a file — is ever followed.
 
 The budgets bound one document, and a change may hold 64 MiB of them, so all of them share a
 deadline too: a document that it stops, or that comes after, is one left unread.
@@ -22,6 +23,7 @@ from typing import Any, ClassVar
 
 from ..ast_diff.limits import Deadline
 from ..config import YAML_ERRORS, BoundedSafeLoader
+from .toml_scan import Refusal, toml_refusal
 
 MAX_DOCUMENT_NODES = 200_000
 MAX_DOCUMENT_DEPTH = 64
@@ -40,6 +42,17 @@ _HALF_ESCAPE = re.compile(r"\\(?:u|U0000)[dD][89a-fA-F]")
 # Plain JSON-shaped data: a dict with string keys, a list, a string, a number, a bool, or None.
 JsonValue = Any
 
+_TIME_SPENT = "The documents of the change exceed their time limit."
+_TOO_MANY_NODES = "The document exceeds its node limit."
+_TOO_DEEP = "The document exceeds its depth limit."
+_UNREADABLE = "The document is not JSON, TOML, or YAML that reads within its budgets."
+_REFUSALS: dict[Refusal, str] = {
+    "depth": _TOO_DEEP,
+    "nodes": _TOO_MANY_NODES,
+    "syntax": _UNREADABLE,
+    "time": _TIME_SPENT,
+}
+
 
 class DocumentError(ValueError):
     """A document that cannot be read within its budgets."""
@@ -53,7 +66,7 @@ def check_time(deadline: Deadline | None) -> None:
     at every call, and the same document takes 17 times as long.
     """
     if deadline is not None and deadline.reached():
-        raise DocumentError("The documents of the change exceed their time limit.")
+        raise DocumentError(_TIME_SPENT)
 
 
 class _DocumentLoader(BoundedSafeLoader):
@@ -91,9 +104,9 @@ class _PlainCopy:
     def of(self, value: Any, depth: int = 0) -> JsonValue:
         self._room -= 1
         if self._room < 0:
-            raise DocumentError("The document exceeds its node limit.")
+            raise DocumentError(_TOO_MANY_NODES)
         if depth > MAX_DOCUMENT_DEPTH:
-            raise DocumentError("The document exceeds its depth limit.")
+            raise DocumentError(_TOO_DEEP)
         if isinstance(value, dict):
             # YAML reads an unquoted response code such as `200:` as an integer key.
             return {self._text(key): self.of(item, depth + 1) for key, item in value.items()}
@@ -142,6 +155,11 @@ def load_document(path: str, text: str, deadline: Deadline | None = None) -> Jso
         if path.endswith(".json"):
             loaded = json.loads(text)
         elif path.endswith(".toml"):
+            # Refused before it is parsed where the copy would refuse it after: `tomllib` checks
+            # no budget, and some keys take it memory that grows with the square of their parts.
+            refused = toml_refusal(text, MAX_DOCUMENT_DEPTH, MAX_DOCUMENT_NODES, deadline)
+            if refused is not None:
+                raise DocumentError(_REFUSALS[refused])
             loaded = tomllib.loads(text)
         else:
             # A bounded subclass of SafeLoader: budgets, and no constructor beyond the safe ones.
@@ -154,6 +172,4 @@ def load_document(path: str, text: str, deadline: Deadline | None = None) -> Jso
     except DocumentError:
         raise
     except YAML_ERRORS as exc:
-        raise DocumentError(
-            "The document is not JSON, TOML, or YAML that reads within its budgets."
-        ) from exc
+        raise DocumentError(_UNREADABLE) from exc
