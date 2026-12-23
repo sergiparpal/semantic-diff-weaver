@@ -205,17 +205,18 @@
   redaction of one text 4.97 on one of them, and the check of one source 11.87 on macOS. What each
   makes of its input is still checked on every leg. The test that compares a schema's long names in
   little memory now has 120 seconds, not 30.
-- **Tests:** CI tests Hermes v1.0.7, the current release, which came out on 2026-12-18. The
-  `hermes-current` job builds it from its tag, pinned to commit `364f6582`, with uv 0.13.5, which
-  its installer still pins. From 2026-12-16 it tested v1.0.5, and it skips v1.0.6, which came out
-  that night. For this plugin, what it and the install check read from Hermes is unchanged:
+- **Tests:** CI tests Hermes v1.0.8, the current release, which came out on 2026-12-20. The
+  `hermes-current` job builds it from its tag, pinned to commit `a6a70598`, with uv 0.13.5, which
+  its installer still pins. From 2026-12-16 it tested v1.0.5 and from 2026-12-18 v1.0.7, and it
+  skips v1.0.6. For this plugin, what it and the install check read from Hermes is unchanged:
   `agent/plugin_llm.py`, the install-time scanner, still `plugin-guard-v17`, the signatures of
-  `register_tool` and `register_skill`, the plugin manager's discovery and listing, and the modules
-  by which `hermes plugins install --enable` installs and enables a plugin that is not a model
-  provider. v1.0.7's own metadata calls it 1.0.6, so `scripts/verify_hermes.py` now tells a Hermes
-  built from its tag by its install from a directory, not only by the `0.0.0` its metadata carried
-  before, and names it as Hermes names itself, 1.0.7. `docs/decisions.md` records the
-  compatibility snapshot.
+  `register_tool` and `register_skill`, and the plugin manager's discovery. `hermes plugins install
+  --enable` and `hermes plugins list` now print what they quote from a plugin as text alone, and
+  install, enable, and list this plugin as before. Hermes's lock now resolves Pydantic 2.14.4 and
+  PyYAML 6.0.4, where v1.0.7's resolved 2.14.1 and 6.0.3. The metadata of both releases calls them
+  1.0.6, so `scripts/verify_hermes.py` now tells a Hermes built from its tag by its install from a
+  directory, not only by the `0.0.0` its metadata carried before, and names it as Hermes names
+  itself. `docs/decisions.md` records the two compatibility snapshots.
 - **Tests:** a grader of the Claude Code skill's eval suite no longer fails a right answer for its
   bold. In 0.36.0's run, `triggers-in-spanish` answered "Una cesta con **exactamente** `MAX_ITEMS`
   artículos antes se rechazaba y ahora se acepta", and the pattern of `says-five-is-now-allowed` let
