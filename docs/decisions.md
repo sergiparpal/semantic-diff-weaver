@@ -752,6 +752,62 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Output-affecting corrections (2026-12-23, an attempt alone is no retry)
+
+In the tenth field judgment the user judged seven claim-ledger cards noise because their
+`retry_timeout_change` had no retry, wait, or timeout in its code, and the notes of four useful
+findings in the same category called it wrong. The category rules read a retry in any of the words
+`retry`, `retries`, `attempt`, `attempts`, `timeout`, `sleep`, `backoff`, and `deadline`. A trace of
+which words named each delta showed that 12 of the field's 20 retry deltas rested on `attempt` or
+`attempts` alone. They were a turn's record of the checks it ran, a measure's list of the requests
+it sent, and a regex `ATTEMPTS` over a footer. No development case's retry delta rested on them
+alone: each also names a retry, a sleep, or a timeout, as stamina#109's `_make_stop` compares
+`timeout` beside `attempts`.
+
+**The correction.** `attempt` and `attempts` leave the words that name a retry, as `limit` left them
+on 2026-11-13: an attempt is one try of anything, and code that keeps, counts, or shows attempts
+changes no retry policy unless it also names a retry, a timeout, a sleep, a backoff, or a deadline.
+Such code is read as whatever else it says. Two rules keep both words:
+- a changed loop (`SDW-RULE-LOOP`), since a loop whose names say attempt repeats a try,
+  `for attempt in range(3)`;
+- a configuration key (`SDW-RULE-CONFIG-RETRY`), since `max_attempts` sets how many tries there are.
+
+Five of the field's 20 retry deltas rest on `deadline` alone, and this correction leaves them as
+they are: a string `'over_deadline'` compared with `==`, and a `deadline=deadline` passed along in a
+call whose other arguments changed. Two of the seven noise cards are of that kind.
+
+**Measured.** The criterion was written and sealed before the fix existed. A note narrowing the fix
+to keep loops was sealed before the fix ran on anything.
+- **In sample.** The five noise cards that rest on attempts lose the category, and the two real
+  timeouts keep it: `_extract`, which compares the time spent with `settings.timeout_s`, and `main`,
+  which builds a `Deadline` of 23 seconds.
+- **Development.** No analysis of the 180 development cases changes, at 468 findings, 450
+  obligations, and 370 cards. Six redis-py analyses first differed in their test selection: the
+  10-second budget for following the tests' imports ran out while another session kept the load
+  near 49. Run again one at a time under a load of 4, as a note written before any other output was
+  read required, they are equal.
+- **Out of sample.** 751 first-parent commits of seven repositories of the author's (burgess,
+  adaptive-policy-compilation, mutation-study, distiller, claim-ledger, meal-manager, and one
+  private repository), less the claim-ledger commits whose field analyses gave the retry cards: 598
+  with findings, 143 empty, and 10 past the limits of changed lines or files with both trees.
+  - Every analysis keeps its success and its test selection. One analysis's test selection first
+    differed for the same 10-second budget and is equal when run again.
+  - No finding at a place where main names no retry changes.
+  - 9 places in 3 commits lose `retry_timeout_change`, and 38 in 21 commits keep it.
+  - Findings go from 12,446 to 12,444, obligations from 12,490 to 12,488, and cards from 11,762 to
+    11,759.
+- **What moves is no retry.** The user judged the 9 places blind, mixed with 10 of the 38 as
+  controls and shown by their diffs alone. None of the 9 changes how many times code retries, how
+  long it waits between tries, or when a deadline runs out. Each records or shows the attempts a
+  call made, or adds a subcommand, where the criterion allowed two of the 9 to be retries.
+- **What stays is not all retry.** 4 of the 10 controls are retries: a lock release that now loops
+  until a timeout, a steal that stopped retrying, a spacing of requests with a retry on HTTP 429,
+  and a timeout on pip. The other 6 mention a timeout or a deadline without changing one: a
+  configuration check that compares two of them, a message shown when one runs out, a deadline
+  passed along, a handler for `TimeoutExpired`. The category still reads such a mention as a change,
+  as it does `deadline` in the field. This correction does not reach that, and the controls were no
+  part of the criterion.
+
 ## Output-affecting corrections (2026-12-23, a private callable no code left calls)
 
 The entry of 2026-11-30 below drops "Check former contract behavior" for a private callable whose

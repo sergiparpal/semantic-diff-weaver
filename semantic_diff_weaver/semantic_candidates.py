@@ -34,16 +34,20 @@ VALIDATION_TERMS = (
 # A limit is no retry: every loop has one, `while len(payload) > limit` shrinks a payload until it
 # fits, and a query's `.limit(n)` caps how many rows come back, as apscheduler#1146's MongoDB
 # cursors do. A changed limit is read as what else its code says, a boundary when it compares one.
+# Nor is an attempt alone: it is one try of anything, and code that keeps, counts, or shows them
+# changes no retry policy unless it names a retry, a timeout, a sleep, a backoff, or a deadline too.
+# claim-ledger's `attempts` hold the checks a turn ran and the requests a measure sent.
 RETRY_TERMS = (
     "retry",
     "retries",
-    "attempt",
-    "attempts",
     "timeout",
     "sleep",
     "backoff",
     "deadline",
 )
+# But a loop whose names say attempt repeats a try, `for attempt in range(3)`, and a configuration
+# key such as `max_attempts` sets how many there are.
+RETRY_OR_ATTEMPT_TERMS = (*RETRY_TERMS, "attempt", "attempts")
 SIDE_EFFECT_TERMS = (
     # A warning reaches whoever runs the code, as `pytest.warns` observes; it depends on nothing.
     "warn",
@@ -428,7 +432,7 @@ def _classify_loop(
 ) -> Classification | None:
     if delta.kind != "loop_change":
         return None
-    if _contains(combined, RETRY_TERMS):
+    if _contains(combined, RETRY_OR_ATTEMPT_TERMS):
         return (
             BehaviorCategory.RETRY_TIMEOUT,
             "A loop, retry, or stop condition appears to have changed.",
@@ -1178,7 +1182,7 @@ def _classify_config(
             "SDW-RULE-CONFIG-AUTH",
         ),
         (
-            _contains(key, RETRY_TERMS),
+            _contains(key, RETRY_OR_ATTEMPT_TERMS),
             BehaviorCategory.RETRY_TIMEOUT,
             "retry or timeout setting",
             "How long the program waits, or how often it tries again, changes where it reads it.",
