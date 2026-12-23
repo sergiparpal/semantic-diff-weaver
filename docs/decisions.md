@@ -752,6 +752,64 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Output-affecting corrections (2026-12-23, a private callable no code left calls)
+
+The entry of 2026-11-30 below drops "Check former contract behavior" for a private callable whose
+changed signature every call followed: each symbol the call graph finds calling it has a finding
+whose changed calls include a new call to it. In the tenth field judgment the user judged five
+cards of claim-ledger noise for the same reason, that no code makes the former call or still uses
+the callable. Each came from a case that rule, or its like for a removed symbol, missed:
+
+1. **A caller the change adds.** `_blocks` and `_footer` were called only from the `_render` the
+   same push added. An added symbol has no changed call, so the rule read it as a caller left as it
+   was.
+2. **A changed call folded into a changed raise.** `audit` passed `_stopped` a new argument and
+   changed a `raise`; `ast_diff.compare.suppress_redundant_deltas` drops a symbol's `call_change`
+   beside a `raise_change`, and with it the new call the rule looks for.
+3. **A removed private callable whose callers went out with it.** `_collapses` and `_counts` were
+   called only from a `_render` that the push removed, and took "Check what still depends on the
+   removed …". A removed private symbol joins the finding of the changed call that stopped calling
+   it (`Context.stopping`), and a removed caller has no changed call.
+
+**The correction.**
+- **An added caller follows** (`evidence_scenarios._followed`). A caller the change adds counts as
+  following the new signature, since every call it makes is new.
+- **A raise keeps what the calls it stands for call anew.** `suppress_redundant_deltas` copies the
+  `called_anew` of the `call_change` it drops onto the symbol's `raise_change`, and `contexts_of`
+  reads it from either.
+- **A removed caller stops calling.** A removed symbol's delta records what its code called, by the
+  name each call was written with (`called_before`, a key of its own, since `semantic_candidates`
+  relates the findings of any delta that has `old_calls`). A removed private symbol then also joins
+  the finding of a removed symbol of its module that called it, but only where the call graph is
+  whole and no code left names it (`CallGraph.mentions`: its module's code by the bare name or as
+  an attribute, another module's as an attribute or by importing it). The removed symbol is in no
+  graph, so its references are read by name, which finds more than calls it; a caller left keeps
+  the obligation.
+- **What stays.** Every finding and its category, the test selection, a public callable's former
+  contract, and every obligation of a callable that code left still calls or names.
+
+**Measured.** The criterion was written and sealed before the fix existed, and the fix's tree
+recorded before any analysis ran with it.
+- **In sample.** The five field cards lose their obligation and share the one of their caller, or of
+  their own symbol's other change: the analyses of the two pushes keep their findings and hold 60
+  and 22 obligations where they held 62 and 24.
+- **Out of sample.** Every first-parent commit that changes a `.py` file on the main branches of
+  seven repositories of the author's (burgess, adaptive-policy-compilation, mutation-study,
+  distiller, claim-ledger, meal-manager, and one private repository), less the ranges reviewed in
+  earlier field tests and the two in-sample commits: 754 analyses, 655 with a file analyzed by both
+  trees. The obligations of twelve findings move, and all 655 analyses keep their findings and their
+  test selection; no other finding's obligations move, other than by sharing an obligation with one
+  of the twelve. No moved finding's callable has a call left outside the lines its commit adds, or,
+  where it was removed, any reference at the commit; three strings in tests name two of them, each
+  in `mock.patch.object`, which replaces the function and makes no call to it. The analyses hold
+  12,628 obligations where they held 12,636, and 11,880 cards where they held 11,888.
+  - Six of the twelve are the field's own changes: the commits that made them lie inside the ranges
+    the Action analyzed, which the criterion left in. Of the other six, three moved by the added
+    caller and three by the removed one. The raise's case has only the field's `_stopped`, and is
+    untested out of sample.
+- **Development cases.** On the 180 development cases no analysis changes, at 468 findings, 450
+  obligations, and 370 cards.
+
 ## A TOML document is counted before it is parsed (2026-12-23)
 
 A TOML file is read only where `paths.config_files` names it, with the standard library's

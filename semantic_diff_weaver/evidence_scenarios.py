@@ -322,8 +322,11 @@ class Change:
     internal: bool = False
     builtins: str | None = None
     # What every call the new side makes anew calls, as it is written, `self._clean`: a call
-    # whose arguments changed is one of them, however many calls changed.
+    # whose arguments changed is one of them, however many calls changed. A changed raise holds
+    # those of the changed calls it stands for (`ast_diff.compare.suppress_redundant_deltas`).
     called_anew: tuple[str, ...] = ()
+    # For a symbol removed, what its code called, as each call was written.
+    called_before: tuple[str, ...] = ()
     # Whether an added or removed symbol had a near-equal match it could not choose between.
     ambiguous: bool = False
     # The variables a changed assignment writes to.
@@ -497,6 +500,7 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         internal=bool(metadata.get("internal_calls")),
         builtins=builtins if (builtins := metadata.get("internal_builtins")) in _BUILTINS else None,
         called_anew=_strings(metadata.get("called_anew")),
+        called_before=_strings(metadata.get("called_before")),
         ambiguous=bool(metadata.get("ambiguous_match")),
         assigned_names=_strings(metadata.get("assigned_names")),
         symbol_kind=delta.symbol_kind,
@@ -2694,7 +2698,8 @@ class Context:
     leaves: tuple[str, ...] = ()
     # For a symbol the finding removes, the findings whose changed call stopped calling it: what
     # the code does in its place is where a test of that code sees what the symbol did, which
-    # the code's other findings, as a handler it gained, need not reach.
+    # the code's other findings, as a handler it gained, need not reach. And those of a symbol
+    # removed with it that called it, whose own finding says what went out.
     stopping: tuple[str, ...] = ()
 
 
@@ -2981,6 +2986,14 @@ def _node(behavior: BehaviorChange) -> tuple[str, str]:
     return first.path, first.symbol or "<module>"
 
 
+def _calls_ended(change: Change, *, removed: bool) -> tuple[str, ...]:
+    """The calls a change ended: a changed call's removed ones, and, with `removed`, all those of
+    a symbol it removed."""
+    if change.kind == "call_change":
+        return change.removed
+    return change.called_before if removed else ()
+
+
 def _callee(call: str) -> str:
     """A call's last name, as `extract` records it: `close` for `self.handler.close()`."""
     return call.split("(", 1)[0].rpartition(".")[2]
@@ -3059,14 +3072,17 @@ def _followed(
     changes: Mapping[str, Change],
     graph: CallGraph | None,
     called_anew: Mapping[tuple[str, str], set[str]],
+    added: Collection[tuple[str, str]] = (),
 ) -> tuple[tuple[str, ...], list[tuple[str, str]]]:
     """The IDs of the finding's evidence on a private callable's changed signature that every
     call to it followed, and the symbols calling it (see `Context.followed`).
 
     The call graph names each symbol whose own code calls the callable by its name, and each must
-    have a finding whose changed calls include a new call to it: a caller left as it was still
-    makes the call the former signature allowed, which is what the obligation asks about. Without
-    a graph, or with one its bounds cut short, no caller can be ruled out.
+    have a finding whose changed calls include a new call to it, or be one the change adds, all of
+    whose calls are new: claim-ledger's `_blocks` and `_footer` were called only from the `_render`
+    the change added. A caller left as it was still makes the call the former signature allowed,
+    which is what the obligation asks about. Without a graph, or with one its bounds cut short, no
+    caller can be ruled out.
     """
     if graph is None or graph.incomplete:
         return (), []
@@ -3088,7 +3104,7 @@ def _followed(
         # A constructor is called by its class's name.
         name = owner.rpartition(".")[2] if name == "__init__" and owner else name
         calling = sorted(graph.calling((item.path, symbol)))
-        if calling and all(name in called_anew.get(node, ()) for node in calling):
+        if calling and all(node in added or name in called_anew.get(node, ()) for node in calling):
             followed.append(item.id)
             callers.extend(calling)
     # The questions just asked may have been the ones that spent its budget.
@@ -3101,12 +3117,12 @@ def contexts_of(
     """By finding ID, what the call graph and the other findings say around each finding."""
     nodes = {behavior.id: _node(behavior) for behavior in behaviors}
     # By symbol, what the calls its changed code makes anew call: a call whose arguments changed
-    # is one of them.
+    # is one of them. A changed raise holds those of the changed calls it stands for.
     called_anew: dict[tuple[str, str], set[str]] = defaultdict(set)
     for behavior in behaviors:
         for item in behavior.evidence:
             change = changes.get(item.id)
-            if change is not None and change.kind == "call_change":
+            if change is not None and change.kind in ("call_change", "raise_change"):
                 called_anew[(item.path, item.symbol or "<module>")].update(
                     _callee(call) for call in change.called_anew
                 )
@@ -3121,7 +3137,7 @@ def contexts_of(
     found: dict[str, Context] = {}
     for behavior in behaviors:
         path, symbol = nodes[behavior.id]
-        followed, following = _followed(behavior, changes, graph, called_anew)
+        followed, following = _followed(behavior, changes, graph, called_anew, added)
         kind = primary_kind(behavior, changes, Context(followed=followed))
         readers = _readers_of(behavior, changes, graph) if graph is not None else ()
         callers: tuple[str, ...] = ()
@@ -3144,14 +3160,18 @@ def contexts_of(
             owner, _, name = symbol.rpartition(".")
             # A removed constructor was called by its class's name.
             name = owner.rpartition(".")[2] if name == "__init__" and owner else name
+            # A symbol removed with it that called it: claim-ledger's `_collapses` and `_counts`
+            # went out with `_render`, the only code that called them. Only where a whole graph
+            # shows that no code left names it, which would still depend on it.
+            gone = graph is not None and not graph.incomplete and not graph.mentions(path, name)
             for other in behaviors:
                 if other is behavior or nodes[other.id][0] != path:
                     continue
                 if any(
                     _callee(call) == name
                     for item in other.evidence
-                    if (change := changes.get(item.id)) is not None and change.kind == "call_change"
-                    for call in change.removed
+                    if (change := changes.get(item.id)) is not None
+                    for call in _calls_ended(change, removed=gone)
                 ):
                     # The code that stopped calling it, and the finding of the call that did.
                     related.append(nodes[other.id])

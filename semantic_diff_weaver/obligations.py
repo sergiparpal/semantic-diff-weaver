@@ -212,20 +212,20 @@ def _folded(
 ) -> dict[str, str]:
     """Each weakly anchored behavior another speaks for, to that other one.
 
-    A behavior whose scenario quotes a call that only computes a value, an assignment, or a
-    private symbol added or removed says where to look but not what to assert. The first behavior
-    of its symbol whose scenario does say it stands for both. Else, for a symbol removed, the
-    behavior whose changed call stopped calling it: distiller's `run` stopped calling
-    `_evaluated_runs` among calls that now print its report, and its first behavior, a new
-    handler, says nothing of what `_evaluated_runs` did. Else one of a related symbol, the
-    context's: the code calling an added private symbol, the code that stopped calling a removed
-    one, its class's own, and the class's other members where the change adds the class or
-    removes the symbol. Without one, an assignment joins the symbol's call, whose scenario asks at
-    least for the symbol's outcome, and a private symbol any behavior of a related symbol. A
-    function that changed only as the functions nested in it did joins the behavior of its
-    category on the first of them. Only behaviors whose coverage status agrees are linked, so
-    the obligation's status and candidates stay true of each, and a review question keeps its own.
-    An anchor that is linked in turn hands the link on; behaviors that would link in a circle keep
+    A behavior whose scenario quotes a call that only computes a value, an assignment, or a private
+    symbol added or removed says where to look but not what to assert. The first behavior of its
+    symbol whose scenario does say it stands for both. Else, for a symbol removed, the behavior
+    whose changed call stopped calling it: distiller's `run` stopped calling `_evaluated_runs` among
+    calls that now print its report, and its first behavior, a new handler, says nothing of what
+    `_evaluated_runs` did; or that of a symbol removed with it that called it. Else one of a related
+    symbol, the context's: the code calling an added private symbol, the code that stopped calling a
+    removed one or went out with it, its class's own, and the class's other members where the change
+    adds the class or removes the symbol. Without one, an assignment joins the symbol's call, whose
+    scenario asks at least for the symbol's outcome, and a private symbol any behavior of a related
+    symbol. A function that changed only as the functions nested in it did joins the behavior of its
+    category on the first of them. Only behaviors whose coverage status agrees are linked, so the
+    obligation's status and candidates stay true of each, and a review question keeps its own. An
+    anchor that is linked in turn hands the link on; behaviors that would link in a circle keep
     their own.
     """
     strong: dict[tuple[str, str], str] = {}

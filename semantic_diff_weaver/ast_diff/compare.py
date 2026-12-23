@@ -286,7 +286,22 @@ def suppress_redundant_deltas(deltas: list[StructuralDelta]) -> list[StructuralD
     result = list(deltas)
     result_kinds = {item.kind for item in result}
     if "raise_change" in result_kinds and "call_change" in result_kinds:
+        # What the dropped calls call anew stays known, on the raise: a private callable whose
+        # signature changed was followed by its callers when each calls it anew, and claim-ledger's
+        # `audit`, which passed `_stopped` a deadline and changed a raise, read as not calling it.
+        called_anew = sorted(
+            {
+                name
+                for item in result
+                if item.kind == "call_change"
+                for name in item.metadata.get("called_anew", ())
+            }
+        )
         result = [item for item in result if item.kind != "call_change"]
+        if called_anew:
+            for item in result:
+                if item.kind == "raise_change":
+                    item.metadata["called_anew"] = called_anew
     return result
 
 
@@ -1588,6 +1603,12 @@ def compare_symbol(
                 old.display or old.signature,
                 None,
                 ambiguous_match=old.match_ambiguous,
+                # What its code called, by the name each call was written with: a private
+                # callable only it called went out with it, as claim-ledger's `_collapses` did
+                # with `_render`. Not `old_calls`, which relates a changed call's findings.
+                called_before=sorted(
+                    {item.split("(", 1)[0] for item in feature_texts(old, "calls")}
+                ),
             )
         ]
     refactor = _refactor_without_behavior(path, old, new, hunk_id)
