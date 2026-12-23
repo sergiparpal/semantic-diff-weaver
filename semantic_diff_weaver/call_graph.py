@@ -725,6 +725,34 @@ class CallGraph:
         dataclass's field `extractor` only reads like a class `_Extractor`."""
         return self._spelling(node, called=False)
 
+    def mentions(self, path: str, name: str) -> bool:
+        """Whether indexed code may name a symbol `name` of the module at `path`: that module's
+        code by the bare name or as an attribute, another module's as an attribute or by importing
+        it. It serves a symbol the module no longer defines, which the graph does not hold, so its
+        references are read by name alone, which finds more than call it. A module the graph never
+        read may name anything."""
+        module = self.modules.get(path)
+        if module is None:
+            return True
+        if any(
+            name in item.names
+            or name in item.attributes
+            or name in item.own_attributes
+            or name in item.super_attributes
+            for item in module.symbols.values()
+        ):
+            return True
+        return any(
+            name in item.attributes
+            for other_path, other in self.modules.items()
+            if other_path != path
+            for item in other.symbols.values()
+        ) or any(
+            target.rpartition(".")[2] == name
+            for other in self.modules.values()
+            for target in other.imports.values()
+        )
+
     def handing_state(self, node: Node, slots: frozenset[str]) -> frozenset[Node]:
         """Those of the code calling `node` (see `calling`) that hand it their own instance, or
         what that holds, at one of `slots`, positions and keywords: `self._keep(self._dec, key,

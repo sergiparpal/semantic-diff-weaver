@@ -217,3 +217,96 @@ def test_a_changed_call_records_what_every_call_it_makes_anew_calls() -> None:
     assert change is not None
     assert len(change.added) < change.added_total == 5
     assert change.called_anew == ("_helper", "a", "b", "c", "d")
+
+
+@pytest.mark.parametrize("left", [False, True])
+def test_a_caller_the_change_adds_follows_the_new_signature(left: bool) -> None:
+    """claim-ledger's `_blocks` and `_footer` were called only from the `_render` the same commit
+    added, whose every call is new. A caller left as it was still keeps the former contract."""
+    other = OTHER if left else ""
+    new_caller = (
+        "\n\ndef _weigh(items):\n    return sum(_scale(item, 2, unit='kg') for item in items)\n"
+        "\n\ndef total(items):\n    return _weigh(items)\n"
+    )
+    behaviors, obligations = _analysis(
+        HELPER_BEFORE + CALLER_BEFORE + other, HELPER_AFTER + new_caller + other
+    )
+    helper = _of("_scale", behaviors, obligations)
+    assert any(title.startswith(FORMER) for title in helper) is left, helper
+
+
+def test_a_caller_that_also_changed_a_raise_follows_the_new_signature() -> None:
+    """claim-ledger's `audit` passed `_stopped` a new argument and changed a raise, whose delta
+    stands for its changed calls: what they call anew stays known on it."""
+    caller_before = (
+        "\n\ndef total(items):\n    if not items:\n        raise ValueError(items)\n"
+        "    return sum(_scale(item, 2) for item in items)\n"
+    )
+    caller_after = caller_before.replace("ValueError", "LookupError").replace(
+        "_scale(item, 2)", "_scale(item, 2, unit='kg')"
+    )
+    behaviors, obligations = _analysis(HELPER_BEFORE + caller_before, HELPER_AFTER + caller_after)
+    helper = _of("_scale", behaviors, obligations)
+    assert not any(title.startswith(FORMER) for title in helper), helper
+    before, after = extract_symbols(caller_before), extract_symbols(caller_after)
+    deltas = compare_symbol(
+        "m.py",
+        next(item for item in before if item.qualified_name == "total"),
+        next(item for item in after if item.qualified_name == "total"),
+        (WIDE_HUNK,),
+        own_calls=own_call_names(before, after),
+    )
+    assert "call_change" not in {item.kind for item in deltas}
+    (raised,) = [item for item in deltas if item.kind == "raise_change"]
+    change = describe_change(raised)
+    assert change is not None
+    assert "_scale" in change.called_anew
+
+
+@pytest.mark.parametrize("left", [False, True])
+def test_a_private_callable_removed_with_its_only_caller_joins_what_replaced_them(
+    left: bool,
+) -> None:
+    """claim-ledger's `_collapses` and `_counts` were called only from `_render`, which the same
+    commit removed: nothing is left that depends on them, and the finding of the code that
+    stopped calling `_render` speaks for all three. A caller left still depends on it."""
+    other = "\n\ndef folded(turn):\n    return _collapses(turn)\n" if left else ""
+    old = (
+        "def _collapses(turn):\n    return len(turn) < 3\n"
+        "\n\ndef _render(turn):\n    return 'short' if _collapses(turn) else 'long'\n"
+        "\n\ndef render(turn):\n    return _render(turn)\n" + other
+    )
+    new = "\n\ndef render(turn):\n    return 'short' if len(turn) < 2 else 'long'\n" + other
+    behaviors, obligations = _analysis(old, new)
+    helper = _of("_collapses", behaviors, obligations)
+    still = "Check what still depends on the removed `_collapses`"
+    if left:
+        assert still in helper, helper
+        return
+    assert still not in helper, helper
+    assert helper and set(helper) <= set(_of("render", behaviors, obligations))
+    # Without a whole call graph, no code left naming it can be ruled out.
+    for behaviors, obligations in (
+        _analysis(old, new, graph=False),
+        _analysis(old, new, incomplete=True),
+    ):
+        assert still in _of("_collapses", behaviors, obligations)
+
+
+@pytest.mark.parametrize(
+    ("other", "named"),
+    [
+        ("def g(t):\n    return 1\n", False),
+        ("from pkg import report\n\ndef g(t):\n    return report._collapses(t)\n", True),
+        ("from pkg.report import _collapses\n", True),
+        ("class D:\n    def g(self):\n        return self._collapses()\n", False),
+    ],
+)
+def test_code_left_naming_a_removed_symbol_is_found_by_its_name(other: str, named: bool) -> None:
+    """The removed symbol is in no graph: its own module's code naming it, as a name or an
+    attribute, another module's reading it as an attribute or importing it, still depend on it.
+    Another module's method of its own instance names its own class's member."""
+    graph = _graph({PATH: "def render(turn):\n    return 1\n", "pkg/other.py": other})
+    assert graph.mentions(PATH, "_collapses") is named
+    # A module the graph never read may hold anything.
+    assert graph.mentions("pkg/unread.py", "_collapses")

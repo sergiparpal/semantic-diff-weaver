@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Obligations:** a private callable that no code the change left calls no longer takes "Check
+  former contract behavior" or "Check what still depends on the removed …", in three cases that kept
+  them and that the tenth field judgment found noise in claim-ledger. A caller of a changed private
+  signature that the change adds makes all its calls anew, as a caller whose changed calls include
+  one to it does. A caller that also changed a `raise` has its changed calls folded into the raise's
+  finding, which now keeps what they call anew. And a removed private callable joins the obligation
+  of a removed callable of its module that called it, where the whole call graph was read and no
+  code left names it. On 754 commits of seven repositories, the obligations of 12 findings move, and
+  every finding, test selection, and other obligation stays; 6 of the 12 are the field's own
+  changes, and none of the 12 has a call or a reference left that the dropped obligation asked
+  about. The 180 development cases are unchanged. `docs/decisions.md` records the measure. No error
+  code, evidence ID, or schema changes.
+
 ## 0.36.1 - 2026-12-23
 
 A hostile API schema or configuration file can no longer end an analysis or take minutes or

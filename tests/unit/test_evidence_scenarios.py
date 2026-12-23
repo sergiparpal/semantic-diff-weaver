@@ -1522,6 +1522,9 @@ class _Graph:
             return self.users(node)
         return frozenset(self._naming.get(node, ()))
 
+    def mentions(self, path: str, name: str) -> bool:
+        return False
+
 
 def test_the_context_of_a_finding_names_its_readers_callers_and_related_symbols() -> None:
     assignment = _evidence_behavior(
