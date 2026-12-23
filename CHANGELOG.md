@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.36.1 - 2026-12-23
+
+A hostile API schema or configuration file can no longer end an analysis or take minutes or
+gigabytes, and more secrets in documents and in code are redacted.
+- **Hostile documents:** a YAML alias counts as all it stands for, a TOML document is counted
+  before it is parsed, an integer Python cannot write leaves its document unread, an API schema's
+  places, parameters, and names are compared in memory that grows with the document, and the
+  documents of a change share a time budget.
+- **Secrets:** a secret within a string of a document, as in a JSON example in a description, a
+  string its line leaves open, and what a name in camel case is given where its last word is
+  sensitive no longer reach the brief, the JSON, or a model's input.
+- **Messages:** a name the repository chooses is shown as text alone, and cut at 200 characters, in
+  every error, warning, and reason, and half of a surrogate pair as its escape.
+- **CI:** the test files run in four processes, and the slow legs take half the time they took.
+- **Skill evals:** the release's run passed all nine cases, for 1.99 USD.
+- **On the 180 development cases:** every analysis is the same as 0.36.0's.
+- **Hermes:** CI's `hermes-current` job tests Hermes v1.0.8, the current release.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
 
 - **Security:** a secret that a string of an API schema or a configuration file gives a sensitive
   name is redacted, as in a description, an example, or a default that shows a JSON one. A document
