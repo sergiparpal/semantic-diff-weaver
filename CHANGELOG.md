@@ -14,6 +14,16 @@
   changes, and none of the 12 has a call or a reference left that the dropped obligation asked
   about. The 180 development cases are unchanged. `docs/decisions.md` records the measure. No error
   code, evidence ID, or schema changes.
+- **Categories:** `attempt` and `attempts` alone no longer make a change a `retry_timeout_change`,
+  as `limit` already does not. Code that keeps, counts, or shows attempts is read as whatever else
+  it says, unless it also names a retry, a timeout, a sleep, a backoff, or a deadline. A changed
+  loop and a configuration key keep both words: `for attempt in range(3)` repeats a try, and
+  `max_attempts` sets how many. The tenth field judgment found seven claim-ledger cards noise whose
+  `attempts` were records of checks or requests. Five lose the category, and two that rest on
+  `deadline` keep it. On 751 commits of seven repositories, 9 places leave the category and every
+  other finding and test selection stays; in the user's blind judgment, none of the 9 changes a
+  retry, a wait, or a deadline. The 180 development cases are unchanged. `docs/decisions.md` records
+  the measure. No rule ID, error code, evidence ID, or schema changes.
 
 ## 0.36.1 - 2026-12-23
 

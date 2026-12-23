@@ -675,6 +675,61 @@ def test_a_changed_loop_is_a_retry_only_when_its_names_say_so(
     assert loops == [expected]
 
 
+@pytest.mark.parametrize(
+    ("old", "new", "retry"),
+    [
+        pytest.param(
+            "class Turn:\n    judged = ()\n",
+            "class Turn:\n    judged = ()\n    attempts = ()\n",
+            False,
+            id="a-field-that-keeps-attempts",
+        ),
+        pytest.param(
+            "def audit(attempts, e):\n    return e.position\n",
+            "def audit(attempts, e):\n    if attempts[0].position < e.position:\n"
+            "        return None\n    return e.position\n",
+            False,
+            id="a-comparison-of-what-attempts-hold",
+        ),
+        pytest.param(
+            "def footer(turn, shown, attempts):\n    return _controls(turn, shown)\n",
+            "def footer(turn, shown, attempts):\n    return _controls(turn, shown, attempts)\n",
+            False,
+            id="attempts-passed-along",
+        ),
+        pytest.param(
+            "def fetch(client):\n    attempts = 2\n    return client.get(attempts)\n",
+            "def fetch(client):\n    retry_attempts = 3\n    return client.get(retry_attempts)\n",
+            True,
+            id="attempts-a-retry-names",
+        ),
+        pytest.param(
+            "def stop(attempts, timeout):\n    return attempts > 3\n",
+            "def stop(attempts, timeout):\n    return attempts > 3 or timeout > 9\n",
+            True,
+            id="attempts-beside-a-timeout",
+        ),
+        pytest.param(
+            "def fetch(client):\n    for attempt in range(2):\n        client.get()\n",
+            "def fetch(client):\n    for attempt in range(3):\n        client.get()\n",
+            True,
+            id="a-loop-over-attempts-alone",
+        ),
+    ],
+)
+def test_an_attempt_alone_names_no_retry(repo_factory, old: str, new: str, retry: bool) -> None:
+    """claim-ledger's `attempts` hold the checks a turn ran and the requests a measure sent, and
+    each change that kept, compared, or passed them on was a retry or timeout change with no retry,
+    wait, or timeout in its code. A loop over attempts still repeats a try."""
+    repo, base, head = repo_factory({"app.py": old}, {"app.py": new})
+    result = analyze(
+        {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "json"}
+    )
+    categories = {behavior["category"] for behavior in result["behavior_changes"]}
+    assert categories
+    assert ("retry_timeout_change" in categories) is retry
+
+
 OWN_CODE = """\
 import requests
 from .events import notify
