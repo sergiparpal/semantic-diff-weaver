@@ -24,6 +24,17 @@
   other finding and test selection stays; in the user's blind judgment, none of the 9 changes a
   retry, a wait, or a deadline. The 180 development cases are unchanged. `docs/decisions.md` records
   the measure. No rule ID, error code, evidence ID, or schema changes.
+- **Categories:** a keyword argument a changed call only passes along, and the class a type test
+  names, no longer make a change a `retry_timeout_change`. When `measure(text, deadline=deadline)`
+  becomes `measure(text, deadline=deadline, cfg=cfg)`, the call passes something new but its
+  deadline stays the same. `isinstance(exc, subprocess.TimeoutExpired)` tells a timeout apart from
+  other failures without changing when one happens. A timeout that a call gains or changes is still
+  one. Only the retry rules set these words aside, and every other rule reads them as before. In the
+  user's repositories, a field noise card and two places the user judged no retry leave the
+  category, and every place judged a retry keeps it. On 741 commits of seven repositories, 7 places
+  leave the category and every other finding and test selection stays; in the user's blind judgment,
+  none of the 7 changes a retry, a wait, or a deadline. The 180 development cases are unchanged.
+  `docs/decisions.md` records the measure. No rule ID, error code, evidence ID, or schema changes.
 
 ## 0.36.1 - 2026-12-23
 

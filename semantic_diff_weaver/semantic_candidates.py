@@ -37,6 +37,8 @@ VALIDATION_TERMS = (
 # Nor is an attempt alone: it is one try of anything, and code that keeps, counts, or shows them
 # changes no retry policy unless it names a retry, a timeout, a sleep, a backoff, or a deadline too.
 # claim-ledger's `attempts` hold the checks a turn ran and the requests a measure sent.
+# A retry rule reads them in `_retry_text`, which leaves out a keyword argument a changed call only
+# passes along and the class a type test names: neither changes a retry, a wait, or a deadline.
 RETRY_TERMS = (
     "retry",
     "retries",
@@ -133,6 +135,17 @@ def _contains(text: str, terms: tuple[str, ...]) -> bool:
     return not rule_words(text).isdisjoint(terms)
 
 
+def _retry_text(delta: StructuralDelta, combined: str) -> str:
+    """What a retry rule reads of `delta`: `combined`, less the words its probe sets aside for
+    every retry rule, those of a keyword argument a changed call passes along as it was and of the
+    class a type test names (see `CategoryProbe`). A word set aside still counts where it also
+    comes from anywhere else in the delta, or from the symbol's name."""
+    probe = delta.probe
+    if probe is None or probe.retry_words is None:
+        return combined
+    return " ".join(filter(None, (probe.retry_words, delta.symbol)))
+
+
 def _classify_parse_incomplete(
     delta: StructuralDelta, rules: RulesConfig, combined: str
 ) -> Classification | None:
@@ -201,7 +214,7 @@ def _classify_comparison(
         # `is None`, `in STARS`, and `method == 'GET'` have no below or above to test. They are
         # read the way a condition comparing no boundary is, so they share a category with the
         # condition that holds them, when it changed too, and join its finding.
-        return _classify_guard(combined) or (
+        return _classify_guard(combined, _retry_text(delta, combined)) or (
             BehaviorCategory.UNKNOWN,
             "A membership, identity, or equality test changed without enough local contract "
             "context.",
@@ -211,7 +224,7 @@ def _classify_comparison(
             ["The surrounding runtime contract is unavailable to static analysis."],
             "SDW-RULE-UNKNOWN-COMPARISON",
         )
-    if _contains(combined, RETRY_TERMS):
+    if _contains(_retry_text(delta, combined), RETRY_TERMS):
         return (
             BehaviorCategory.RETRY_TIMEOUT,
             "A retry, timeout, or limit boundary appears to have changed.",
@@ -432,7 +445,7 @@ def _classify_loop(
 ) -> Classification | None:
     if delta.kind != "loop_change":
         return None
-    if _contains(combined, RETRY_OR_ATTEMPT_TERMS):
+    if _contains(_retry_text(delta, combined), RETRY_OR_ATTEMPT_TERMS):
         return (
             BehaviorCategory.RETRY_TIMEOUT,
             "A loop, retry, or stop condition appears to have changed.",
@@ -471,8 +484,9 @@ def has_boundary_comparison(delta: StructuralDelta) -> bool:
     return any(operator in expressions for operator in COMPARISON_OPERATORS)
 
 
-def _classify_guard(combined: str) -> Classification | None:
-    """The keyword rules for a changed condition or comparison that compares no boundary."""
+def _classify_guard(combined: str, retry: str) -> Classification | None:
+    """The keyword rules for a changed condition or comparison that compares no boundary, where
+    the retry rule reads `retry` (see `_retry_text`)."""
     if _contains(combined, AUTH_TERMS):
         return (
             BehaviorCategory.AUTHORIZATION,
@@ -491,7 +505,7 @@ def _classify_guard(combined: str) -> Classification | None:
             ["Validation meaning is inferred from conservative names and condition structure."],
             "SDW-RULE-VALIDATION-GUARD",
         )
-    if _contains(combined, RETRY_TERMS):
+    if _contains(retry, RETRY_TERMS):
         return (
             BehaviorCategory.RETRY_TIMEOUT,
             "A retry or termination predicate appears to have changed.",
@@ -511,7 +525,7 @@ def _classify_condition(
     if has_boundary_comparison(delta):
         category = (
             BehaviorCategory.RETRY_TIMEOUT
-            if _contains(combined, RETRY_TERMS)
+            if _contains(_retry_text(delta, combined), RETRY_TERMS)
             else BehaviorCategory.BOUNDARY
         )
         return (
@@ -522,7 +536,7 @@ def _classify_condition(
             [],
             "SDW-RULE-CONDITION-BOUNDARY",
         )
-    return _classify_guard(combined) or (
+    return _classify_guard(combined, _retry_text(delta, combined)) or (
         BehaviorCategory.UNKNOWN,
         "A control-flow condition changed without enough local contract context.",
         "Competing input cases may now follow a different branch; the observable effect needs review.",
@@ -555,7 +569,7 @@ def _classify_call(
             ["Validation meaning is inferred from call names and structure."],
             "SDW-RULE-VALIDATION-CALL",
         )
-    if _contains(combined, RETRY_TERMS):
+    if _contains(_retry_text(delta, combined), RETRY_TERMS):
         return (
             BehaviorCategory.RETRY_TIMEOUT,
             "A retry, delay, or timeout interaction appears to have changed.",
