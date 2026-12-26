@@ -22,7 +22,7 @@ from semantic_diff_weaver.ast_diff.compare import (
     own_call_names,
     root_package,
 )
-from semantic_diff_weaver.ast_diff.extract import category_probe
+from semantic_diff_weaver.ast_diff.extract import call_probe, category_probe
 from semantic_diff_weaver.ast_diff.types import CategoryProbe, SymbolSnapshot
 from semantic_diff_weaver.models import BehaviorCategory, LineRange, RulesConfig
 from semantic_diff_weaver.semantic_candidates import classify_delta
@@ -127,7 +127,9 @@ def test_snapshots_record_one_probe_per_probed_value() -> None:
     snapshot = _calls("def run(x):\n    if x < 5:\n        notify(x, 'Retry soon')\n")
     for feature in limits.PROBED_FEATURES:
         assert len(snapshot.probes[feature]) == len(snapshot.features[feature])
-    assert snapshot.probes["calls"] == (CategoryProbe(words="notify x", compares=False),)
+    assert snapshot.probes["calls"] == (
+        CategoryProbe(words="notify x", compares=False, callee="notify"),
+    )
     assert snapshot.probes["conditions"] == (CategoryProbe(words="x", compares=True),)
 
 
@@ -728,6 +730,129 @@ def test_an_attempt_alone_names_no_retry(repo_factory, old: str, new: str, retry
     categories = {behavior["category"] for behavior in result["behavior_changes"]}
     assert categories
     assert ("retry_timeout_change" in categories) is retry
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "retry"),
+    [
+        pytest.param(
+            "def measure(call, text, deadline, cfg):\n    return call(text, deadline=deadline)\n",
+            "def measure(call, text, deadline, cfg):\n"
+            "    return call(text, deadline=deadline, cfg=cfg)\n",
+            False,
+            id="a-deadline-passed-along",
+        ),
+        pytest.param(
+            "def build(run, cmd):\n    return run(cmd, timeout=5)\n",
+            "def build(run, cmd):\n    return run(cmd, timeout=10)\n",
+            True,
+            id="a-timeout-that-changes",
+        ),
+        pytest.param(
+            "def build(run, cmd):\n    return run(cmd)\n",
+            "def build(run, cmd):\n    return run(cmd, timeout=5)\n",
+            True,
+            id="a-timeout-added",
+        ),
+        pytest.param(
+            "def build(run, cmd, timeout):\n    return run(cmd, timeout=timeout)\n",
+            "def build(run, cmd, timeout):\n    return run([cmd], timeout=timeout, check=True)\n",
+            False,
+            id="a-timeout-passed-along-beside-other-changes",
+        ),
+        pytest.param(
+            "def measure(start, call, text, deadline):\n"
+            "    return start(text, deadline=deadline)\n",
+            "def measure(start, call, text, deadline):\n    return call(text, deadline=deadline)\n",
+            True,
+            id="a-deadline-passed-to-another-callee",
+        ),
+        pytest.param(
+            "import subprocess\n\n\ndef report(exc):\n    return str(exc)\n",
+            "import subprocess\n\n\ndef report(exc):\n"
+            "    if isinstance(exc, subprocess.TimeoutExpired):\n"
+            "        return 'late'\n    return str(exc)\n",
+            False,
+            id="a-timeout-told-apart-by-its-type",
+        ),
+        pytest.param(
+            "def report(kind):\n    return kind.__name__\n",
+            "def report(kind):\n    if issubclass(kind, TimeoutError):\n"
+            "        return 'late'\n    return kind.__name__\n",
+            False,
+            id="a-subclass-of-a-timeout",
+        ),
+        pytest.param(
+            "def late(exc, waited, timeout):\n    return False\n",
+            "def late(exc, waited, timeout):\n"
+            "    if isinstance(exc, TimeoutError) and waited > timeout:\n"
+            "        return True\n    return False\n",
+            True,
+            id="a-type-test-beside-a-timeout",
+        ),
+        pytest.param(
+            "def late(timeout):\n    return 1\n",
+            "def late(timeout):\n    if timeout is None:\n        return 0\n    return 1\n",
+            True,
+            id="a-guard-on-a-timeout",
+        ),
+    ],
+)
+def test_a_retry_word_passed_along_or_tested_names_no_retry(
+    repo_factory, old: str, new: str, retry: bool
+) -> None:
+    """In the user's repositories, `measure(text, deadline=deadline)` became a retry or timeout
+    change when another argument was added, and `isinstance(exc, subprocess.TimeoutExpired)` did
+    when a handler began to tell a timeout from other failures. Neither changes a retry, a wait,
+    or when a deadline runs out. A timeout that a call gains or changes still does."""
+    repo, base, head = repo_factory({"app.py": old}, {"app.py": new})
+    result = analyze(
+        {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "json"}
+    )
+    categories = {behavior["category"] for behavior in result["behavior_changes"]}
+    assert categories
+    assert ("retry_timeout_change" in categories) is retry
+
+
+def test_a_keyword_passed_along_still_names_what_other_rules_read(repo_factory) -> None:
+    """Only the retry rules set a keyword argument passed along aside."""
+    repo, base, head = repo_factory(
+        {"app.py": "def fetch(client, url, auth):\n    return client.get(url, auth=auth)\n"},
+        {"app.py": "def fetch(client, url, auth):\n    return client.get([url], auth=auth)\n"},
+    )
+    result = analyze(
+        {"repo_path": str(repo), "base_ref": base, "head_ref": head, "output_format": "json"}
+    )
+    assert {behavior["category"] for behavior in result["behavior_changes"]} == {
+        "authorization_change"
+    }
+
+
+def _keyword_digests(source: str) -> list[str]:
+    call = ast.parse(source).body[0].value  # type: ignore[attr-defined]
+    return [digest for digest, _ in call_probe(call).keywords]
+
+
+def test_a_keyword_digest_tells_every_tree_apart() -> None:
+    """Two keyword arguments share a digest only when their trees are the same, however written."""
+    assert _keyword_digests("f(timeout=a.b)") == _keyword_digests("f( timeout = a . b )")
+    assert _keyword_digests("f(timeout=5)") != _keyword_digests("f(timeout=10)")
+    assert _keyword_digests("f(timeout=5)") != _keyword_digests("f(timeout='5')")
+    assert _keyword_digests("f(x={**a, 'b': c})") != _keyword_digests("f(x={'b': a, **c})")
+    assert _keyword_digests("f(x=a(b, c))") != _keyword_digests("f(x=a(b)(c))")
+
+
+def test_a_call_probe_sets_aside_only_what_a_retry_rule_skips() -> None:
+    source = "isinstance(error, TimeoutExpired)"
+    probe = call_probe(ast.parse(source).body[0].value)  # type: ignore[attr-defined]
+    assert probe.words == "isinstance error TimeoutExpired"
+    assert probe.retry_words == "isinstance error"
+    assert probe.callee == "isinstance"
+    source = "run(cmd, timeout=limit)"
+    keyword = call_probe(ast.parse(source).body[0].value)  # type: ignore[attr-defined]
+    assert keyword.words == "run cmd timeout limit"
+    assert keyword.retry_words == "run cmd"
+    assert [words for _, words in keyword.keywords] == ["timeout limit"]
 
 
 OWN_CODE = """\

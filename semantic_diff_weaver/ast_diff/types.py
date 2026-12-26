@@ -119,6 +119,18 @@ class CategoryProbe:
     # inequality with a number or a length on one side. A delta's probe says whether a value the
     # delta changed does, so an unchanged `count > 3` beside a changed `parent is None` does not.
     compares: bool
+    # The words a retry rule reads, when they are not `words`. They leave out the class a type test
+    # names, since `isinstance(error, TimeoutExpired)` tells a timeout from other failures and
+    # changes no timeout. A call's leave out its keyword arguments, which `keywords` keeps, and a
+    # delta's leave out the keyword arguments its changed calls pass along: those that a changed
+    # call to the same callee on the other side passes as they are, as `deadline=deadline` stays
+    # when only another argument changes. Every other rule reads `words`.
+    retry_words: str | None = None
+    # A call's callee, by name, and each keyword argument the probe reads as a digest of its tree
+    # with the words a retry rule reads in it, so a delta can tell an argument passed along from
+    # one that changed. Empty for any other value.
+    callee: str = ""
+    keywords: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass

@@ -752,6 +752,72 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Output-affecting corrections (2026-12-26, a retry word passed along or tested as a type)
+
+The blind review of the entry below showed 10 places that kept `retry_timeout_change`, and the user
+judged 6 of them no retry, wait, or deadline. The tenth field judgment had two noise cards of the
+same kind. A trace of where each retry word came from, run on those places, found two causes the
+rules could tell apart:
+- **A keyword argument passed along.** claim-ledger's `measure`, `run`, and `watch` passed
+  `deadline=deadline` or `deadline=args.deadline` as before, while another argument of the same call
+  changed. The call's words held `deadline` anyway.
+- **The class a type test names.** burgess's `provision` began to catch
+  `subprocess.TimeoutExpired`, and `isinstance(exc, subprocess.TimeoutExpired)` named a timeout. It
+  tells a timeout from other failures. It changes neither when one happens nor how long anything
+  waits.
+
+None of the 25 retry deltas of the development cases rests on either. Four of the six are of
+neither kind, and they stay:
+- a parameter `timeout_msg` and a constant formatted into a message;
+- a comparison of two timeouts in a configuration check;
+- a deadline enforced another way;
+- retries moved into a helper.
+
+The string `'over_deadline'` of the field also stays.
+
+**The correction.** The words a retry rule reads leave out two kinds of words:
+- a changed call's keyword argument that a changed call to the same callee on the other side passes
+  with the same tree, which the probe of each call keeps as a digest;
+- the class argument of `isinstance` or `issubclass`, whether as a call or within a condition or a
+  comparison.
+
+Only the retry rules set these words aside:
+- `SDW-RULE-RETRY-BOUNDARY`, `-RETRY-GUARD`, `-CONDITION-BOUNDARY`, `-RETRY-CALL`, and `-LOOP`.
+- Every other rule reads them as before, so `client.get(url, auth=auth)` becoming
+  `client.get([url], auth=auth)` is still an authorization change.
+
+A timeout that a call gains or changes is still a retry or timeout change: `run(cmd)` becoming
+`run(cmd, timeout=5)`, or `timeout=5` becoming `timeout=10`.
+
+**Measured.** The criterion was written and sealed on 2026-12-23, before the fix existed.
+- **In sample.** Five places leave the category:
+  - claim-ledger e4da52e `measure` (a field noise card);
+  - da80d84 `run` (judged no), `measure`, and `watch`;
+  - burgess 4a8179f `provision` (judged no).
+
+  Every place judged a retry keeps it, along with the field's two real timeouts. No other finding of
+  the ten commits changes its category.
+- **Development.** No analysis of the 180 development cases changes, at 468 findings, 450
+  obligations, and 370 cards.
+- **Out of sample.** The 751 commits of the entry below, less the 10 its review showed, give 741:
+  588 with findings, 143 empty, and 10 that both trees refuse for passing the limits of changed
+  lines or files.
+  - Every analysis keeps its success and its test selection.
+  - No finding changes at a place where main names no retry.
+  - 7 places in 5 commits leave `retry_timeout_change`, and 11 keep it.
+  - Findings go from 12,207 to 12,205, obligations from 12,244 to 12,243, and cards from 11,548 to
+    11,546.
+- **What moves is no retry.** The user judged the 7 places blind, mixed with 10 of the 11 as
+  controls, each shown by its diff alone. None of the 7 changes how many times code retries, how
+  long it waits between tries, or when a deadline runs out, where the criterion allowed one to.
+  - Five pass a timeout or a deadline along as it was, while something else changes.
+  - One changes the message shown when a lock's timeout runs out.
+  - One renames a parameter.
+- **What stays is mostly retry.** 8 of the 10 controls are retries: locks and lease queues that now
+  retry, wait, or give up at a deadline, and a time limit on each command. The other 2 mention a
+  timeout without changing one: a constructor that stores the one it is given, and a module that
+  pins the version of `pytest-timeout`.
+
 ## Output-affecting corrections (2026-12-23, an attempt alone is no retry)
 
 In the tenth field judgment the user judged seven claim-ledger cards noise because their

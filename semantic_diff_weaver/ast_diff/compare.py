@@ -6,7 +6,7 @@ import builtins
 import re
 import sys
 from collections import Counter
-from collections.abc import Callable, Hashable, Iterable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import replace
 from pathlib import PurePosixPath
@@ -131,17 +131,50 @@ def join_probes(old: SymbolSnapshot, new: SymbolSnapshot, feature: str) -> Categ
     changed, never from every value it shows: an unchanged `len(items) > 3` made every condition
     changed beside it, a `parent is None` among them, a boundary, and an unchanged
     `order.status = ...` made a changed `count = ...` a state transition.
+
+    The words a retry rule reads also leave out a changed call's keyword arguments that a changed
+    call to the same callee on the other side passes as they are: `measure(text, deadline=deadline)`
+    becoming `measure(text, deadline=deadline, cfg=cfg)` changes what the call passes, not its
+    deadline.
     """
     if feature not in old.probes or feature not in new.probes:
         return None
     old_shown, new_shown = (_values_in_display_window(snapshot, feature) for snapshot in (old, new))
     sides = (_changed_probes(old_shown, new, feature), _changed_probes(new_shown, old, feature))
-    return CategoryProbe(
-        words=" ".join(
-            " ".join(probe.words for probe in side)[:MAX_PROBE_CHARS_PER_SIDE] for side in sides
-        ),
-        compares=any(probe.compares for side in sides for probe in side),
+    words = " ".join(
+        " ".join(probe.words for probe in side)[:MAX_PROBE_CHARS_PER_SIDE] for side in sides
     )
+    old_retry, new_retry = (
+        _retry_side(side, _keywords_by_callee(other))[:MAX_PROBE_CHARS_PER_SIDE]
+        for side, other in (sides, sides[::-1])
+    )
+    retry_words = f"{old_retry} {new_retry}"
+    return CategoryProbe(
+        words=words,
+        compares=any(probe.compares for side in sides for probe in side),
+        retry_words=None if retry_words == words else retry_words,
+    )
+
+
+def _keywords_by_callee(probes: list[CategoryProbe]) -> dict[str, set[str]]:
+    """The digests of the keyword arguments each callee's changed calls pass."""
+    passed: dict[str, set[str]] = {}
+    for probe in probes:
+        if probe.keywords:
+            passed.setdefault(probe.callee, set()).update(digest for digest, _ in probe.keywords)
+    return passed
+
+
+def _retry_side(probes: list[CategoryProbe], passed: Mapping[str, AbstractSet[str]]) -> str:
+    """The words a retry rule reads in one side's changed values: a call's keyword arguments only
+    when no changed call to the same callee on the other side, whose digests `passed` holds, passes
+    them as they are."""
+    parts: list[str] = []
+    for probe in probes:
+        parts.append(probe.words if probe.retry_words is None else probe.retry_words)
+        kept = passed.get(probe.callee, frozenset())
+        parts.extend(words for digest, words in probe.keywords if digest not in kept)
+    return " ".join(parts)
 
 
 def compares_now(old: SymbolSnapshot, new: SymbolSnapshot, feature: str) -> bool | None:

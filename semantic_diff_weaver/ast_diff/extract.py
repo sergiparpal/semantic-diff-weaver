@@ -13,6 +13,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
+from typing import TypeGuard
 
 from ..path_policy import redact_text
 from . import limits
@@ -177,19 +178,115 @@ def category_probe(*nodes: ast.AST | None) -> CategoryProbe:
     are prose about the code rather than the code. Each f-string part is judged on its own.
     Whether the value compares a boundary is read from its operators and their operands, never
     from characters in its text.
+
+    The words a retry rule reads leave out the class a type test names (see `CategoryProbe`).
     """
     words: list[str] = []
+    retry_words: list[str] = []
     compares = False
     for node in nodes:
-        if node is None:
-            continue
-        for child in ast.walk(node):
-            if isinstance(child, ast.Compare) and compares_a_boundary(child):
-                compares = True
-            elif (word := _probe_word(child)) is not None:
-                words.append(word)
-    text = redact_text(" ".join(words), max_chars=limits.MAX_PROBE_CHARS_PER_FEATURE)
-    return CategoryProbe(words=text, compares=compares)
+        if node is not None:
+            compares = _read_probe(node, words, retry_words) or compares
+    return CategoryProbe(
+        words=_probe_text(words),
+        compares=compares,
+        retry_words=None if retry_words == words else _probe_text(retry_words),
+    )
+
+
+# The calls whose second argument names the class a value is tested against.
+TYPE_TESTS = frozenset({"isinstance", "issubclass"})
+# How many bytes long a keyword argument's digest is.
+KEYWORD_DIGEST_BYTES = 16
+
+
+def _is_type_test(node: ast.AST) -> TypeGuard[ast.Call]:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in TYPE_TESTS
+        and len(node.args) >= 2
+    )
+
+
+def _probe_text(words: list[str]) -> str:
+    return redact_text(" ".join(words), max_chars=limits.MAX_PROBE_CHARS_PER_FEATURE)
+
+
+def _node_shape(node: ast.AST, children: int) -> bytes:
+    """What `node` is apart from its children: its type, how many children it has, and each field
+    that holds no node, with where a list of nodes holds none, as `{**a}` holds a key of None.
+
+    A tree's nodes read this way in breadth-first order tell it from every other tree.
+    """
+    parts = [type(node).__name__, str(children)]
+    for name, value in ast.iter_fields(node):
+        if isinstance(value, list):
+            empty = [index for index, item in enumerate(value) if not isinstance(item, ast.AST)]
+            parts.append(f"{name}:{len(value)}:{empty}")
+        elif not isinstance(value, ast.AST):
+            # `hex`, since an integer past 4,300 digits has no decimal text.
+            shown = hex(value) if type(value) is int else repr(value)
+            parts.append(f"{name}={shown}")
+    return "\x00".join(parts).encode("utf-8", "surrogatepass") + b"\x01"
+
+
+def _read_probe(
+    node: ast.AST,
+    words: list[str],
+    retry_words: list[str],
+    *,
+    tested: bool = False,
+    digest: hashlib.blake2b | None = None,
+) -> bool:
+    """Add the words of `node` to `words`, and those a retry rule reads to `retry_words`, in the
+    order `ast.walk` visits them; feed `digest` each node's shape; and say whether a comparison
+    in it compares a boundary. `tested` says that `node` is the class a type test names."""
+    compares = False
+    pending: deque[tuple[ast.AST, bool]] = deque([(node, tested)])
+    classes: set[int] = set()
+    while pending:
+        current, in_class = pending.popleft()
+        in_class = in_class or id(current) in classes
+        if isinstance(current, ast.Compare) and compares_a_boundary(current):
+            compares = True
+        elif (word := _probe_word(current)) is not None:
+            words.append(word)
+            if not in_class:
+                retry_words.append(word)
+        if _is_type_test(current):
+            classes.add(id(current.args[1]))
+        children = list(ast.iter_child_nodes(current))
+        if digest is not None:
+            digest.update(_node_shape(current, len(children)))
+        pending.extend((child, in_class) for child in children)
+    return compares
+
+
+def call_probe(node: ast.Call) -> CategoryProbe:
+    """`category_probe` of a call's callee, its first five arguments, and its first five keyword
+    arguments, which also names the callee and keeps each keyword argument apart, so a delta can
+    tell one passed along as it was from one that changed (see `CategoryProbe`)."""
+    words: list[str] = []
+    retry_words: list[str] = []
+    compares = _read_probe(node.func, words, retry_words)
+    type_test = _is_type_test(node)
+    for position, argument in enumerate(node.args[:5]):
+        tested = type_test and position == 1
+        compares = _read_probe(argument, words, retry_words, tested=tested) or compares
+    keywords: list[tuple[str, str]] = []
+    for keyword in node.keywords[:5]:
+        digest = hashlib.blake2b(digest_size=KEYWORD_DIGEST_BYTES)
+        keyword_retry_words: list[str] = []
+        compares = _read_probe(keyword, words, keyword_retry_words, digest=digest) or compares
+        keywords.append((digest.hexdigest(), _probe_text(keyword_retry_words)))
+    return CategoryProbe(
+        words=_probe_text(words),
+        compares=compares,
+        retry_words=None if not keywords and retry_words == words else _probe_text(retry_words),
+        callee=redact_text(call_name(node.func), max_chars=120),
+        keywords=tuple(keywords),
+    )
 
 
 def _assigned_variables(*targets: ast.expr) -> frozenset[str]:
@@ -3117,7 +3214,7 @@ class FeatureVisitor(ast.NodeVisitor):
         if not self.touches_files and file_operation(node, name) is not None:
             self.touches_files = True
         self.calls.append((call_text(name, node), node.lineno))
-        self.probes["calls"].append(category_probe(node.func, *node.args[:5], *node.keywords[:5]))
+        self.probes["calls"].append(call_probe(node))
         self.statement_order.append(f"call:{name}")
         self.generic_visit(node)
 
