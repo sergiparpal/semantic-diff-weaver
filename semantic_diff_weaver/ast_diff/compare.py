@@ -1155,6 +1155,61 @@ def only_locals_renamed(old: SymbolSnapshot, new: SymbolSnapshot) -> bool:
     )
 
 
+def renamed_values(old: SymbolSnapshot | None, new: SymbolSnapshot | None) -> dict[str, str]:
+    """The module values a changed file renamed, each old name to its new one, from the file's
+    two module snapshots (see `extract.module_values`).
+
+    A name the old file binds once that the new file never mentions, and a name the new file binds
+    once that the old file never mentioned, in any role, bound to the same code, are one value
+    renamed, when no other name that left the file or came into it holds that code:
+    `STAPLE = None` become `UNCOUNTED = None`. Two names of one value that both files still
+    mention may mean two different things, as two settings that are both 0.05 do, and are no
+    rename.
+    """
+    if old is None or new is None or not old.module_values or not new.module_values:
+        return {}
+    left: dict[str, list[str]] = {}
+    came: dict[str, list[str]] = {}
+    for name, value in old.module_values.items():
+        if name not in new.module_mentions:
+            left.setdefault(value, []).append(name)
+    for name, value in new.module_values.items():
+        if name not in old.module_mentions:
+            came.setdefault(value, []).append(name)
+    return {
+        left[value][0]: names[0]
+        for value, names in came.items()
+        if len(names) == 1 and len(left.get(value, ())) == 1
+    }
+
+
+def only_values_renamed(
+    old: SymbolSnapshot, new: SymbolSnapshot, renamed: Mapping[str, str]
+) -> bool:
+    """Whether a function's or a class's two bodies differ in nothing but the names of module
+    values their module renamed (see `renamed_values`).
+
+    `return count is STAPLE` become `return count is UNCOUNTED`, where `STAPLE = None` became
+    `UNCOUNTED = None` and no code of the file names `STAPLE` any longer, reads the same value
+    and returns what it returned. The bodies must be equal once each module value they read wears
+    a placeholder of its value, their signatures, defaults, and decorators equal, and the values
+    each reads the same but for those renamed, of which they read at least one. A body that also
+    changed in any other way, or that renamed its own variables too, is compared as it is.
+    """
+    if (
+        not renamed
+        or old.fingerprint == new.fingerprint
+        or old.fingerprint_without_value_names is None
+        or old.fingerprint_without_value_names != new.fingerprint_without_value_names
+        or old.signature != new.signature
+        or old.default_map != new.default_map
+        or old.decorators != new.decorators
+    ):
+        return False
+    read = {renamed.get(name, name) for name in old.values_read}
+    return read == new.values_read.keys() and any(name in renamed for name in old.values_read)
+
+
 def renamed_locals(old: SymbolSnapshot, new: SymbolSnapshot) -> tuple[list[str], list[str]]:
     """The variables the two bodies name differently, as each side spells them, paired in the
     order the old body binds them."""
@@ -1347,10 +1402,15 @@ def optional_additions(old: SymbolSnapshot, new: SymbolSnapshot) -> tuple[str, .
 
 
 def _refactor_without_behavior(
-    path: str, old: SymbolSnapshot, new: SymbolSnapshot, hunk_id: str | None
+    path: str,
+    old: SymbolSnapshot,
+    new: SymbolSnapshot,
+    hunk_id: str | None,
+    renamed: Mapping[str, str],
 ) -> StructuralDelta | None:
-    """The one delta of a symbol whose change only a type checker or a release reads, or that
-    only adds constants or removes private ones, or None."""
+    """The one delta of a symbol whose change only a type checker or a release reads, that only
+    adds constants or removes private ones, or that only renames the variables it binds or the
+    module values it reads, or None."""
     if only_parameter_typing_changed(old, new):
         return make_structural_delta(
             path,
@@ -1411,6 +1471,19 @@ def _refactor_without_behavior(
             ", ".join(after) or None,
             materiality=0.0,
             locals_renamed=True,
+        )
+    if only_values_renamed(old, new, renamed):
+        before = sorted(name for name in old.values_read if name in renamed)
+        return make_structural_delta(
+            path,
+            old,
+            new,
+            hunk_id,
+            "structural_refactor",
+            ", ".join(before),
+            ", ".join(renamed[name] for name in before),
+            materiality=0.0,
+            module_names_renamed=True,
         )
     return None
 
@@ -1537,7 +1610,10 @@ def compare_symbol(
     new_hunks: Sequence[SourceHunk] | None = None,
     own_calls: frozenset[str] = frozenset(),
     first_party: frozenset[str] = frozenset(),
+    renamed: Mapping[str, str] | None = None,
 ) -> list[StructuralDelta]:
+    """The deltas of one symbol's change, its two snapshots in hand. `renamed` holds the module
+    values its file renamed (see `renamed_values`), each old name to the new one."""
     effective_old_path = old_path or path
     effective_new_path = new_path or path
     hunk_id = matching_hunk(
@@ -1644,7 +1720,7 @@ def compare_symbol(
                 ),
             )
         ]
-    refactor = _refactor_without_behavior(path, old, new, hunk_id)
+    refactor = _refactor_without_behavior(path, old, new, hunk_id, renamed or {})
     if refactor is not None:
         if effective_old_path != effective_new_path:
             refactor.metadata.update(old_path=effective_old_path, new_path=effective_new_path)

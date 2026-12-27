@@ -2584,6 +2584,111 @@ def module_constants(
     return constants, others
 
 
+# What a module value a function's or a class's code reads wears for the comparison that tells a
+# renamed value from a change: a prefix the analyzed code is not expected to spell, then the digest
+# of the value (see `module_values`).
+VALUE_PLACEHOLDER = "_sdw_value_"
+
+# The nodes that bind the name they hold as `name`: a definition, a caught exception, a `match`
+# capture, and, from Python 3.12, a type parameter.
+_NAMED_BINDINGS: tuple[type[ast.AST], ...] = (
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.ClassDef,
+    ast.ExceptHandler,
+    ast.MatchAs,
+    ast.MatchStar,
+    *(
+        getattr(ast, name)
+        for name in ("TypeVar", "ParamSpec", "TypeVarTuple")
+        if hasattr(ast, name)
+    ),
+)
+
+
+def module_values(tree: ast.Module) -> tuple[dict[str, str], frozenset[str]]:
+    """A module's names that its file binds once, by a plain `NAME = value` or
+    `NAME: annotation = value` of its top-level code, each to a digest of its value; and, for a
+    module with any, every name its file mentions.
+
+    Every binding anywhere in the file counts against a name: an assignment target, augmented,
+    walrus, loop, or `with` target, a `del`, a parameter, an import, a definition, a caught
+    exception, a `global` or `nonlocal`, a `match` capture, and a type parameter. A name bound once
+    is the one value wherever the file reads it, so code that reads another name bound to the same
+    code, where a rename reached every reader, reads what it read (see `compare.renamed_values`).
+    A dunder is never one. A name is mentioned in any role: each binding above, a name read, an
+    attribute, a keyword argument, a module imported from, a class pattern's keyword, and each name
+    `__all__` lists.
+    """
+    plain: dict[str, ast.expr] = {}
+    for statement in tree.body:
+        binding = _top_level_binding(statement)
+        if binding is not None and not (binding[0].startswith("__") and binding[0].endswith("__")):
+            plain.setdefault(*binding)
+    if not plain:
+        return {}, frozenset()
+    bindings: Counter[str] = Counter()
+    mentioned: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            mentioned.add(node.id)
+            if not isinstance(node.ctx, ast.Load):
+                bindings[node.id] += 1
+        elif isinstance(node, ast.Attribute):
+            mentioned.add(node.attr)
+        elif isinstance(node, ast.arg):
+            bindings[node.arg] += 1
+        elif isinstance(node, ast.keyword):
+            if node.arg is not None:
+                mentioned.add(node.arg)
+        elif isinstance(node, ast.alias):
+            bindings[(node.asname or node.name).partition(".")[0]] += 1
+            mentioned.update(node.name.split("."))
+            if node.asname is not None:
+                mentioned.add(node.asname)
+        elif isinstance(node, ast.ImportFrom):
+            mentioned.update((node.module or "").split("."))
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            bindings.update(node.names)
+        elif isinstance(node, ast.MatchMapping):
+            if node.rest is not None:
+                bindings[node.rest] += 1
+        elif isinstance(node, ast.MatchClass):
+            mentioned.update(node.kwd_attrs)
+        elif isinstance(node, _NAMED_BINDINGS):
+            held = getattr(node, "name", None)
+            if held is not None:
+                bindings[held] += 1
+        elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Call)):
+            mentioned.update(_listed_in_all(node))
+    mentioned.update(bindings)
+    values = {
+        name: digest_of(ast.dump(value, include_attributes=False))
+        for name, value in plain.items()
+        if bindings[name] == 1
+    }
+    return values, frozenset(mentioned) if values else frozenset()
+
+
+def _without_value_names(dump: str, values: Mapping[str, str]) -> tuple[dict[str, str], str | None]:
+    """The module values a dumped body reads, each to the digest of its value, and the digest of
+    the dump with each of those names replaced by a placeholder of its value; or nothing and None,
+    for a body that reads none."""
+    read = {name: values[name] for name in _DUMPED_NAME.findall(dump) if name in values}
+    if not read:
+        return {}, None
+    return read, digest_of(
+        _DUMPED_NAME.sub(
+            lambda match: (
+                f"Name(id='{VALUE_PLACEHOLDER}{read[match.group(1)]}'"
+                if match.group(1) in read
+                else match.group(0)
+            ),
+            dump,
+        )
+    )
+
+
 def _parameters(node: ast.arguments) -> set[str]:
     return {
         item.arg
@@ -3383,6 +3488,7 @@ def snapshot_symbol(
     typing: TypingContext | None = None,
     makers: AbstractSet[str] | Callable[[], AbstractSet[str]] = frozenset(),
     deadline: Deadline | None = None,
+    values: Mapping[str, str] | None = None,
 ) -> SymbolSnapshot:
     """A symbol as the comparison reads it. A module's or a class's own statements are taken as
     they run: the code of an `if TYPE_CHECKING:` block, spelled as one of `type_checking`, is no
@@ -3395,6 +3501,10 @@ def snapshot_symbol(
     body = list(getattr(node, "body", []))
     dump = body_dump(body)
     fingerprint = digest_of(dump)
+    # What a function's or a class's code reads of its module's values (see `module_values`).
+    values_read, without_value_names = (
+        _without_value_names(dump, values) if values and kind != "module" else ({}, None)
+    )
     inventory = node_inventory(body)
     visitor = FeatureVisitor(node, deadline)
     visitor.visit(node)
@@ -3549,6 +3659,8 @@ def snapshot_symbol(
         output_lines=outputs,
         constants=constants,
         fingerprint_without_constants=without_constants,
+        values_read=values_read,
+        fingerprint_without_value_names=without_value_names,
         handled_failures=failures,
         file_steps=steps,
     )
@@ -3674,6 +3786,7 @@ def extract_symbols(
     type_checking = type_checking_spellings(tree) if "TYPE_CHECKING" in source else frozenset()
     typing = typing_context(tree, type_checking)
     owners = _method_owners(tree)
+    values, mentioned = module_values(tree)
     # The functions whose returned tuples the file keys something by: found by a walk of the whole
     # file, so only once a function returns a tuple of one record's fields.
     found_makers: list[frozenset[str]] = []
@@ -3697,6 +3810,7 @@ def extract_symbols(
             typing=typing,
             makers=makers,
             deadline=deadline,
+            values=values,
         )
         owner = owners.get(id(node))
         if owner is not None and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -3715,6 +3829,8 @@ def extract_symbols(
             snapshot.end = max(1, len(source.splitlines()))
             snapshot.names, snapshot.reads, snapshot.imported = file_names(tree)
             snapshot.withheld = withheld
+            snapshot.module_values = values
+            snapshot.module_mentions = mentioned
         symbols.append(snapshot)
     # A class's shell leaves out its methods, which are symbols of their own, nested in it: one
     # with a method does something of its own.

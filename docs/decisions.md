@@ -752,6 +752,72 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Output-affecting corrections (2026-12-27, a module value renamed to the same value)
+
+In the tenth field judgment, meal-manager #109 renamed `STAPLE = None` to `UNCOUNTED = None`, and
+changed every function that read the name to match. The analysis reported an output contract change
+at each of three of them, `_parse_count`, `consume_one`, and `is_available`, and the user called all
+three false positives: each reads the same value and returns what it returned. A variable a function
+binds was already compared under a placeholder (`SDW-RULE-REFACTOR-LOCALS`, above), but a name the
+module binds was not, so a body whose only change was the name of the value it read looked changed.
+
+**The correction.** `extract.module_values` finds each name a file binds once, by a plain
+`NAME = value` or `NAME: annotation = value` of its top-level code:
+- every binding anywhere in the file counts, of any kind, from an assignment or a `del` to a
+  parameter, an import, a definition, or a `match` capture;
+- a dunder is never one.
+
+`compare.renamed_values` pairs a name that left the file with one that came into it when:
+- both are bound to the same code;
+- neither file mentions the other's name in any role, `__all__` included;
+- no other name that left or came holds that code.
+
+So two names of one value that both files keep, two settings that are both 0.05, are no rename.
+
+A function or a class whose bodies are equal once each module value they read wears a placeholder
+of its value, whose signature, defaults, and decorators are equal, and whose values read differ only
+by such renames gets one `structural_refactor`:
+- it has `materiality` 0.0 and shows each side's names;
+- it falls under the new `SDW-RULE-REFACTOR-MODULE-NAMES`;
+- it is hidden by default, like every refactor.
+
+Some cases are left as they were:
+- **The module's own code** keeps its finding, since a public name that left it may be imported
+  elsewhere.
+- **A reader that also changed in another way** keeps its finding.
+- **A reader in another module** that imports the name is not covered.
+- **A body that also renames its own variables** is not covered.
+- **A default or a decorator that reads the name** is not covered.
+
+**Measured.** The criterion was written and sealed on 2026-12-26, before the fix existed.
+- **In sample.** meal-manager #109's three readers lose their findings, and its module and
+  `restore`, which also changed in another way, keep theirs. The findings go from 21 to 18, the
+  obligations from 24 to 21. Three findings after the removed ones in the file keep their content
+  but carry other evidence IDs, since five pieces of evidence became three. The criterion had not
+  foreseen that renumbering, and it is reported apart.
+- **Development.** No analysis of the 180 development cases changes, at 468 findings, 450
+  obligations, and 370 cards. One first ran past its test selection's time limit with the fix, at a
+  load of 25 from other programs; run again with both trees at a load under 4, as the criterion
+  asks, it is equal.
+- **Out of sample.** The 741 commits of the entry below, less meal-manager #109, give 740: 587 with
+  findings, 143 empty, and 10 that both trees refuse for passing the limits of changed lines or
+  files.
+  - No place moves. The 730 analyses with output are equal with both trees, at 12,184 findings,
+    12,219 obligations, and 11,527 cards.
+  - 14 analyses first passed a deadline with the fix: the syntax tree's, the test selection's, or
+    the call graph's, at a load of 14 to 26. Each was run again with both trees, one at a time at a
+    load under 4, and each is equal to main's.
+  - A check written apart from the package, with Python's `ast`, finds no symbol of the 740 whose
+    only change is a renamed value. It finds 9 readers that also changed in another way, all in one
+    commit that translates every name of its files, and they keep their findings.
+- **What it costs.** The one walk of each changed file's tree that counts its bindings and mentions
+  adds 10% to the instructions that reading symbols takes, and 1.1% to those of a whole analysis,
+  over 30 commits drawn at random.
+- **Thin evidence.** The criterion asked the user to judge blind what moves out of sample, and
+  nothing moves, so there was nothing to judge. The three false positives of #109 are the evidence
+  for the rule, and the measure that nothing else moves the evidence against harm. On that evidence
+  the user chose to adopt it.
+
 ## Output-affecting corrections (2026-12-26, a retry word passed along or tested as a type)
 
 The blind review of the entry below showed 10 places that kept `retry_timeout_change`, and the user

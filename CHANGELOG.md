@@ -35,6 +35,16 @@
   leave the category and every other finding and test selection stays; in the user's blind judgment,
   none of the 7 changes a retry, a wait, or a deadline. The 180 development cases are unchanged.
   `docs/decisions.md` records the measure. No rule ID, error code, evidence ID, or schema changes.
+- **Findings:** a function or a class whose only change is the name of a module value it reads,
+  where the module renamed that value throughout to one bound to the same code, is now a refactor,
+  hidden by default under the new `SDW-RULE-REFACTOR-MODULE-NAMES`, where it was an output contract
+  or other change. meal-manager #109 renamed `STAPLE = None` to `UNCOUNTED = None`, and the user
+  called the three findings at its readers false positives. The module's own finding stays, since a
+  public name that left it may be imported elsewhere, and so does a reader that also changed in
+  another way. Two names of one value that both versions keep are no rename. Out of sample, 740
+  commits of the user's repositories keep every finding. The 180 development cases are unchanged.
+  `docs/decisions.md` records the measure. No existing rule ID, error code, evidence ID, or schema
+  changes.
 
 ## 0.36.1 - 2026-12-23
 
