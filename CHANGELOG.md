@@ -45,6 +45,12 @@
   commits of the user's repositories keep every finding. The 180 development cases are unchanged.
   `docs/decisions.md` records the measure. No existing rule ID, error code, evidence ID, or schema
   changes.
+- **Evaluation:** `docs/decisions.md` records the measure of a rule that read a function as a
+  refactor when its code moved into a callable the same change adds and it came to return a call to
+  it, which failed the criterion written before it ran. It hid the five findings the tenth field
+  judgment called noise, and out of sample it moved 3 places of 738 commits and nothing else. But in
+  the user's blind review all 3 were findings that asked for something to test that the new
+  callable's did not: the function's own result. No code, schema, or behavior change.
 
 ## 0.36.1 - 2026-12-23
 

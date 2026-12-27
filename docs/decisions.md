@@ -752,6 +752,60 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Code moved into a callable the change adds, measured and left out (2026-12-27)
+
+In the tenth field judgment, the user called five findings noise because code had moved into a
+callable the same change added. In meal-manager #54, `_keep_unreadable` came to end with
+`return _keep_aside(path)`, its tail moved into the new `_keep_aside`. In claim-ledger 97832a2,
+`render` came to `return _render(turn, summary=False)`, its whole body moved into the new `_render`.
+Each was reported as if it had stopped doing what it did: a dependency, an output contract, and a
+boundary that moved. The new callable's own finding says what the code does now, and the user judged
+it useful. A rule that reads such a function as a refactor was measured against a criterion written
+and sealed before the rule existed. It held in sample and moved nothing else. The user's blind
+review of what it moved out of sample failed it, and it is not taken up.
+
+- **What was measured.** A changed function or method F would get one hidden `structural_refactor`
+  naming G, in place of its findings, when all of these held:
+  - F's new body is some statements followed by a last `return G(...)`. G is a function of F's file,
+    or a method of F's class, that the change adds.
+  - F's old body begins with the same statements and has more after them.
+  - Neither F nor G is a generator or a coroutine.
+  - Each argument binds a parameter of G named like it, or one that F's old code never named.
+  - At least half of the values F's old code lost are among G's: its comparisons, conditions,
+    raises, handlers, returns, assignments, loops, context managers, and calls.
+  - F gained only the call, and kept its signature, defaults, and decorators.
+- **In sample.** `_keep_unreadable` and `render` lost their five findings and got the refactor.
+  claim-ledger fa23454's `last_session` kept its findings: its code went into a callable that its
+  caller calls.
+- **Development.** No analysis of the 180 development cases changed.
+- **Out of sample.** The 740 commits of the entry below, less meal-manager #54 and claim-ledger
+  fa23454, give 738.
+  - 3 places in 3 commits lost every finding, 8 in all, and nothing else changed. Two are burgess's:
+    `content_source`, which came to return the new `write_content`, and `supports_of`, which came to
+    return the new `_segments`. The third is in the private repository.
+  - A check written apart from the package, with Python's `ast`, found 11 functions of the same
+    shape. They are the 3, and 8 whose callable holds none of what they lost; those 8 kept their
+    findings.
+- **Cost.** Reading symbols took 0.21% more instructions, and a whole analysis 0.06% more.
+- **Judged.** The user saw the 3 places and the 8 others, shuffled and unmarked. Each showed F's
+  diff, G's code, and the findings and obligations at both. The question was whether F's card asks
+  for something to test that G's does not. All 3 moved places were yes, where the criterion allowed
+  none. In each, F's card asked for F's own result:
+  - for zero, one, and several files, and what each leaves on disk;
+  - for F's exact result with refusals and without them;
+  - for a marker that is absent or first, for malformed JSON, and for the segments F gives.
+
+  G's card asked only for G's own outcomes, or spelled its checks out only through another caller.
+  Of the 8 others, 6 were yes, for the same reason.
+- **Why the field differed.** There, G's obligation ran G through F: "Exercise each outcome of the
+  new `_keep_aside` through `_keep_unreadable` and `atomic_write_json`", and "… of the new `_render`
+  through `emergency` and `render`". F's card added nothing to that. Out of sample, two of the three
+  moved places' G obligations test G alone. Nor does the title of G's obligation tell the two apart:
+  of the 7 reviewed items whose G obligation names F, 5 were yes. What makes F's card redundant is
+  what G's scenarios check through F, and neither F's code nor G's title shows that.
+- **What would reopen it.** Noise of this shape in the field where G's own obligation already asks
+  for F's result, in places enough to judge a rule that reads G's scenarios rather than F's code.
+
 ## Output-affecting corrections (2026-12-27, a module value renamed to the same value)
 
 In the tenth field judgment, meal-manager #109 renamed `STAPLE = None` to `UNCOUNTED = None`, and
