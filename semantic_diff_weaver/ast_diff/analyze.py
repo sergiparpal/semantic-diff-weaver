@@ -15,7 +15,13 @@ from ..models import LineRange
 from ..source import SourceHunk, SourceRevisionPair
 from ..textutil import shown_name
 from . import limits
-from .compare import changed_value_metadata, compare_symbol, first_party_names, own_call_names
+from .compare import (
+    changed_value_metadata,
+    compare_symbol,
+    first_party_names,
+    own_call_names,
+    renamed_values,
+)
 from .extract import extract_symbols
 from .limits import AstBudget, AstResourceLimit, Deadline, check_deadline
 from .match import match_cross_file_symbols, match_symbols
@@ -467,6 +473,11 @@ def _compare_file(
     old_indexes: _OwnLineIndexes = {}
     found = _FileComparison()
     pairs, found.warnings = match_symbols(old_symbols, new_symbols, deadline=deadline)
+    # A module's own top-level code is its last symbol (see `extract_symbols`).
+    renamed = renamed_values(
+        old_symbols[-1] if old_symbols and old_symbols[-1].kind == "module" else None,
+        new_symbols[-1] if new_symbols and new_symbols[-1].kind == "module" else None,
+    )
     for pair in pairs:
         check_deadline(deadline)
         if pair.old is None:
@@ -485,6 +496,7 @@ def _compare_file(
             new_path=changed.new_path or path,
             own_calls=own_calls,
             first_party=first_party,
+            renamed=renamed,
         )
         _quote_unnamed_change(
             symbol_deltas,

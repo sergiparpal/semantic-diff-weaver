@@ -710,6 +710,16 @@ def _classify_refactor(
             ["Nothing reads the name of a local variable, as introspection can."],
             "SDW-RULE-REFACTOR-LOCALS",
         )
+    if delta.metadata.get("module_names_renamed"):
+        return (
+            BehaviorCategory.REFACTOR,
+            "Only the names of the module values the code reads appear to have changed.",
+            "Each name it read was renamed throughout its module, to one bound to the same value: "
+            "the same statements run on the same values.",
+            0.82,
+            ["Nothing reads the old name as text, as `getattr` on the module or `globals()` can."],
+            "SDW-RULE-REFACTOR-MODULE-NAMES",
+        )
     materiality = float(delta.metadata.get("materiality", 0.0))
     if materiality > rules.refactor_materiality_threshold:
         return (

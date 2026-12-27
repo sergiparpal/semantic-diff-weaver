@@ -293,6 +293,18 @@ class SymbolSnapshot:
     # or a module built without its file's typing context, never read as constants alone.
     constants: dict[str, str] = field(default_factory=dict)
     fingerprint_without_constants: str | None = None
+    # A module's names its file binds once, by a plain assignment of its top-level code, each to a
+    # digest of its value (see `extract.module_values`). Empty for any other symbol.
+    module_values: dict[str, str] = field(default_factory=dict)
+    # A module's whole file, when it has any such value: every name it mentions in any role, each
+    # binding, a name read, an attribute, a keyword argument, and each name `__all__` lists.
+    module_mentions: frozenset[str] = frozenset()
+    # The module values a function's or a class's code reads, each to the digest of its value, and
+    # its fingerprint with each of those names replaced by a placeholder of its value, so that two
+    # bodies that read a value under two names compare equal (see `compare.only_values_renamed`).
+    # Empty and None for a module, or for a symbol that reads none.
+    values_read: dict[str, str] = field(default_factory=dict)
+    fingerprint_without_value_names: str | None = None
     # A callable's handlers that undo or close something and then raise, at most
     # `MAX_HANDLED_FAILURES` of them (see `extract.handled_failures`). Empty for any other symbol.
     handled_failures: tuple[HandledFailure, ...] = ()
