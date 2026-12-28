@@ -151,6 +151,43 @@ validate registration without requiring Hermes or a live model.
   loads in Hermes's dependency environment with both tools and analyzes a change with Pydantic
   2.14.1 and PyYAML 6.0.3, and entry-point and directory discovery pass.
 
+## Compatibility snapshot (2026-12-28)
+
+- Hermes v1.1.0 came out on 2026-12-23, v1.1.1 a day later, and v1.1.2 on 2026-12-28, 3,601 commits
+  after v1.0.8 by GitHub's comparison. `hermes-current` moves from v1.0.8 to v1.1.2 and skips the
+  two between: tag `v1.1.2`, commit `d8778557d325ba4ad5c7da02ec9717c7e7b72e66`, and uv 0.13.5, which
+  its installer still pins.
+- **`register(ctx)`, by which this plugin registers, is deprecated for new Python plugins since
+  v1.1.0**, whose beta SDK, `hermes_sdk`, replaces it. Existing plugins keep loading and no removal
+  is scheduled: Hermes's policy asks for a full calendar month of notice and two later minor
+  releases first. Meanwhile, Hermes writes one informational line to its log for a plugin that a
+  user installed and that uses it. The plugin stays on `register(ctx)`, since the SDK exists only in
+  Hermes 1.1 and later, and the plugin supports Hermes from 0.14.0 on.
+- Compared file by file between v1.0.8 and v1.1.2:
+  - Identical: the module `tools.plugin_guard` that forwards to the scanner; the scanner, still
+    `plugin-guard-v17`, its pattern set, and its step-down of a finding in a test tree; the
+    admission module; and the publication of a plugin selection. The signatures of
+    `register_skill`, `complete_structured`, `PluginManager.discover_and_load`, `list_plugins`, and
+    `get_version_info` are as before, and Hermes still requires Python 3.11 to 3.14.
+  - `register_tool` takes two new optional arguments, `strict_args` and `validate_args`, which the
+    plugin does not pass.
+  - `register_skill` reads a skill file's own frontmatter when it is given none, and takes the
+    description from it when that is empty. This plugin's skill file has no frontmatter, and the
+    plugin passes the description.
+  - `agent/plugin_llm.py` gives a plain completion the model's reasoning when its text is empty. A
+    structured call, the only kind the plugin makes, still reports an empty reply as empty.
+  - The loader imports a plugin's modules from their source, never from bytecode dated by its
+    timestamp, so an update of the same size installed within the same second cannot run the old
+    code.
+  - Hermes's lock still resolves Pydantic 2.14.4 and PyYAML 6.0.4, and the tag's `pyproject.toml`
+    still declares 1.0.6, which `scripts/verify_hermes.py` handles since v1.0.7.
+- The job's steps ran locally first, in a sandbox that hid the home directory and passed on no
+  variable of the shell's. The install enabled the plugin at the first try, and the scan gave
+  `caution` with the counts v1.0.8 gives in CI for the same code: 1 high, in
+  `tests/security/test_hidden_changes.py`, 175 medium, and 17 low. The plugin loaded with both tools
+  and analyzed a change on Pydantic 2.14.4 and PyYAML 6.0.4, and entry-point and directory
+  discovery passed. Both checks named the release "1.1.2 (source checkout d8778557d325)".
+
 ## Compatibility snapshot (2026-12-23)
 
 - Hermes v1.0.8 came out on 2026-12-20, 2,089 commits after v1.0.7 by GitHub's comparison, and the

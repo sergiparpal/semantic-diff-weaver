@@ -51,6 +51,13 @@
   judgment called noise, and out of sample it moved 3 places of 738 commits and nothing else. But in
   the user's blind review all 3 were findings that asked for something to test that the new
   callable's did not: the function's own result. No code, schema, or behavior change.
+- **Tests:** CI tests Hermes v1.1.2, the current release, which came out on 2026-12-28. The
+  `hermes-current` job builds it from its tag, pinned to commit `d8778557`, with uv 0.13.5, which
+  its installer still pins. It tested v1.0.8 before, and it skips v1.1.0 and v1.1.1. The plugin
+  installs, loads, and runs on it as before, with the same install-time scan. Since v1.1.0, Hermes
+  deprecates `register(ctx)`, by which this plugin registers, for new Python plugins. Existing ones
+  keep loading, no removal is scheduled, and Hermes only notes it in its log. `docs/decisions.md`
+  records the compatibility snapshot.
 
 ## 0.36.1 - 2026-12-23
 
