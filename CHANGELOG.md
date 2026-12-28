@@ -1,6 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.36.2 - 2026-12-28
+
+Fewer cards that ask for nothing to test: four corrections from the tenth field judgment, in which
+the user judged the tool's findings on their own repositories.
+- **Former contracts:** a private callable that no code calls the old way any more is not asked for
+  its former contract, nor for what still depends on it once it is removed.
+- **Retries:** an attempt alone, a timeout or a deadline only passed along, and a type test that
+  names a timeout's class are no longer read as a retry or timeout change.
+- **Renamed module values:** a function whose only change is the new name of a module value it reads
+  is a refactor, hidden by default under the new `SDW-RULE-REFACTOR-MODULE-NAMES`.
+- **Hermes:** CI's `hermes-current` job tests Hermes v1.1.2, the current release.
+- **Skill evals:** the release's run passed all nine cases, for 2.10 USD.
+- **On the 180 development cases:** every analysis is the same as 0.36.1's.
+- **Speed:** on eight commits of this repository, an analysis runs 0.6% more instructions than
+  0.36.1's in the median, and 4.5% more at most.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
 
 - **Obligations:** a private callable that no code the change left calls no longer takes "Check
   former contract behavior" or "Check what still depends on the removed …", in three cases that kept
