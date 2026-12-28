@@ -789,6 +789,41 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## A whole command's end credited to one of its parts, measured and left out (2026-12-28)
+
+`git status || git commit -m x` can end well with no commit made. In two field judgments on
+claim-ledger, the user noted that the tool had missed the test for it. In b96a601, `commits` takes a
+command's `ok` outcome for its `git commit`'s, and in 7a7121d, `_Sources.made` takes it for its
+`make`'s: `true || make prueba` ends well and makes nothing. A rule that asks for that test was
+measured against a criterion written and sealed before the rule existed. It found both notes and
+moved nothing else, and in thirty repositories it had not seen it never spoke, so it is not proven
+and not taken up.
+
+- **What was measured.** An added or changed function would have its obligation's input name "a
+  command one of whose parts never ran or failed unseen, as `b` in `true || b` and `false && b`, and
+  `a` in `a || true`" when both of these held:
+  - It tests how a command ended, as `outcome`, `exit_code`, `returncode`, or `rc` says, on a value
+    it was handed. A function that runs the command itself was left out, since what it splits is
+    most often what it checks before the run.
+  - It reads the parts of a chain. It names both `&&` and `||`, or goes through the parts given by a
+    function that does, at most two calls down among the change's files.
+- **In sample.** Both notes' obligations got the phrase, and nothing else changed in the 35 saved
+  field analyses.
+- **Development.** No analysis of the 180 development cases changed.
+- **Out of sample.** Thirty public repositories, agents that run commands, task runners, and shell
+  tools, were fixed before any was cloned. The rule ran over every function at their tips, as if
+  each were added: 121,669 functions, and no phrase. The criterion asked for at least 10 phrases
+  from at least 3 repositories, with at most 10% of them useless or misleading. In five of the
+  thirty, 14 functions name both operators. None of the 14 tests how a command ended: most check a
+  command before it runs or parse a language of their own. The functions that do test an exit code
+  do not read the parts.
+- **Hermes, reported apart.** A count made before the criterion had read some of its code, so it was
+  not out of sample. The rule gave 5 phrases in 71,537 functions, all of them apt as read. Most of
+  the 5 already handle such chains.
+- **Not run.** The cost and the full gate, which the criterion left for a rule that held.
+- **What would reopen it.** Field notes that ask for this test in a repository other than
+  claim-ledger.
+
 ## Code moved into a callable the change adds, measured and left out (2026-12-27)
 
 In the tenth field judgment, the user called five findings noise because code had moved into a
