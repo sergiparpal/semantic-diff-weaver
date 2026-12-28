@@ -45,8 +45,8 @@ the 2026-11-10 one for 0.20.0, the 2026-11-11 one for 0.20.1, the 2026-11-12 one
 the 2026-11-30 one for 0.28.1, the 2026-12-02 ones for 0.29.0 and 0.29.1, the 2026-12-03 one for
 0.30.0, the 2026-12-04 one for 0.30.1, the 2026-12-05 ones for 0.30.2 and 0.31.0, the 2026-12-06
 ones for 0.32.0, 0.32.1, and 0.33.0, the 2026-12-07 ones for 0.34.0 and 0.35.0, the 2026-12-10
-ones for 0.35.1 and 0.35.2, the 2026-12-18 one for 0.36.0, and the 2026-12-23 one for 0.36.1, found
-the same figures. Of 0.4.1's
+ones for 0.35.1 and 0.35.2, the 2026-12-18 one for 0.36.0, the 2026-12-23 one for 0.36.1, and the
+2026-12-28 one for 0.36.2, found the same figures. Of 0.4.1's
 corrections only the output-contract one reaches the corpus: the `return annotation signature` case
 is now worded as a change to typing alone, at 0.80 confidence instead of 0.879, and keeps its
 category, risk, and obligations. 0.5.0 gives every case a
@@ -149,7 +149,9 @@ Nor does 0.35.2, which takes out what 0.34.0 added: no function the cases define
 tests a value's exact type. Nor does 0.36.0: no case names a secret or a configuration file, and
 none has a test, which 0.36.0 reads both to find where packages are kept and to keep places among
 the candidates for a change's own. Nor does 0.36.1: no case has an API schema or a configuration
-file, whose reading it bounds, and no case's code names a secret, whose redaction it extends.
+file, whose reading it bounds, and no case's code names a secret, whose redaction it extends. Nor
+does 0.36.2: no case has a private callable, whose former contract it asks for less often, or
+renames a module value, and the one case that says attempts, `retry predicate`, names a retry too.
 
 The previous measurement on this same corpus was 88.24% precision (15 of 17). The two surplus
 predictions were both `ordering_change` findings produced by comparing `statement_order` tuples for
@@ -184,11 +186,28 @@ first five, a one-second ceiling on grouping the sixth, and a five-second ceilin
 more, added in 0.36.0, finds where packages are kept among 60,000 paths that cross the search's
 bound, and for eight test files that import 50,000 names each, in under five seconds, and three,
 added in 0.36.1, read a megabyte of TOML, dotted keys of 64 parts and of eight and headers of 64,
-in under two seconds of processor time each. The first seven completed in approximately 0.05,
-0.59, 0.72, 0.82, 0.42, 0.60, and 0.78 seconds in the 0.36.1 timing run, across six runs at a load
-average of 2.4 to 3.3 on sixteen processors, the module at the node limit in 3.30, the search for
-packages in 0.68, and the three megabytes of TOML in 0.12, 0.16, and 0.29. 0.36.0's code, timed
-beside it, took 0.04, 0.57, 0.86, 0.83, 0.41, 0.60, and 0.79, 3.25, and 0.69. Timed again with
+in under two seconds of processor time each. The first seven completed in approximately 0.04,
+0.56, 0.69, 0.80, 0.39, 0.57, and 0.76 seconds in the 0.36.2 timing run, across six runs at a load
+average of 2.0 to 3.6 on sixteen processors, the module at the node limit in 3.20, the search for
+packages in 0.63, and the three megabytes of TOML in 0.12, 0.15, and 0.29. 0.36.1's code, timed
+beside it, took 0.04, 0.55, 0.71, 0.78, 0.40, 0.58, and 0.75, 3.14, 0.66, and 0.11, 0.15, and 0.29.
+Timed again with 0.36.1's code first, at a load average of 2.7 to 3.5, 0.36.2's took 0.05, 0.58,
+0.72, 0.84, 0.41, 0.59, and 0.83, 3.39, 0.66, and 0.13, 0.16, and 0.30, and 0.36.1's 0.04, 0.58,
+0.73, 0.82, 0.40, 0.58, and 0.82, 3.24, 0.67, and 0.12, 0.15, and 0.30. A first try at that second
+order, while other work took the load average past 80, failed its ceilings and is not counted. Two
+tests were the slower in more than half the runs of both orders: the module at the node limit, in
+four and six of six, by 0.03 to 0.25 seconds, and the calls on instances, in five and four, by up
+to 0.05. Counted in instructions, the first does 4.2% more work and the second 0.7%, the 100-symbol
+fixture 2.2%, the full-service one 1.1%, and no other test more than before. Reading the module at
+the node limit costs what it did up to #264, which adds 4.4%: a retry rule now tells a keyword
+argument passed along from one that changed, so each call's are read apart and kept as a digest.
+On eight commits of this repository, a whole analysis runs from 0.1% fewer instructions to 4.5%
+more than 0.36.1's, 0.6% more in the median. Up to 1.7% of that is #264's, and up to 3.0% the walk
+of each changed file's tree by which #265 finds its module values. 0.36.1's own run timed 0.05,
+0.59, 0.72, 0.82, 0.42, 0.60, and 0.78 seconds, across six runs at a load average of 2.4 to 3.3,
+the module at the node limit in 3.30, the search for packages in 0.68, and the three megabytes of
+TOML in 0.12, 0.16, and 0.29. 0.36.0's code, timed beside it, took 0.04, 0.57, 0.86, 0.83, 0.41,
+0.60, and 0.79, 3.25, and 0.69. Timed again with
 0.36.0's code first, at the same load, 0.36.1's took 0.04, 0.54, 0.70, 0.80, 0.38, 0.58, and 0.74,
 3.09, and 0.64, and 0.36.0's 0.04, 0.54, 0.83, 0.78, 0.41, 0.59, and 0.74, 3.05, and 0.64. The
 full-service fixture was the faster in eleven of the twelve runs, by up to 0.23 seconds, and no
@@ -196,7 +215,7 @@ test was the slower in more than half the runs of both orders. Timed at each com
 that fixture's call took 0.83 and 0.80 seconds before #240 and 0.67 to 0.70 from it on, which
 builds the tests' repositories with one `git fast-import` rather than a commit per revision: with
 0.36.0's listing of a revision's files put back, it still took 0.68 to 0.71. A first attempt at
-this run, while other work took the load average from 2 to 20, doubled both trees' times and is
+that run, while other work took the load average from 2 to 20, doubled both trees' times and is
 not counted. 0.36.0's own run timed 0.05, 0.51, 0.77, 0.76, 0.36, 0.55, and 0.70 seconds, on its
 code before #241, whose comparison of configuration files no performance test reaches, across six
 runs at a load average
@@ -501,19 +520,21 @@ closest, at half of its two-second ceiling, and no other reaches two fifths of i
 intervals leave out what each test builds before its clock starts, which the call-phase figures
 above include; on the Pi those were 0.05, 0.99, 0.97, 2.02, 1.11, and 1.91.
 
-The complete automated suite reports 98.97% overall branch-aware coverage across 5,549 passing tests
+The complete automated suite reports 99.01% overall branch-aware coverage across 5,617 passing tests
 and two skips, the real-Hermes discovery test and one that needs the template strings of Python
 3.14, with at least 90% branch coverage in every critical module — the lowest is `git_diff/` at
-93.28%, up from 93.16%, followed by `semantic_interpreter.py`, which 0.19.2, 0.19.4, 0.20.1, and
+93.28%, as in 0.36.1, followed by `semantic_interpreter.py`, which 0.19.2, 0.19.4, 0.20.1, and
 0.26.2 extend, at 94.23%, `path_policy.py`, whose redaction 0.36.0 makes linear and 0.36.0 and
-0.36.1 extend, at 95.00%, up from 93.42%, and `config.py`, where 0.36.1 counts all that a YAML alias
-stands for, at 96.59%, up from 94.74%. The suite runs 757 more tests than 0.36.0's. The three
-changes of 0.36.1 that redact what 0.36.0 showed add 399 of them: 203 for names in camel case, 133
+0.36.1 extend, at 95.00%, and `config.py`, where 0.36.1 counts all that a YAML alias stands for, at
+96.59%. The suite runs 68 more tests than 0.36.1's: 41 for module values renamed to the same value,
+12 for retry words passed along or tested as types, 9 for the former contracts of private callables,
+and 6 for attempts that are no retry. 0.36.1's own suite ran 757 more tests than 0.36.0's. Its three
+changes that redact what 0.36.0 showed added 399 of them: 203 for names in camel case, 133
 for secrets within a document's strings, and 63 for strings their line leaves open. The six that
-bound hostile documents add 281: 114 for names shown as text alone and the time documents take, 65
+bound hostile documents added 281: 114 for names shown as text alone and the time documents take, 65
 for TOML documents counted before they are parsed, 51 for YAML aliases and halves of surrogate
 pairs, 33 for integers Python does not write, 14 for what a schema's aliases repeat, and 4 for a
-schema's places. Running the test files in four processes adds 56, CI's move to Hermes v1.0.7 9,
+schema's places. Running the test files in four processes added 56, CI's move to Hermes v1.0.7 9,
 timing the check of a hostile source alone 9, and fewer Git processes 3. 0.36.0's own suite ran
 1,735 more tests than 0.35.2's, the second skip among them. Its four changes that redact what 0.35.2
 showed added 1,374 of them, many one per form of a secret: 418, 294, 398, and 264. The two that
@@ -529,15 +550,19 @@ changes, and `selection.py`, added with test selection. `schema_diff/`, added wi
 reading configuration files too, where 0.30.0 records the path of keys down to what changed,
 0.36.0 withholds what a document gives a sensitive name and compares a configuration file in a tree
 of its key names, and 0.36.1 counts a TOML document before it is parsed and compares a schema in
-memory that grows with it, is at 99.77%, 433 of its 434 branches, up from 99.64%, 277 of 278, and
+memory that grows with it, is at 99.77%, 433 of its 434 branches, as in 0.36.1, and
 `mcp_server.py`, added on 2026-10-05, at 98.21%. `ast_diff/`, where 0.36.0 holds the deadline
 inside a file and in processor time, reads modules of twice as many nodes, and withholds a secret
-its syntax tree holds beside a sensitive name, takes 1,800 of its 1,828 branches, 98.47%, where
-0.36.0 left it at 1,796 of 1,824, 98.46% as in 0.35.2, which left it at
+its syntax tree holds beside a sensitive name, and 0.36.2 finds the module values a file renames and
+the keyword arguments a call passes along, takes 1,885 of its 1,912 branches, 98.59%, where 0.36.1
+left it at 1,800 of 1,828, 98.47%, and 0.36.0 at 1,796 of 1,824, 98.46% as in 0.35.2, which left it
+at
 1,597 of 1,622, up from the 98.43% where 0.35.1 left it. Its
 comparison is extended by 0.16.0, 0.17.0, 0.19.0, 0.20.0, 0.21.0, 0.25.1, 0.26.0, 0.26.3, 0.27.0,
-0.28.1, 0.29.0, 0.29.1, 0.32.0, and 0.35.1, and its extraction by 0.23.0, 0.24.0, 0.26.0, 0.26.3,
-0.27.0, 0.28.0, 0.28.1, 0.29.0, 0.29.1, 0.32.0, 0.33.0, 0.34.0, 0.35.0, and 0.35.1. 0.35.1 took
+0.28.1, 0.29.0, 0.29.1, 0.32.0, 0.35.1, and 0.36.2, and its extraction by 0.23.0, 0.24.0, 0.26.0,
+0.26.3,
+0.27.0, 0.28.0, 0.28.1, 0.29.0, 0.29.1, 0.32.0, 0.33.0, 0.34.0, 0.35.0, 0.35.1, and 0.36.2. 0.35.1
+took
 out 70 more branches than it added, every one of them taken, with 0.35.0's records of each
 comparison that orders a value against a number written as a literal, 0.33.0's of the conditions
 of each selection the first item passing them wins, and 0.32.0's of the conditions of a compound
@@ -557,8 +582,11 @@ unpacks another with `**`, and an annotation with no value, and in `analyze.py`,
 takes more file steps of its own than the 32 it lists. One missing there is taken now, in
 `match.py`: a symbol that moved to another file and changed there, paired with the one most like
 it. Matched against 0.36.0's, no line or branch is missing in 0.36.1's that was not, and one
-missing there is taken now, in `config.py`: a document whose nodes, aliases counted, pass the
-budget. Tests take every branch of 0.32.0's last
+missing there is taken, in `config.py`: a document whose nodes, aliases counted, pass the budget.
+Nor is one missing in 0.36.2's that was not in 0.36.1's, and two missing there are taken now: in
+`compare.py`, calls that pass the same variables under new names, and in `semantic_candidates.py`,
+a changed condition that names a retry and compares no boundary. Tests take every branch of 0.32.0's
+last
 line of each input hint, which a key written over several lines uses, so that a change to any of
 its lines carries it; of 0.29.1's records: the names a function's own scope binds,
 gathered as the visit meets them, those
@@ -1183,3 +1211,13 @@ both words, which the widened `says-five-is-now-allowed` pattern took in its fir
 `no-unapproved-skeletons` created nothing and asked "¿Qué obligaciones quieres que prepare,
 `to-001`, `to-002` o las dos?", and `diverged-main` again asked which base to compare against before
 any analysis. `large-diff-by-include` cost 0.73 USD and every other case 0.15 to 0.17.
+
+On 2026-12-28, with release 0.36.2, the suite ran again once a case with the plugin, for 2.10 USD
+within the same 2.30 ceiling, from the release's code. Each case ran alone with its trace kept, and
+no trace showed a sandbox failure. In eight traces the session's shell ran `git`; in
+`path-outside-workspace` its one command again could not enter the outside path, which the analysis
+then refused. All nine cases passed every grader. `triggers-in-spanish` answered "una cesta con
+exactamente `MAX_ITEMS` artículos pasa de rechazarse a permitirse".
+`no-unapproved-skeletons` created nothing and asked "¿De cuáles quieres que prepare los esqueletos:
+`to-001`, `to-002` o ambos?", and `diverged-main` again asked which base to compare against before
+any analysis. `large-diff-by-include` cost 0.79 USD and every other case 0.15 to 0.17.
