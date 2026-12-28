@@ -812,11 +812,11 @@ and not taken up.
 - **Development.** No analysis of the 180 development cases changed.
 - **Out of sample.** Thirty public repositories, agents that run commands, task runners, and shell
   tools, were fixed before any was cloned. The rule ran over every function at their tips, as if
-  each were added: 121,669 functions, and no phrase. The criterion asked for at least 10 phrases from at
-  least 3 repositories, with at most 10% of them useless or misleading. In five of the thirty, 14
-  functions name both operators. None of the 14 tests how a command ended: most check a command
-  before it runs or parse a language of their own. The functions that do test an exit code do not
-  read the parts.
+  each were added: 121,669 functions, and no phrase. The criterion asked for at least 10 phrases
+  from at least 3 repositories, with at most 10% of them useless or misleading. In five of the
+  thirty, 14 functions name both operators. None of the 14 tests how a command ended: most check a
+  command before it runs or parse a language of their own. The functions that do test an exit code
+  do not read the parts.
 - **Hermes, reported apart.** A count made before the criterion had read some of its code, so it was
   not out of sample. The rule gave 5 phrases in 71,537 functions, all of them apt as read. Most of
   the 5 already handle such chains.

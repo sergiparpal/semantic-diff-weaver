@@ -6,8 +6,8 @@
   credits a part of a shell command with how the whole command ended, for a command one of whose
   parts never ran, as in `true || b`. It found both field notes that asked for that test, and
   changed none of the 180 development cases. But over the 121,669 functions of thirty public
-  repositories it had not seen, it never spoke, where the criterion written before it ran asked for 10 cases to
-  judge. It is not proven, and not taken up. No code, schema, or behavior change.
+  repositories it had not seen, it never spoke, where the criterion written before it ran asked for
+  10 cases to judge. It is not proven, and not taken up. No code, schema, or behavior change.
 
 ## 0.36.2 - 2026-12-28
 
