@@ -331,6 +331,10 @@ class Change:
     ambiguous: bool = False
     # The variables a changed assignment writes to.
     assigned_names: tuple[str, ...] = ()
+    # Of the changed assignments it shows, those that are annotations without a value, `b: int`,
+    # each its target alone; and whether no changed assignment gives a value where one now stands.
+    declared_values: tuple[str, ...] = ()
+    no_value_added: bool = False
     # As extraction labels the symbol: `function`, `method`, `class`, `module`, and so on.
     symbol_kind: str | None = None
     # Whether its symbol changed nothing but the `description` texts of the schemas it holds.
@@ -503,6 +507,8 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         called_before=_strings(metadata.get("called_before")),
         ambiguous=bool(metadata.get("ambiguous_match")),
         assigned_names=_strings(metadata.get("assigned_names")),
+        declared_values=_strings(metadata.get("declared_values")),
+        no_value_added=bool(metadata.get("no_value_added")),
         symbol_kind=delta.symbol_kind,
         described_only=bool(metadata.get("described_only")),
         described_names=_strings(metadata.get("described_names")),
@@ -1115,6 +1121,34 @@ def _rekeyed_text(subject: str, rekeyed: Rekeyed) -> str:
     return f"{subject} now assigns {quote(rekeyed.target)} with {parts}"
 
 
+def _written(change: Change, values: Sequence[str], total: int, *, now: bool, gone: bool) -> str:
+    """What changed assignments write, each quoted after its verb: those that give a value, and
+    then the annotations without one, `b: int`, which declare a name and assign it nothing."""
+    distinct = list(dict.fromkeys(values))
+    shown = distinct[:MAX_QUOTED_VALUES]
+    valued = [quote(value) for value in shown if value not in change.declared_values]
+    declared = [quote(value) for value in shown if value in change.declared_values]
+    assigns, declares = ("assigns", "declares") if now else ("assigned", "declared")
+    parts = [f"{assigns} {_series(valued)}"] if valued else []
+    if declared:
+        # A name no longer declared may be given a value by what stands in its place.
+        parts.append(f"{declares} {_series(declared)}{'' if gone else ' without a value'}")
+    more = max(0, total - len(values)) + len(distinct) - len(shown)
+    return (" or " if gone else " and ").join(parts) + (f", and {more} more" if more else "")
+
+
+def _declared_changed(subject: str, change: Change) -> str:
+    """What changed among assignments of which some are annotations without a value."""
+    if not change.added:
+        lost = _written(change, change.removed, change.removed_total, now=True, gone=True)
+        return f"{subject} no longer {lost}"
+    added = _written(change, change.added, change.added_total, now=True, gone=False)
+    if not change.removed:
+        return f"{subject} now also {added}"
+    removed = _written(change, change.removed, change.removed_total, now=False, gone=False)
+    return f"{subject} now {added} where it {removed}"
+
+
 def _what_changed(subject: str, evidence: Evidence, change: Change) -> str:
     """`subject` now does what the change added, where it did what the change removed."""
     verb = _VERBS[change.kind]
@@ -1123,6 +1157,8 @@ def _what_changed(subject: str, evidence: Evidence, change: Change) -> str:
         # One dict literal assigned anew: the keys say what changed in it, where a quote of the
         # value as far as recorded need not reach that.
         return _rekeyed_text(subject, change.rekeyed[0])
+    if any(value in change.declared_values for value in (*change.added, *change.removed)):
+        return _declared_changed(subject, change)
     if change.redacted_only:
         now = named(change.added, change.added_total)
         differs = "it differs" if change.added_total == 1 else "they differ"
@@ -1643,16 +1679,25 @@ def _assignment_scenario(found: _Finding) -> Scenario:
                 f"{quote(found.readers[0])} is called with input the changed value decides",
                 _gained_phrases(found.change),
             ),
-            "Its result under the new value is asserted",
+            # Declared without a value, the name has none: what its reader does then is the result.
+            "Its result under the new value is asserted"
+            if not found.change.no_value_added
+            else "What it does without the value is asserted",
         )
     if (module or found.change.symbol_kind == "class") and found.change.assigned_names:
         names = quotes(found.change.assigned_names, len(found.change.assigned_names))
+        if found.change.no_value_added:
+            # Nothing here gives the name a value, so there is no new one to read.
+            when, then = f"Code that reads {names} runs", "Its outcome is asserted"
+        else:
+            when = _including("Code that reads the new value runs", _gained_phrases(found.change))
+            then = "Its outcome with the new value is asserted"
         return found.scenario(
             ObligationType.REVIEW,
             f"Clarify and characterize the code that reads {names}",
             found.changed,
-            _including("Code that reads the new value runs", _gained_phrases(found.change)),
-            "Its outcome with the new value is asserted",
+            when,
+            then,
         )
     return found.scenario(
         ObligationType.REGRESSION,

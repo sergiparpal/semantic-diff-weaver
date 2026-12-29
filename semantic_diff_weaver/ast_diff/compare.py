@@ -965,6 +965,34 @@ def _rekeyed_values(old: SymbolSnapshot, new: SymbolSnapshot) -> list[list[Any]]
     return found
 
 
+# What stands between an assignment's targets and its value, as `extract` writes it: `x = 1`, and
+# `x Add= 1` for `x += 1`.
+_ASSIGNS = re.compile(r" \w*= ")
+
+
+def _declared_values(removed: Sequence[str], added: Sequence[str]) -> dict[str, Any]:
+    """The changed assignments a delta shows that are annotations without a value, `b: int`, as it
+    shows them, and whether no changed assignment gives a value where one now stands.
+
+    Read from each text whole: cut, an assignment with long targets shows no value either.
+    """
+
+    def declared(text: str) -> bool:
+        return _ASSIGNS.search(text) is None
+
+    shown = [
+        redact_text(text, max_chars=MAX_CHANGED_VALUE_CHARS)
+        for text in (*removed[:MAX_CHANGED_VALUES], *added[:MAX_CHANGED_VALUES])
+        if declared(text)
+    ]
+    if not shown:
+        return {}
+    return {
+        "declared_values": list(dict.fromkeys(shown)),
+        **({"no_value_added": True} if all(map(declared, added or removed)) else {}),
+    }
+
+
 def _assignment_metadata(old: SymbolSnapshot, new: SymbolSnapshot) -> dict[str, Any]:
     """What the changed assignments write, for the category rules: the variables, the last name
     each target writes, and whether any sets an attribute or an item of `self` or `cls`. And, for
@@ -1098,6 +1126,7 @@ def _append_feature_deltas(
         metadata = changed_value_metadata(removed, added)
         if feature == "assignments":
             metadata.update(_assignment_metadata(old, new))
+            metadata.update(_declared_values(removed, added))
         if feature == "returns":
             metadata.update(route_changes(old, new))
         if (

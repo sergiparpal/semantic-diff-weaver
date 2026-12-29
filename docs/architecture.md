@@ -115,9 +115,11 @@ attributes, both output contract changes. Any other is an unknown change for rev
 feeds what its function returns, an output contract change, or sets an attribute or an item of its
 method's `self` or `cls`, a state transition. A probe covers exactly the values the delta's bounded
 display text shows, and only those of them the delta changed: an unchanged `order.status = ...`
-does not make a changed `count = ...` beside it a state transition. An assignment's value is shown
-cut at 250 characters, and one cut there ends with a digest of all of it, so two values that differ
-past the cut still differ. A schema whose `description` texts alone changed, a dict literal with
+does not make a changed `count = ...` beside it a state transition. An annotation without a value,
+`b: int`, is kept as its target alone, and an obligation says that it declares the name, not that it
+assigns it anything. An assignment's value is shown cut at 250 characters, and one cut there ends
+with a digest of all of it, so two values that differ past the cut still differ. A schema whose
+`description` texts alone changed, a dict literal with
 JSON Schema's `type` or `properties` or a tool's `parameters`, `input_schema`, or `inputSchema`,
 keeps its category, and its obligation asks what an agent given the tool tells the user and calls
 under the new text: no code computes with a description. So does a return that calls through a
