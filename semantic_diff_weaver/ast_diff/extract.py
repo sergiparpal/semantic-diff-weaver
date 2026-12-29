@@ -3364,9 +3364,12 @@ class FeatureVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        target = unparse_redacted(node.target, 100)
-        value = unparse_whole(node.value, limits.MAX_ASSIGNED_VALUE_CHARS)
-        text = composed("".join, (target, " = ", value))
+        target = text = unparse_redacted(node.target, 100)
+        if node.value is not None:
+            # An annotation without a value assigns nothing, and its text is its target alone.
+            # Written as `None`, a dataclass's required field read as one whose default is `None`.
+            value = unparse_whole(node.value, limits.MAX_ASSIGNED_VALUE_CHARS)
+            text = composed("".join, (target, " = ", value))
         self._record_assignment(text, node.lineno, node.value, node.target)
         self._record_statement("assign", target)
         self.generic_visit(node)

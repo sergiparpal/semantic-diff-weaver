@@ -419,6 +419,16 @@ def _classify_assignment(
     if delta.symbol_kind == "class":
         # A class's own assignments are its attributes, which the class and its instances give
         # whoever reads them: an enum's members, a default, a property built by a call.
+        if delta.metadata.get("no_value_added"):
+            return (
+                BehaviorCategory.OUTPUT_CONTRACT,
+                "The attributes a class declares without a value changed.",
+                "A dataclass's constructor may now take other arguments, and code that reads the "
+                "attribute finds one only where something sets it.",
+                0.78,
+                ["Which code reads the attribute is unavailable to static analysis."],
+                "SDW-RULE-CLASS-ATTRIBUTE",
+            )
         return (
             BehaviorCategory.OUTPUT_CONTRACT,
             "A class attribute's value changed.",

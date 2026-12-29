@@ -789,6 +789,41 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Output-affecting corrections (2026-12-29, an annotation without a value)
+
+In the eleventh field judgment, claim-ledger 9d90546 gave the frozen dataclass `_Turn` a required
+field, `commits_elsewhere: tuple[int, ...]`. Its obligation said that `_Turn` "now also assigns
+`commits_elsewhere = None`", and the user called it a false positive: nothing ever assigns it
+`None`. `extract.FeatureVisitor` wrote the value that an annotation leaves out as `None`, so three
+different changes read alike or not at all:
+- a required field read as one whose default is `None`;
+- `limit: int = 3` become `limit: int` was told as "now assigns `limit = None`";
+- `b: int | None = None` become `b: int | None`, which makes the field required, changed no
+  assignment, and was left to the finding for a change that no rule names.
+
+**The correction.** The text of an annotation without a value is its target alone, `b`, and
+`compare._declared_values` records which of a delta's changed assignments are such annotations, and
+whether none of those now standing gives a value.
+- An obligation says that the symbol "now also declares `b` without a value", "now declares `b`
+  without a value where it assigned `b = 3`", or "no longer declares `b`", and still "assigns" what
+  is given a value, `None` included.
+- Where no value is added, it no longer asks for the outcome "with the new value", and a class's
+  finding says that the attributes it declares without a value changed.
+
+An assignment's text never held its annotation, and neither does this one's, so a field only retyped
+changes no assignment, as before. The category, the rule, `SDW-RULE-CLASS-ATTRIBUTE` for a class,
+and the confidence are the same. So is what a declaration named for state or for a timeout is read
+as, although it assigns nothing: no commit below has one.
+
+**Measured,** with no criterion set beforehand, since it corrects a statement that is false. Only a
+file holding such an annotation can be read otherwise, which 368 of 920 commits have among the files
+they change: 272 of 740 from seven repositories of the user's, and 96 of the 180 development cases.
+Eight of the 368 are past the limit on changed lines or files with either version. Of the other 360,
+no finding is gained or lost, and none changes category; 12 findings in 8 commits are told
+otherwise, 2 of them in development cases, marshmallow#2799 and stamina#157. Read one by one, each
+said `= None` of a name that its code gives no value, and none does now. Those commits' other
+findings and obligations are the same.
+
 ## A whole command's end credited to one of its parts, measured and left out (2026-12-28)
 
 `git status || git commit -m x` can end well with no commit made. In two field judgments on

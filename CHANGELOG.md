@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Obligations:** an annotation without a value, such as a dataclass's required field `b: int`, is
+  no longer told as an assignment of `None`. The obligation says that the class "now also declares
+  `b` without a value", and does not ask for the outcome with a new value where there is none. A
+  field that loses a default of `None`, and so becomes required, is now an output contract change,
+  where it was a change that no rule names. On 360 commits of the user's repositories and the
+  development cases whose files hold such an annotation, 12 findings are told otherwise, and none is
+  gained, lost, or put in another category. No error code, evidence ID, or schema changes.
 - **Evaluation:** `docs/decisions.md` records the measure of a rule that asked, of a function that
   credits a part of a shell command with how the whole command ended, for a command one of whose
   parts never ran, as in `true || b`. It found both field notes that asked for that test, and
