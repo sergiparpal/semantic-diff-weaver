@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Obligations:** a callable that gains an optional parameter is also asked for the call that passes
+  it: "Assert what passing `extra` to `load` changes". Until now it was asked only for the
+  call that omits it, a test the code before the change passes too, and so does code that takes the
+  parameter and ignores it. The new obligation comes after that one, and quotes the default and the
+  first changed code that reads the parameter. It is left out where another obligation of the callable
+  shows code reading it, and where a test passes it already: to the callable, to a class that inherits
+  its constructor, to code that calls it, or, in a test the change adds or edits, to a fixture. The user
+  judged 11 of 12 useful and none misleading, 8 of them from public projects. It adds 99 obligations to
+  1,091 analyses, 36 of them to the 910 of the user's repositories and the development cases. An
+  analysis runs 0.6% to 1.0% more instructions. No rule ID, error code, category, or schema changes.
 - **Tests:** a grader of the Claude Code skill's eval suite no longer fails a right answer for
   putting it in two sentences. In 0.36.3's run, `triggers-in-spanish` answered "Antes, una cesta con
   **exactamente `MAX_ITEMS`** artículos se rechazaba. Ahora se acepta", and the pattern of

@@ -1451,6 +1451,15 @@ def optional_additions(old: SymbolSnapshot, new: SymbolSnapshot) -> tuple[str, .
     return tuple(name for name, _ in added)
 
 
+def _call_positions(new: SymbolSnapshot, names: Sequence[str]) -> list[int]:
+    """The position a caller passes each parameter at, past the receiver a method is called on,
+    or -1 for one that only a keyword passes."""
+    positional = [name for name, kind in new.parameter_kinds or () if kind in _POSITIONAL_KINDS]
+    if new.kind in {"method", "async_method"} and "staticmethod" not in new.decorators:
+        positional = positional[1:]
+    return [positional.index(name) if name in positional else -1 for name in names]
+
+
 def _refactor_without_behavior(
     path: str,
     old: SymbolSnapshot,
@@ -1794,7 +1803,9 @@ def compare_symbol(
                 new_defaults=new.default_map,
                 # A parameter a caller may omit, added beside the old ones, changes no default
                 # the old calls relied on: what they got is what omitting it should still give.
-                optional_added=list(optional_additions(old, new)),
+                optional_added=(gained := list(optional_additions(old, new))),
+                # With the position a call passes each at, for the tests that pass it already.
+                optional_positions=_call_positions(new, gained),
                 # Only annotations, the return annotation, or type parameters differ: callers
                 # pass what they passed before.
                 annotations_only=old.parameters is not None

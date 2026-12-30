@@ -800,6 +800,63 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Output-affecting corrections (2026-12-30, the call that passes an added parameter)
+
+A callable that gains an optional parameter had one obligation for it, the call that omits it: "The
+result is the one `f` gave before `b` was added". The code before the change passes that test, and so
+does code that takes the parameter and ignores it. The measure of inverse mutants (2026-12-16) found it
+as the only obligation of 3 of the 25 changed functions that no test pins. Over other repositories of
+the user's, 163 callables gained such a parameter. For 117 another obligation shows code reading it,
+most often a condition whose two outcomes are asked for. For 46 none did.
+
+**The correction.** There, the finding also asks for the call that passes the parameter: "Assert what
+passing `b` to `f` changes". It quotes the default, unless it is withheld, and the first changed code
+that reads the parameter, if any parses. It comes 10 points of relevance below the first. It passes over
+a parameter that a test passes already:
+- **To the callable**, called by its name, or a constructor by its class's, with that keyword or with
+  enough arguments by position. A test cannot call a function nested in another by its name. What it
+  calls by that name is a namesake, such as the method of an engine that a registered tool forwards to.
+- **To what may hand it on**, by keyword: a class that inherits the constructor, code that calls the
+  callable by its name, or code that calls that code, at most 200 symbols.
+- **To a fixture**, or to what the test is parametrized with, by keyword, in a test the change adds or
+  edits. Neither name says what is called.
+
+**A first version failed.** It asked wherever no other obligation named the parameter, whatever the
+tests did. The user judged 12: 7 useful, 5 indifferent, none misleading, and its criterion needed 8
+useful. In all 5 indifferent ones a test of the commit called the callable by its name with the
+parameter, and in none of the 7 useful. The last two ways above come from 77 commits of 8 public projects, looked at
+before the second criterion was written.
+
+**Measured** against a criterion written and hashed before the second version ran on any commit the
+user would judge.
+- **Nothing else moves.** Over the 740 commits of the user's repositories, the 180 development cases,
+  and 182 commits of 18 public projects not looked at before, no other obligation, finding, risk, or
+  test selection changes. The obligations gained are 99 of the 15,520 there were. Three analyses at the
+  cap of 100 dropped as many as they gained, 4 in all, and every high or critical finding keeps one.
+  Eleven commits are past the limits on a diff with either version.
+- **What it says is true.** A script that shares no code with the rule read the 99 callables at both
+  commits: each parameter is new, each default its own, and the code quoted, in 68, reads it. For each
+  of the 56 parameters the second version passes over and the first did not, a call in the commit's
+  tests gives that parameter.
+- **The user's judgment.** Of 12 more, 8 of them from 8 of the public projects, 11 are useful, 1
+  indifferent, and none misleading.
+- **Time limits.** Eight analyses followed the tests' imports to the time limit with one version and not
+  the other, on a loaded machine. Run again one at a time, seven are the same with both. The last was cut
+  again, and is the same with both without the limit, which the criterion had not foreseen.
+- **Cost.** Over eight commits of this repository, an analysis runs 0.6% to 1.0% more instructions, for
+  reading the calls of the tests.
+
+**What it does not see.** The indifferent one was a tool that a test takes out of a table by its name,
+`tools["kg_diverge_materialize"](cliche_ids=[...])`. No other of the 99 is called so, and the rule stays
+as it was measured. It does not read the values: adaptive-policy-compilation's `move_pass` had been
+useful in the first round, as its test passes weights that change nothing, and is now passed over. The
+user knew which obligation was new, and no test ran, so how often such a parameter is in fact untested
+was not counted.
+
+**After the measure**, the walk to the callers was bounded over all the callables of a change, since a
+hostile module may hold thousands, and the tests' calls came to be read in one pass, and only where a
+callable gained a parameter. The 95 analyses where either version asks for such a call are the same.
+
 ## Output-affecting corrections (2026-12-30, a name that asks is no effect)
 
 In the eleventh field judgment, claim-ledger 9d90546 came to test `runs_commit(entry.record)`, which

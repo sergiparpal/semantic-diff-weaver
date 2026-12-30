@@ -26,7 +26,14 @@ from .coverage_map import (
     summarize,
 )
 from .errors import ErrorCode, WeaverError, refused_location
-from .evidence_scenarios import Change, Context, UnrunLine, changes_by_evidence, contexts_of
+from .evidence_scenarios import (
+    Change,
+    Context,
+    UnrunLine,
+    changes_by_evidence,
+    contexts_of,
+    tested_parameters,
+)
 from .git_diff import (
     ChangedFile,
     DiffCollection,
@@ -85,6 +92,7 @@ from .test_mapper import (
     changed_tests,
     defines_tests,
     map_candidate_tests,
+    passed_in,
 )
 from .textutil import canonical_phrase
 
@@ -1322,6 +1330,12 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
     )
     changes = changes_by_evidence(deltas)
     finding_contexts = contexts_of(behaviors, changes, call_graph)
+    # The calls in the tests are read only where a callable gained a parameter they may pass.
+    tested = (
+        tested_parameters(behaviors, changes, passed_in(test_index.tests, own_tests), call_graph)
+        if any(change.optional_added for change in changes.values())
+        else {}
+    )
     obligations, omitted_obligations = generate_obligations(
         behaviors,
         tests_by_behavior,
@@ -1334,6 +1348,7 @@ def analyze(arguments: dict[str, Any], *, llm: LlmClient | None = None) -> dict[
         unrun_lines=_unrun_lines(coverage, behaviors, deltas, collection, ast_result.withheld),
         schema_changes=schema_changes_by_evidence(deltas),
         own_tests=own_tests,
+        tested=tested,
     )
     coverage_summary = _coverage_summary(coverage, reportable, state, changed_lines)
     # The contexts name findings as numbered before any join.

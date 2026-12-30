@@ -24,14 +24,15 @@ span. The renderer keeps it one, so a repository's text never becomes Markdown o
 
 from __future__ import annotations
 
+import ast
 import re
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 
-from .ast_diff import StructuralDelta
-from .ast_diff.extract import CUT_DIGEST
+from .ast_diff import AstResourceLimit, StructuralDelta
+from .ast_diff.extract import CUT_DIGEST, parse_python
 from .ast_diff.types import (
     BARE_RAISE,
     CAUGHT_AGAIN,
@@ -65,10 +66,11 @@ from .semantic_candidates import (
     rule_words,
 )
 from .taxonomy import CATEGORY_PROFILES, Scenario
-from .textutil import code_span, fit_text
+from .textutil import code_span, fit_text, split_code_spans
 
 if TYPE_CHECKING:
     from .call_graph import CallGraph
+    from .test_mapper import PassedArguments
 
 # How much of one fragment of evidence a scenario quotes, how many values of each side, and how
 # much of what two long versions of one value share it keeps around where they differ.
@@ -311,6 +313,8 @@ class Change:
     defaults: tuple[tuple[str, str | None, str | None], ...] = ()
     # The parameters the signature gained, when a caller may omit each and no old default changed.
     optional_added: tuple[str, ...] = ()
+    # The position a call passes each of them at, -1 for one that only a keyword passes.
+    optional_positions: tuple[int, ...] = ()
     # Whether only the signature's annotations changed, so callers pass what they passed.
     annotations_only: bool = False
     # Whether a changed comparison or condition compares a boundary.
@@ -492,6 +496,7 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         added_total=(came := _count(metadata.get("added_total"), len(added))),
         defaults=_defaults(delta) if defaults_changed else (),
         optional_added=_strings(metadata.get("optional_added")) if defaults_changed else (),
+        optional_positions=_positions(metadata.get("optional_positions")),
         annotations_only=bool(metadata.get("annotations_only")),
         boundary=(
             bounded := delta.kind in {"comparison_change", "condition_change"}
@@ -804,6 +809,10 @@ def _left(value: object) -> tuple[FunctionWrite, ...]:
             if path is not None:
                 found.append((item[0], item[1], item[2], path))
     return tuple(found)
+
+
+def _positions(value: object) -> tuple[int, ...]:
+    return tuple(item for item in value if isinstance(item, int)) if isinstance(value, list) else ()
 
 
 def _left_parameters(value: object) -> tuple[tuple[str, int], ...]:
@@ -1314,6 +1323,76 @@ def _default_scenarios(found: _Finding) -> tuple[Scenario, ...]:
         second=True,
     )
     return (omitted, explicit)
+
+
+def _names_it(text: str, name: str) -> bool:
+    """Whether a scenario's text shows code that reads a variable of this name: not an attribute,
+    `path.name`, a keyword it is passed as, `name=value`, or the start of a string."""
+    pattern = rf"(?<![\w.'\"]){re.escape(name)}(?![\w'\"]|\s*=(?!=))"
+    return any(re.search(pattern, part) for part, code in split_code_spans(text) if code)
+
+
+def _reading(text: str, name: str) -> str | None:
+    """The changed code `text`, cut around where it reads the variable `name`; None where it does
+    not, binds the name itself, or was cut so that it no longer parses."""
+    shown = _flat(text)
+    # A loop or a `with` is recorded by its header alone, `for item in items`.
+    header = shown.startswith(("for ", "while ", "with ", "async "))
+    try:
+        nodes = list(ast.walk(parse_python(f"{shown}: pass" if header else shown)))
+    except (AstResourceLimit, SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    named = [node for node in nodes if isinstance(node, ast.Name) and node.id == name]
+    if not named or not all(isinstance(node.ctx, ast.Load) for node in named):
+        return None
+    if len(shown) <= MAX_QUOTE_CHARS or not shown.isascii():
+        return shown
+    at = min(node.col_offset for node in named)
+    start = max(0, min(at - MAX_QUOTE_CHARS // 2, len(shown) - MAX_QUOTE_CHARS + 1))
+    return f"{'…' if start else ''}{shown[start:]}"
+
+
+def _passed_scenario(found: _Finding, names: Sequence[str], changes: Sequence[Change]) -> Scenario:
+    """The call that passes the optional parameters a callable gained, `names`, which nothing else
+    asked of the change names.
+
+    The call that omits them gives what it gave before, so the code before the change passes its
+    test too, and so does code that takes the parameter and ignores it. `changes` are those of
+    the callable, whose first to read one of them is quoted.
+    """
+    defaults = {name: after for name, _, after in found.change.defaults}
+    first, passed = names[0], quotes(names, len(names))
+    known = defaults.get(first)
+    if len(names) > 1:
+        given = f"{passed} are each passed a value other than its default"
+    elif known is None or REDACTED in known:
+        given = f"{passed} is passed a value of its own"
+    else:
+        given = f"{passed} is passed a value other than its default {quote(known)}"
+    given += ", which no call written before the change does"
+    ordered = sorted(changes, key=lambda change: _GENERAL.index(change.kind))
+    read = next(
+        (
+            (name, code)
+            for name in names
+            for change in ordered
+            if change.kind != "signature_change"
+            for text in change.added
+            if (code := _reading(text, name)) is not None
+        ),
+        None,
+    )
+    if read is not None:
+        given += f"; {found.subject} reads {quote(read[0])} in {quote(read[1])}"
+    return found.scenario(
+        ObligationType.POSITIVE,
+        f"Assert what passing {passed} to {found.subject} changes",
+        given,
+        found.called,
+        "What it returns, raises, or leaves is asserted where the value passed decides it, rather "
+        "than only that the call accepts it",
+        second=True,
+    )
 
 
 def _signature_scenario(found: _Finding) -> Scenario:
@@ -2832,6 +2911,142 @@ def _input_phrases(inputs: Sequence[tuple[str, str, int]]) -> list[str]:
             else f"two items that differ only in one of {_series(parts)}"
         )
     return phrases
+
+
+# How many symbols may hand a callable its arguments: its class's heirs, the code that calls it, and
+# the code that calls that. A helper that a whole project calls has more than a test could tell.
+MAX_FORWARDING_SYMBOLS = 200
+# The methods a call of their class runs with the arguments it is given.
+_CALLED_BY_CLASS = frozenset({"__init__", "__new__"})
+
+
+def _call_name(symbol: str) -> str:
+    """The name a call gives a callable: a constructor's is its class's."""
+    owner, _, name = symbol.rpartition(".")
+    return owner.rpartition(".")[2] if owner and name in _CALLED_BY_CLASS else name
+
+
+def _forwarding(
+    node: tuple[str, str],
+    graph: CallGraph,
+    calling: dict[tuple[str, str], list[tuple[str, str]]],
+) -> set[str]:
+    """The names of what may hand a callable the arguments it is called with: the classes that
+    inherit its constructor, and the code that calls it by its name, or calls that code. At most
+    `MAX_FORWARDING_SYMBOLS` of them, each asked once of the graph, whose answers `calling` keeps.
+    """
+    # A constructor is called by the name of its class, or of one inheriting it.
+    constructor = node[1].rpartition(".")[2] in _CALLED_BY_CLASS
+    pending = sorted(graph.receivers(node))[:MAX_FORWARDING_SYMBOLS] if constructor else [node]
+    seen = {node, *pending}
+    while pending and len(seen) < MAX_FORWARDING_SYMBOLS:
+        called = pending.pop()
+        if called not in calling:
+            calling[called] = sorted(graph.calling(called))[:MAX_FORWARDING_SYMBOLS]
+        for path, symbol in calling[called]:
+            if (path, symbol) in seen:
+                continue
+            seen.add((path, symbol))
+            pending.append((path, symbol))
+            if symbol.endswith(".__init__"):
+                pending.append((path, symbol.rpartition(".")[0]))
+    # What has the callable's own name is told from it by nothing a test says.
+    return {_call_name(symbol) for _, symbol in seen} - {_call_name(node[1])}
+
+
+def tested_parameters(
+    behaviors: Sequence[BehaviorChange],
+    changes: Mapping[str, Change],
+    passed: PassedArguments,
+    graph: CallGraph | None,
+) -> dict[tuple[str, str], frozenset[str]]:
+    """By symbol, the optional parameters a callable gained that a test passes already.
+
+    A test passes one where it calls the callable by its name with it, by keyword or by position;
+    where it gives that keyword to what may hand it on (see `_forwarding`); and where a test the
+    change adds or edits gives it to what it is handed, a fixture or what it is parametrized with.
+    No test calls a function nested in another by its name: what it calls by that name is another
+    callable, such as the method a tool registered in a function forwards to.
+    """
+    found: dict[tuple[str, str], frozenset[str]] = {}
+    calling: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for behavior in behaviors:
+        for item in behavior.evidence:
+            change = changes.get(item.id)
+            if change is None or not change.optional_added:
+                continue
+            node = (item.path, item.symbol or "<module>")
+            names = _forwarding(node, graph, calling) if graph is not None else set()
+            most = 0
+            if "." not in node[1] or change.symbol_kind in METHOD_KINDS:
+                names.add(own := _call_name(node[1]))
+                most = passed.positional.get(own, 0)
+            keywords = [passed.handed, *(passed.keywords.get(name, ()) for name in names)]
+            positions = dict(zip(change.optional_added, change.optional_positions, strict=False))
+            found[node] = frozenset(
+                name
+                for name in change.optional_added
+                if any(name in given for given in keywords) or 0 <= positions.get(name, -1) < most
+            )
+    return found
+
+
+def with_passed_parameters(
+    behaviors: Sequence[BehaviorChange],
+    changes: Mapping[str, Change],
+    contexts: Mapping[str, Context],
+    quoting: Mapping[str, tuple[Scenario, ...]],
+    folded: Collection[str],
+    tested: Mapping[tuple[str, str], Collection[str]],
+) -> dict[str, tuple[Scenario, ...]]:
+    """`quoting`, where the finding on a callable that gained optional parameters also asks for the
+    call that passes them, for those that no other obligation of the callable names and no test
+    passes already, as `tested` says by symbol (see `tested_parameters`).
+
+    A condition or a call that reads the parameter has a finding of its own most times, whose
+    obligation asks for both its outcomes. Where none has, the obligation of the call that omits it
+    was all that was asked, and the code before the change passes that too.
+    """
+    result = dict(quoting)
+    by_node: dict[tuple[str, str], list[BehaviorChange]] = defaultdict(list)
+    for behavior in behaviors:
+        by_node[_node(behavior)].append(behavior)
+    for behavior in behaviors:
+        context = contexts.get(behavior.id, NO_CONTEXT)
+        picked = _primary(behavior, changes, context.followed)
+        if picked is None or behavior.id in folded or not quoting[behavior.id]:
+            continue
+        evidence, change = picked
+        if not change.optional_added or change.declared_only or change.described_only:
+            continue
+        path, symbol = _node(behavior)
+        told = [
+            text
+            for node, others in by_node.items()
+            if node[0] == path and (node[1] == symbol or node[1].startswith(f"{symbol}."))
+            for other in others
+            if other.id != behavior.id and other.id not in folded
+            for scenario in quoting[other.id]
+            for text in (scenario.title, scenario.given, scenario.when, scenario.then)
+        ]
+        passed = tested.get((path, symbol), ())
+        names = [
+            name
+            for name in change.optional_added
+            if name not in passed and not any(_names_it(text, name) for text in told)
+        ]
+        if not names:
+            continue
+        own = [
+            changes[item.id]
+            for other in by_node[(path, symbol)]
+            for item in other.evidence
+            if item.id in changes and (item.path, item.symbol or "<module>") == (path, symbol)
+        ]
+        relevance = CATEGORY_PROFILES[behavior.category].scenarios[0].relevance
+        found = _found(behavior, evidence, change, relevance, context)
+        result[behavior.id] = (*quoting[behavior.id], _passed_scenario(found, names, own))
+    return result
 
 
 # What leads the inputs a scenario's input names to tell the code from a plausible slip, which the
