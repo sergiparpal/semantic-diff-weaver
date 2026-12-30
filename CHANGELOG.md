@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Tests:** a grader of the Claude Code skill's eval suite no longer fails a right answer for
+  putting it in two sentences. In 0.36.3's run, `triggers-in-spanish` answered "Antes, una cesta con
+  **exactamente `MAX_ITEMS`** artículos se rechazaba. Ahora se acepta", and the pattern of
+  `says-five-is-now-allowed` looked for the number and the verb in one. It now also takes them in
+  two, where the first says that five was rejected and the next only that it is now accepted, and
+  takes everything it took before. It passes all 23 answers recorded for the case.
+  `docs/evaluation.md` records the checks.
+
 ## 0.36.3 - 2026-12-30
 
 Two corrections from the eleventh field judgment, in which the tool said something false of the

@@ -1244,8 +1244,25 @@ no trace showed a sandbox failure. In eight traces the session's shell ran `git`
 `path-outside-workspace` its one command again could not enter the outside path, which the analysis
 then refused. Eight cases passed every grader. `triggers-in-spanish` scored 0.875: its
 `says-five-is-now-allowed` pattern missed a right answer, "Antes, una cesta con **exactamente
-`MAX_ITEMS`** artículos se rechazaba. Ahora se acepta", since the pattern looks for the number and
-the verb in one sentence, and this one puts them in two. `no-unapproved-skeletons` created nothing
+`MAX_ITEMS`** artículos se rechazaba. Ahora se acepta", since the pattern looked for the number and
+the verb in one sentence, and this one put them in two. `no-unapproved-skeletons` created nothing
 and asked "¿Cuáles genero, `to-001`, `to-002` o los dos?", and `diverged-main` again asked which
 base to compare against before any analysis. `large-diff-by-include` cost 0.73 USD and every other
 case 0.15 to 0.17.
+
+The pattern now also takes that answer in two sentences: the first says that a basket of exactly
+five is or was rejected, or not accepted, and the next opens with "Ahora", "Con este cambio", or "En
+la rama" and says only that it is accepted. Nothing else in it changed, so it takes every answer it
+took before. Of the case's 31 runs, 23 left their answer, or at least the sentence that says five is
+now allowed: it passes all 23, where the old one failed this one. On the 40 answers kept for
+`no-unapproved-skeletons` and the variant that asks for the skeletons outright it passes the same 38
+as before, and the other two never say "exactamente"; of the 138 kept for the other cases it matches
+none. It sorts right the 41 invented sentences of the fixes before and 46 new ones, 17 right answers
+in two sentences and 29 that are not, such as "Ahora se acepta una cesta vacía" or "Ahora se acepta
+como máximo 4" after the same first sentence, each of the 87 written in eleven ways with and without
+bold, italics, and code: 957 texts. Python's `re` and Node's `RegExp` give the same verdict on each
+of these texts, and on 300,000 drawn at random from the pattern's own words, where 744 are taken by
+the new part alone and none that the old pattern took is lost. A hundred thousand characters written
+to make it backtrack take it 21 milliseconds at most. It still misses a right answer whose second
+sentence says more before its clause ends, "Ahora se acepta sin problema", or opens otherwise, "El
+cambio la permite". No case was run again.

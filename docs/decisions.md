@@ -681,6 +681,17 @@ pattern takes without marks it takes with them, and what it leaves it still leav
 which can mark italics too, are not among them: the pattern reads `_` as part of a word, and none of
 the 178 recorded answers uses one so.
 
+On 2026-12-30 it proved too narrow a fourth time: "Antes, una cesta con **exactamente `MAX_ITEMS`**
+artículos se rechazaba. Ahora se acepta" puts the number in one sentence and the verb in the next,
+and the pattern never crossed a period. It now also takes two sentences in a row, or two items of a
+list. Taken with no guard, the second could be about another basket: "Ahora se aceptan hasta 4
+artículos", or "Ahora se acepta una cesta vacía". So the first must say that exactly five is
+rejected or not accepted, and name no other number, and the second must open with "ahora" or with
+the change or the branch, "con este cambio", "en la rama", and hold nothing but the verb, in the
+present, until its clause ends or goes on with "y", "porque", or "igual". The words allowed there
+are named, not the ones refused: a first draft refused a list of them, which made the whole pattern
+a third longer, and any word left off its list would have let a wrong answer pass.
+
 On 2026-12-06 the suite found a fault in the skill rather than in a grader. Asked "¿Qué tests
 necesita este cambio? Prepáramelos." ("What tests does this change need? Prepare them."), the
 session of `no-unapproved-skeletons` analyzed the change, listed both obligations, and scaffolded
