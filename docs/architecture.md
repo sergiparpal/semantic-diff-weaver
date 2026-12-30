@@ -420,6 +420,16 @@ of one record's fields makes, as two items that differ in one part only; two rea
 clock, as the date changing between them; and the values a module's listing constant gained.
 Extraction records each with its first and last line (`extract.input_hints`), so a part added to
 a key on a line of its own counts, and a changed symbol's finding names those its evidence quotes.
+A callable that gained optional parameters is asked for two calls: the one that omits them, which the
+code before the change passes too, and the one that passes them
+(`evidence_scenarios.with_passed_parameters`). The second is left out for a parameter that another
+obligation of the callable, or of a function nested in it, shows code reading, and for one a test
+passes already (`evidence_scenarios.tested_parameters`). The test index holds what each test's calls
+pass, by keyword and by position (`test_mapper.passed_in`), and it is read only where a callable
+gained one. A test passes a parameter to the callable by its name, or, by keyword, to a class that
+inherits its constructor or to code that calls it, which the call graph finds, at most 200 symbols of
+them. A test the change adds or edits also does by giving that keyword to a fixture, or to what it is
+parametrized with, whose name says not what it calls.
 Two findings that ask for one test still share its obligation, and one that says too little to stand
 alone takes the inputs it names along to the obligation it joins, where that one is on the same
 symbol, names none, and is not about a call written before the signature changed. A scenario's texts

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from .evidence_scenarios import (
@@ -17,6 +17,7 @@ from .evidence_scenarios import (
     primary_kind,
     weakly_anchored,
     with_inputs_of,
+    with_passed_parameters,
     with_unrun_lines,
 )
 from .models import (
@@ -367,6 +368,7 @@ def generate_obligations(
     unrun_lines: Mapping[str, Sequence[UnrunLine]] | None = None,
     schema_changes: Mapping[str, SchemaChange] | None = None,
     own_tests: Mapping[tuple[str, str], bool] | None = None,
+    tested: Mapping[tuple[str, str], Collection[str]] | None = None,
 ) -> tuple[list[TestObligation], int]:
     """Each behavior's scenarios, deduplicated, prioritized, and capped.
 
@@ -378,6 +380,8 @@ def generate_obligations(
     lines of its own code a coverage report says no test ran, and its first test obligation names
     them (see `_name_unrun_lines`). `own_tests` holds the tests the analyzed change adds or edits,
     as the test mapper finds them, for an obligation of several behaviors to keep their places.
+    `tested` holds, by symbol, the optional parameters it gained that a test passes already, as
+    `evidence_scenarios.tested_parameters` finds them.
     """
     own = own_tests or {}
     generated: list[TestObligation] = []
@@ -410,6 +414,9 @@ def generate_obligations(
         for behavior in behaviors
     }
     folded = _folded(behaviors, quoting, weak, kinds, contexts, coverage_by_behavior)
+    quoting = with_passed_parameters(
+        behaviors, changes or {}, contexts, quoting, folded, tested or {}
+    )
     # The obligation each behavior's first scenario became, for a folded behavior to join, and the
     # one its first scenario that asks for a test became, a review question's not being one.
     first_obligation: dict[str, TestObligation] = {}

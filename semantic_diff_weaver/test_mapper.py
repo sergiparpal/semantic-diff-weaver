@@ -8,7 +8,8 @@ import math
 import re
 import time
 from collections import ChainMap, Counter, defaultdict, deque
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from functools import cache, lru_cache
 from itertools import pairwise
@@ -179,6 +180,9 @@ class IndexedTest:
     # The URL paths the test, the same-file helpers it names, and the methods of its class it
     # runs write out, `/orders/1`, for an API operation's route to be matched against.
     routes: frozenset[str] = frozenset()
+    # What the calls in the test, the same-file helpers it names, and the methods of its class it
+    # runs pass (see `_passed`).
+    passed: frozenset[tuple[str, str | int, bool]] = frozenset()
 
 
 class ReadingBudget:
@@ -967,6 +971,73 @@ def _routes(nodes: Iterable[ast.AST]) -> frozenset[str]:
     return frozenset(routes)
 
 
+def _passed(nodes: Iterable[ast.AST]) -> frozenset[tuple[str, str | int, bool]]:
+    """What the calls of code pass: the last name of what is called, a keyword or how many
+    arguments by position, and whether the code calls what it is handed, a parameter of its own."""
+    calls: list[ast.Call] = []
+    handed: set[str] = set()
+    # One reading of the nodes, which every test's code takes: the exact type is the cheap test.
+    for node in nodes:
+        kind = type(node)
+        if kind is ast.Call:
+            calls.append(node)  # type: ignore[arg-type]
+        elif kind is ast.arg:
+            handed.add(node.arg)  # type: ignore[attr-defined]
+    found: set[tuple[str, str | int, bool]] = set()
+    for call in calls:
+        if isinstance(call.func, ast.Attribute):
+            name, given = call.func.attr, False
+        elif isinstance(call.func, ast.Name):
+            name, given = call.func.id, call.func.id in handed
+        else:
+            continue
+        for keyword in call.keywords:
+            if keyword.arg:
+                found.add((name, keyword.arg, given))
+        count = 0
+        for item in call.args:
+            # Past an unpacked argument, positions are not known.
+            if isinstance(item, ast.Starred):
+                break
+            count += 1
+        if count:
+            found.add((name, count, given))
+    return frozenset(found)
+
+
+@dataclass(frozen=True)
+class PassedArguments:
+    """What the calls in the tests pass, by the name each called thing has in its own module."""
+
+    # The most arguments passed by position.
+    positional: Mapping[str, int] = field(default_factory=dict)
+    keywords: Mapping[str, AbstractSet[str]] = field(default_factory=dict)
+    # The keywords the tests the change adds or edits pass to what they are handed, a fixture or a
+    # parameter, whose name says not what it calls.
+    handed: frozenset[str] = frozenset()
+
+
+def passed_in(
+    tests: Iterable[IndexedTest], own: Collection[tuple[str, str]] = ()
+) -> PassedArguments:
+    """What the calls in the tests pass; `own` are those the change adds or edits."""
+    positional: dict[str, int] = defaultdict(int)
+    keywords: dict[str, set[str]] = defaultdict(set)
+    handed: set[str] = set()
+    for test in tests:
+        bound = dict(test.bound)
+        mine = (test.path, test.symbol) in own
+        for name, what, given in test.passed:
+            called = name if given else bound.get(name, name).rpartition(".")[2]
+            if isinstance(what, int):
+                positional[called] = max(positional[called], what)
+                continue
+            keywords[called].add(what)
+            if mine and given:
+                handed.add(what)
+    return PassedArguments(positional, keywords, frozenset(handed))
+
+
 class _Uses(NamedTuple):
     """What a function's code uses, read from one walk of it."""
 
@@ -974,10 +1045,17 @@ class _Uses(NamedTuple):
     attributes: frozenset[str]
     chains: frozenset[str]
     routes: frozenset[str]
+    passed: frozenset[tuple[str, str | int, bool]]
 
     @classmethod
     def of(cls, nodes: Sequence[ast.AST]) -> _Uses:
-        return cls(_code_names(nodes), _attributes(nodes), _chains(nodes), _routes(nodes))
+        return cls(
+            _code_names(nodes),
+            _attributes(nodes),
+            _chains(nodes),
+            _routes(nodes),
+            _passed(nodes),
+        )
 
 
 def _index_source(path: str, source: str, budget: ReadingBudget | None = None) -> list[IndexedTest]:
@@ -1078,6 +1156,7 @@ def _index_source(path: str, source: str, budget: ReadingBudget | None = None) -
                 ),
                 reach_chains=frozenset().union(*(uses.chains for uses in used)),
                 routes=frozenset().union(*(uses.routes for uses in used)),
+                passed=frozenset().union(*(uses.passed for uses in used)),
             )
         )
     return indexed
