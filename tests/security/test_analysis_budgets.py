@@ -22,6 +22,7 @@ from semantic_diff_weaver.ast_diff.extract import extract_symbols
 from semantic_diff_weaver.ast_diff.limits import CLOCK_PER_PROCESSOR_TIME, AstBudget, Deadline
 from semantic_diff_weaver.ast_diff.withheld import redacted_source, withhold
 from semantic_diff_weaver.call_graph import CUT_SHORT, CallGraph
+from semantic_diff_weaver.path_policy import redact_text
 from semantic_diff_weaver.service import analyze
 from semantic_diff_weaver.source import SourceHunk, SourceRevisionPair
 from semantic_diff_weaver.source_layout import package_of
@@ -71,22 +72,37 @@ NESTED = {
 }
 
 
-@pytest.mark.parametrize("source", [pytest.param(text, id=name) for name, text in NESTED.items()])
-def test_the_time_budget_holds_inside_one_module(source: str) -> None:
-    """The deadline was checked between files alone, so one module under every size budget ran for
-    as long as it liked: these four took from half a minute to more than a minute each."""
-    budget = replace(AstBudget.default(), analysis_timeout_seconds=0.5)
+# Half a second for the whole analysis, which no module above can be read in.
+HALF_A_SECOND = replace(AstBudget.default(), analysis_timeout_seconds=0.5)
+
+
+@pytest.mark.parametrize("source", NESTED.values(), ids=NESTED)
+def test_a_module_past_the_time_budget_goes_unread(source: str) -> None:
     # Past the node limit it would go unread too, and say nothing of the time.
-    assert sum(1 for _ in ast.walk(ast.parse(source))) <= budget.max_nodes_per_file
-    started = time.perf_counter()
-    result = analyze_ast([_pair(source)], budget)
-    elapsed = time.perf_counter() - started
+    assert sum(1 for _ in ast.walk(ast.parse(source))) <= HALF_A_SECOND.max_nodes_per_file
+    result = analyze_ast([_pair(source)], HALF_A_SECOND)
     assert (result.parsed_files, result.resource_limited_files) == (0, 1)
     assert [(item.symbol, item.kind) for item in result.deltas] == [
         ("<unparsed>", "parse_incomplete")
     ]
     assert "exceeded an immutable AST safety budget" in result.warnings[0]
-    assert elapsed < 10.0
+
+
+@pytest.mark.performance
+@pytest.mark.no_cover
+@pytest.mark.parametrize("source", NESTED.values(), ids=NESTED)
+def test_the_time_budget_holds_inside_one_module(source: str) -> None:
+    """The deadline was checked between files alone, so one module under every size budget ran for
+    as long as it liked: these four took from half a minute to more than a minute each.
+
+    Timed alone, as a performance test: on 2026-12-30, with three pytest-xdist workers loading the
+    processors, `conditions` took 10.79 seconds on CI's macOS leg, and from 1.25 to 8.45, with the
+    parse before it, in the runs that passed there."""
+    # What the test above made of the text, if it ran in this process, is remembered.
+    redact_text.cache_clear()
+    started = time.perf_counter()
+    analyze_ast([_pair(source)], HALF_A_SECOND)
+    assert time.perf_counter() - started < 10.0
 
 
 # Every `'a'` is given a sensitive name, by as much code as the size budgets admit.

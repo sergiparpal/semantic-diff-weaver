@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Tests:** the ceiling of ten seconds on ending the analysis of a hostile module once its time is
+  spent is a performance test of its own now, the fourth of `tests/security`. With three other
+  workers loading the processors, one of its four modules took 10.79 seconds on macOS and failed the
+  CI of 0.37.0's release commit, whose own code had passed there minutes before. That each module
+  goes unread, and that the analysis says so, is still checked on every leg.
+
 ## 0.37.0 - 2026-12-30
 
 A callable that gains an optional parameter is also asked for the call that passes it.
