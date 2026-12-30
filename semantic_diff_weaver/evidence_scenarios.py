@@ -59,6 +59,7 @@ from .semantic_candidates import (
     METHOD_KINDS,
     NAMING_NOTHING,
     SIDE_EFFECT_TERMS,
+    effect_text,
     evidence_id,
     has_boundary_comparison,
     rule_words,
@@ -321,6 +322,8 @@ class Change:
     # included, and whether all of those calls are such builtins, `all`, or only some, `some`.
     internal: bool = False
     builtins: str | None = None
+    # The names whose value is only ever read as a truth (see `ast_diff.CategoryProbe.truths`).
+    truths: frozenset[str] = frozenset()
     # What every call the new side makes anew calls, as it is written, `self._clean`: a call
     # whose arguments changed is one of them, however many calls changed. A changed raise holds
     # those of the changed calls it stands for (`ast_diff.compare.suppress_redundant_deltas`).
@@ -503,6 +506,7 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         and metadata.get("compares_now") is False,
         internal=bool(metadata.get("internal_calls")),
         builtins=builtins if (builtins := metadata.get("internal_builtins")) in _BUILTINS else None,
+        truths=delta.probe.truths if delta.probe is not None else frozenset(),
         called_anew=_strings(metadata.get("called_anew")),
         called_before=_strings(metadata.get("called_before")),
         ambiguous=bool(metadata.get("ambiguous_match")),
@@ -1568,8 +1572,13 @@ def _changed_callee(call: str, change: Change) -> str:
 
 
 def _effect_calls(calls: Sequence[str], change: Change) -> list[str]:
-    """The calls among `calls` whose callee is an effect, as `self.save` and `warnings.warn` are."""
-    return [call for call in calls if rule_words(_changed_callee(call, change)) & EFFECT_WORDS]
+    """The calls among `calls` whose callee is an effect, as `self.save` and `warnings.warn` are,
+    and `runs_commit`, which asks, is not."""
+    return [
+        call
+        for call in calls
+        if rule_words(effect_text(_changed_callee(call, change), change.truths)) & EFFECT_WORDS
+    ]
 
 
 def _prints(callee: str) -> bool:
@@ -2834,6 +2843,21 @@ def base_when(when: str) -> str:
     """A scenario's input without the inputs `_including` named in it: two findings on one test
     whose evidence names different inputs still ask for one test."""
     return when.split(INCLUDING, 1)[0]
+
+
+def with_inputs_of(when: str, folded: str) -> str:
+    """`when`, naming the inputs that `folded`, the input of a finding that joins its obligation,
+    named, where it names none and has room for them.
+
+    claim-ledger's `_misplacement` came to call `e.record.get('turn_number')`, and the finding on
+    that call asked for a record without one, the case the user judged worth a test. A finding that
+    says little joins a stronger one's obligation, and the case went with its own.
+    """
+    _, including, inputs = folded.partition(INCLUDING)
+    longer = f"{when}{including}{inputs}"
+    if INCLUDING in when or len(longer) > MAX_OBLIGATION_TEXT_CHARS:
+        return when
+    return longer
 
 
 def _including(when: str, phrases: Sequence[str]) -> str:

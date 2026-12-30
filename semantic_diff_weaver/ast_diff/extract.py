@@ -194,6 +194,8 @@ def category_probe(*nodes: ast.AST | None) -> CategoryProbe:
     )
 
 
+# The calls that read as a truth each value of the iterable they are given.
+TRUTH_READERS = frozenset({"any", "all"})
 # The calls whose second argument names the class a value is tested against.
 TYPE_TESTS = frozenset({"isinstance", "issubclass"})
 # How many bytes long a keyword argument's digest is.
@@ -263,10 +265,11 @@ def _read_probe(
     return compares
 
 
-def call_probe(node: ast.Call) -> CategoryProbe:
+def call_probe(node: ast.Call, *, as_truth: bool = False) -> CategoryProbe:
     """`category_probe` of a call's callee, its first five arguments, and its first five keyword
     arguments, which also names the callee and keeps each keyword argument apart, so a delta can
-    tell one passed along as it was from one that changed (see `CategoryProbe`)."""
+    tell one passed along as it was from one that changed (see `CategoryProbe`). `as_truth` says
+    that the code reads the call's value as a truth."""
     words: list[str] = []
     retry_words: list[str] = []
     compares = _read_probe(node.func, words, retry_words)
@@ -286,6 +289,7 @@ def call_probe(node: ast.Call) -> CategoryProbe:
         retry_words=None if not keywords and retry_words == words else _probe_text(retry_words),
         callee=redact_text(call_name(node.func), max_chars=120),
         keywords=tuple(keywords),
+        as_truth=as_truth,
     )
 
 
@@ -3132,6 +3136,10 @@ class FeatureVisitor(ast.NodeVisitor):
         # Whether a call it visited does something to a file. It visits every call of the code it
         # reads, a lambda's too, so where none does, `file_steps` would find none.
         self.touches_files = False
+        # The calls met so far whose value is read as a truth, by identity: an operand of `and`,
+        # `or`, or `not`, a whole test, and what `any` or `all` reads from a comprehension. Each is
+        # gathered from the node around it, which the visit meets first.
+        self.as_truths: set[int] = set()
         # What `hints_of` reads, outside the lambdas it is inside of, how many.
         self.hints = HintNodes()
         self._lambdas = 0
@@ -3195,7 +3203,24 @@ class FeatureVisitor(ast.NodeVisitor):
         self.generic_visit(node)
         self._lambdas -= 1
 
+    def _test(self, *values: ast.expr) -> None:
+        """Gather the calls among `values`, awaited or not, whose value is read as a truth."""
+        for value in values:
+            called = value.value if isinstance(value, ast.Await) else value
+            if isinstance(called, ast.Call):
+                self.as_truths.add(id(called))
+
+    def visit_BoolOp(self, node: ast.BoolOp) -> None:
+        self._test(*node.values)
+        self.generic_visit(node)
+
+    def visit_UnaryOp(self, node: ast.UnaryOp) -> None:
+        if isinstance(node.op, ast.Not):
+            self._test(node.operand)
+        self.generic_visit(node)
+
     def visit_comprehension(self, node: ast.comprehension) -> None:
+        self._test(*node.ifs)
         if not self._lambdas:
             self.hints.tests.extend(node.ifs)
         self._bind(node.target)
@@ -3266,6 +3291,7 @@ class FeatureVisitor(ast.NodeVisitor):
         self.statement_order.append(composed("".join, (f"{kind}:", text)))
 
     def _record_condition(self, test: ast.expr, lineno: int) -> None:
+        self._test(test)
         text = unparse_redacted(test)
         self.texts[id(test)] = text
         self.conditions.append((text, lineno))
@@ -3316,10 +3342,16 @@ class FeatureVisitor(ast.NodeVisitor):
             if any(chain == clock or chain.endswith(f".{clock}") for clock in CALENDAR_CLOCKS):
                 self.hints.clocks.append(node)
         name = call_name(node.func)
+        if (
+            name in TRUTH_READERS
+            and len(node.args) == 1
+            and isinstance(node.args[0], (ast.GeneratorExp, ast.ListComp, ast.SetComp))
+        ):
+            self._test(node.args[0].elt)
         if not self.touches_files and file_operation(node, name) is not None:
             self.touches_files = True
         self.calls.append((call_text(name, node), node.lineno))
-        self.probes["calls"].append(call_probe(node))
+        self.probes["calls"].append(call_probe(node, as_truth=id(node) in self.as_truths))
         self.statement_order.append(f"call:{name}")
         self.generic_visit(node)
 

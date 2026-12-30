@@ -16,6 +16,7 @@ from .evidence_scenarios import (
     evidence_scenarios,
     primary_kind,
     weakly_anchored,
+    with_inputs_of,
     with_unrun_lines,
 )
 from .models import (
@@ -545,6 +546,11 @@ def generate_obligations(
         relevance = quoting[behavior_id][0].relevance
         target.behavior_change_ids = sorted({*target.behavior_change_ids, behavior_id})
         _join(members[target.id], behavior_id)
+        # An input is one its own symbol reads, and an obligation on a call written before the
+        # signature changed asks only what that call does now: with `nodes` omitted, none of them
+        # has a state left out.
+        if _symbol(behavior) == _symbol(by_id[anchor]) and kinds[anchor] != "signature_change":
+            target.when = with_inputs_of(target.when, quoting[behavior_id][0].when)
         target.priority = max(
             target.priority,
             obligation_priority(behavior.risk_score, relevance, gap, behavior.confidence),

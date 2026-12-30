@@ -154,6 +154,9 @@ attribute holds is not known statically, so `self.client.fetch()` and `self.call
 dependency calls, as does a method inherited from another module's class. `warn` and `print` are
 side-effect terms, so a changed `warnings.warn()` or `print()` is a side effect: a warning or a
 printed line reaches whoever runs the code, as `pytest.warns` and `capsys` observe.
+A name that asks names no effect, whatever word it holds: one whose first word is `is`, `has`,
+`should`, or the like, as `has_commit` is, and one that says what something does, as `runs_commit`
+does, where the code reads every such call's value as a truth.
 The comparison and condition rules' boundary check reads the same probe:
 whether a value the delta changed compares a boundary — an ordering (`<`, `<=`, `>`, `>=`), or an
 equality or inequality with a number or a `len()` on one side — taken from its operators and
@@ -417,7 +420,10 @@ of one record's fields makes, as two items that differ in one part only; two rea
 clock, as the date changing between them; and the values a module's listing constant gained.
 Extraction records each with its first and last line (`extract.input_hints`), so a part added to
 a key on a line of its own counts, and a changed symbol's finding names those its evidence quotes.
-Two findings that ask for one test still share its obligation. A scenario's texts fit the lengths
+Two findings that ask for one test still share its obligation, and one that says too little to stand
+alone takes the inputs it names along to the obligation it joins, where that one is on the same
+symbol, names none, and is not about a call written before the signature changed. A scenario's texts
+fit the lengths
 the obligation's schema allows: a list too long for them defines fewer variables,
 then names fewer paths and outcomes, and any text still too long is cut where no code span is open,
 since an obligation that does not validate fails the whole analysis. Once the obligations are

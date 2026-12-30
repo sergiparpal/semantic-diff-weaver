@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Categories:** a call whose name asks whether something is so no longer makes a change a
+  `side_effect_change`: `has_commit(log)`, `should_enqueue_at_front(job)`, or `runs_commit(row)`
+  where the code only reads its value as a truth. claim-ledger's `runs_commit` reads a recorded
+  command and returns a boolean, and two findings of the eleventh field judgment called it a
+  persistent side effect. `save()`, `events_publish()`, and any effect beside such a name still are
+  one. On 730 commits of the user's repositories, 1 of 235 places with a side effect leaves the
+  category, and none of the 180 development cases changes. No rule ID, error code, evidence ID, or
+  schema changes.
+- **Obligations:** a finding that says too little to stand alone, and so joins another's obligation,
+  takes along the input it named, as "a case where `e.record.get('turn_number')` is missing or of
+  another type", where that obligation is on the same symbol, names none, and is not about a call
+  written before the signature changed. It was lost before. On those 730 commits, 10 obligations
+  gain an input.
 - **Obligations:** an annotation without a value, such as a dataclass's required field `b: int`, is
   no longer told as an assignment of `None`. The obligation says that the class "now also declares
   `b` without a value", and does not ask for the outcome with a new value where there is none. A
