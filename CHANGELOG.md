@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.37.0 - 2026-12-30
+
+A callable that gains an optional parameter is also asked for the call that passes it.
+- **Added parameters:** the obligation asked until now, for the call that omits the parameter, is
+  passed by the code before the change too, and by code that ignores the parameter. The new one asks
+  what passing it changes, unless a test passes it already or another obligation shows code reading
+  it. The user judged 11 of 12 useful.
+- **Skill evals:** the release's run passed eight of nine cases, for 2.20 USD. In the ninth, the
+  answer did not say that the test it named was matched without being run, which the skill asks for.
+- **On the 180 development cases:** 179 analyses are the same as 0.36.3's, and one gains an
+  obligation.
+- **Speed:** on eight commits of this repository, an analysis runs 0.2% to 1.1% more instructions
+  than 0.36.3's.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
 
 - **Obligations:** a callable that gains an optional parameter is also asked for the call that passes
   it: "Assert what passing `extra` to `load` changes". Until now it was asked only for the

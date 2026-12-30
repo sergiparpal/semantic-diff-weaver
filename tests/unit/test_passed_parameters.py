@@ -158,6 +158,29 @@ class Field:
 class Int(Field):
     pass
 """
+# `f` is called by a constructor, whose class a function builds, and by two functions, one of which
+# calls the other.
+BUILT = """
+def f(a{0}):
+    return a
+
+
+class Box:
+    def __init__(self, **given):
+        self.a = f(1, **given)
+
+
+def build(**given):
+    return Box(**given)
+
+
+def middle(**given):
+    return f(1, **given)
+
+
+def outer(**given):
+    return middle(**given) or f(1, **given)
+"""
 NESTED = """
 class Engine:
     def section(self, a, b=None):
@@ -193,6 +216,12 @@ def register(tools, engine):
         ),
         pytest.param(
             AFTER,
+            "from app import f\ndef test_f():\n    f(1, **{'b': 2})\n",
+            False,
+            id="unpacked-by-name",
+        ),
+        pytest.param(
+            AFTER,
             "from app import f\ndef test_f():\n    f(1)\n    print(1, b=2)\n",
             False,
             id="to-something-else",
@@ -217,6 +246,18 @@ def register(tools, engine):
             "import app\ndef test_f():\n    app.outer(1, 2)\n",
             False,
             id="placed-in-a-call-to-a-caller",
+        ),
+        pytest.param(
+            BUILT,
+            "import app\ndef test_f():\n    app.build(b=2)\n",
+            True,
+            id="to-what-builds-a-class-that-calls-it",
+        ),
+        pytest.param(
+            BUILT,
+            "import app\ndef test_f():\n    app.outer(b=2)\n",
+            True,
+            id="to-a-caller-reached-by-two-ways",
         ),
         pytest.param(
             AFTER,
