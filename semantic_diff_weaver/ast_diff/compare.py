@@ -153,7 +153,28 @@ def join_probes(old: SymbolSnapshot, new: SymbolSnapshot, feature: str) -> Categ
         words=words,
         compares=any(probe.compares for side in sides for probe in side),
         retry_words=None if retry_words == words else retry_words,
+        truths=_truths(old, new) if feature == "calls" else frozenset(),
     )
+
+
+def _last_name(name: str) -> str:
+    return name.rpartition(".")[2]
+
+
+def _truths(old: SymbolSnapshot, new: SymbolSnapshot) -> frozenset[str]:
+    """The last names of the calls whose value the symbol only ever reads as a truth, before and
+    after, and the symbol's own when it is annotated `-> bool` (see `CategoryProbe.truths`).
+
+    Every call counts, and not only those that changed: a call that changed holds the words of the
+    calls inside it, which may be as they were.
+    """
+    calls = [probe for side in (old, new) for probe in side.probes["calls"]]
+    truths = {_last_name(probe.callee) for probe in calls if probe.as_truth}
+    if truths:
+        truths -= {_last_name(probe.callee) for probe in calls if not probe.as_truth}
+    if new.signature.endswith(" -> bool"):
+        truths.add(_last_name(new.qualified_name))
+    return frozenset(truths)
 
 
 def _keywords_by_callee(probes: list[CategoryProbe]) -> dict[str, set[str]]:

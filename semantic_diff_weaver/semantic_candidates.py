@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 
 from .ast_diff import StructuralDelta
@@ -68,6 +69,15 @@ SIDE_EFFECT_TERMS = (
     "persist",
     "enqueue",
 )
+# The first words of a name that asks whether something is so, and so names no effect:
+# `should_enqueue_at_front` enqueues nothing, and `has_commit` makes no commit.
+ASKING_WORDS = frozenset(
+    {"is", "are", "was", "were", "has", "can", "could", "should", "must", "needs", "does"}
+)
+# A first word that reads as a verb in the third person, `runs` or `sends`, says what something
+# does, where `process`, `focus`, and `redis` end in an `s` of their own. It may be a plural too, as
+# in `events_publish`, so it asks only where the name's value is a truth (see `effect_text`).
+_THIRD_PERSON = re.compile(r"[a-z]{2,}[a-hj-rtv-z]s")
 STATE_TERMS = (
     "state",
     "states",
@@ -123,12 +133,16 @@ def evidence_id(position: int) -> str:
     return f"ev-{position:03d}"
 
 
+def _split_words(text: str) -> list[str]:
+    camel_split = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text)
+    return re.findall(r"[a-z0-9]+", camel_split.casefold())
+
+
 def rule_words(text: str) -> frozenset[str]:
     """The words a category rule reads in `text`: split where a capital follows a small letter or
     a digit, case-folded, and cut at anything else, so `sendPacked` and `send_packed` both hold
     `send`."""
-    camel_split = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text)
-    return frozenset(re.findall(r"[a-z0-9]+", camel_split.casefold()))
+    return frozenset(_split_words(text))
 
 
 def _contains(text: str, terms: tuple[str, ...]) -> bool:
@@ -144,6 +158,27 @@ def _retry_text(delta: StructuralDelta, combined: str) -> str:
     if probe is None or probe.retry_words is None:
         return combined
     return " ".join(filter(None, (probe.retry_words, delta.symbol)))
+
+
+def _asks(name: str, truths: AbstractSet[str]) -> bool:
+    """Whether `name` asks if something is so: its first word is one that asks, or it says what
+    something does, as `runs_commit` says, and `truths` holds it."""
+    if not name.isidentifier() or not (words := _split_words(name)):
+        return False
+    return words[0] in ASKING_WORDS or (
+        name in truths and _THIRD_PERSON.fullmatch(words[0]) is not None
+    )
+
+
+def effect_text(text: str, truths: AbstractSet[str]) -> str:
+    """What the side-effect rule reads of `text`: each name in it but those that ask.
+
+    claim-ledger's `judge` came to test `runs_commit(entry.record)`, which reads a recorded
+    command and returns a boolean. Its finding said that a persistent side effect changed, for the
+    `commit` in that name, and its obligation asked for the file or message the call leaves.
+    `truths` are the names whose value is only ever read as a truth (see `CategoryProbe.truths`).
+    """
+    return " ".join(name for name in re.split(r"[\s.]+", text) if not _asks(name, truths))
 
 
 def _classify_parse_incomplete(
@@ -588,7 +623,8 @@ def _classify_call(
             ["Retry meaning is inferred from call names and structure."],
             "SDW-RULE-RETRY-CALL",
         )
-    if _contains(combined, SIDE_EFFECT_TERMS):
+    truths = delta.probe.truths if delta.probe is not None else frozenset()
+    if _contains(effect_text(combined, truths), SIDE_EFFECT_TERMS):
         return (
             BehaviorCategory.SIDE_EFFECT,
             "An external or persistent side-effect call appears to have changed.",

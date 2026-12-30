@@ -131,6 +131,13 @@ class CategoryProbe:
     # one that changed. Empty for any other value.
     callee: str = ""
     keywords: tuple[tuple[str, str], ...] = ()
+    # Whether a call's value is read as a truth, as `runs_commit(row)`'s is in `if runs_commit(row)`
+    # (see `extract.FeatureVisitor`). False for any other value.
+    as_truth: bool = False
+    # For a delta of calls, the last names of those read only as a truth wherever the symbol makes
+    # them, before and after, and of the symbol itself when it is annotated `-> bool`. A name such
+    # as `runs_commit` then says what is so, not what is done.
+    truths: frozenset[str] = frozenset()
 
 
 @dataclass

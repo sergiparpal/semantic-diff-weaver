@@ -789,6 +789,68 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Output-affecting corrections (2026-12-30, a name that asks is no effect)
+
+In the eleventh field judgment, claim-ledger 9d90546 came to test `runs_commit(entry.record)`, which
+reads a command already recorded and returns a boolean. Two findings said that "an external or
+persistent side-effect call appears to have changed", for the `commit` in that name, and their
+obligations asked for "the file, record, or message it leaves". The user judged one noise and the
+other useful although its category was wrong. The side-effect rule reads an effect in any of its
+words, wherever the name of a changed call holds one.
+
+An earlier field case, claim-ledger fa23454, had been noted as the same defect. It is not: a trace of
+where each word came from shows that it rests on a `print` that the change moved. It stays.
+
+**The correction.** The side-effect rule leaves out a name that asks whether something is so:
+- one whose first word is `is`, `are`, `was`, `were`, `has`, `can`, `could`, `should`, `must`,
+  `needs`, or `does`, as in `has_commit` or `should_enqueue_at_front`;
+- one whose first word reads as a verb in the third person, as in `runs_commit`, where what it gives
+  is a truth. Every call to it in the symbol, before and after, must be an operand of `and`, `or`, or
+  `not`, a whole test, or what `any` or `all` reads from a comprehension. A changed symbol's own name
+  must be annotated `-> bool`.
+
+The second needs the truth because a name alone does not tell a verb from a plural: `events_publish`
+publishes. Any other word of the change still names an effect, so `if has_commit(log): log.save()` is
+one, and so is `if save(log):`. An obligation of a side-effect finding does not list such a call
+among its effects. No other category reads its words otherwise.
+
+**An input that went missing.** The first version failed one clause of its criterion. Out of the
+side effects, `_misplacement`'s finding says so little that it joins its boundary finding's
+obligation, and the case it named, a record without a `turn_number`, was dropped with its own. That
+case is why the user had judged it useful, and claim-ledger later added the test. The loss was not
+the new rule's: every finding that joined another's obligation lost its inputs. It now takes them
+along where that obligation names none and has room for them, is on the same symbol, and is not
+about a call written before the signature changed.
+
+**Measured** against a criterion written and hashed before the fix ran, and an addendum for that
+second change, written before any output below was read.
+- **The field cases.** Both findings leave the category, each function keeps a finding, and the case
+  without a `turn_number` stays. Six other claim-ledger commits already judged read the same.
+- **Development.** The 180 cases give the same analyses. None has a side effect named by such a word.
+- **740 commits of seven repositories of the user's.** Ten are past the limit on changed lines or
+  files with either version. In the other 730, 1 of the 235 places with a side effect leaves the
+  category: its word came from `can_send`, a boolean parameter handed to a function that sends
+  nothing. Every other finding is the same.
+- **Thirty public repositories not seen before.** Over 112,380 functions the rule leaves out 42 names,
+  such as `_supports_delete`, `should_send_alert`, and `looks_like_write`. Each definition was read,
+  or its use where the repository does not define it, and none has the effect its word names.
+- **Time limits.** Six analyses followed the tests' imports to the time limit with one version and not
+  the other, on a loaded machine. Run again one at a time on a quiet one, and also without the limit,
+  both versions give the same.
+- **Cost.** Over eight commits of this repository, an analysis runs from 0.1% fewer to 0.2% more
+  instructions.
+
+So the rule moves little: two findings of the field and one place of 235. What it rests on is the
+public names, which the author of the fix read, not blind.
+
+**The two limits on the inputs came after the data.** The second version put an input on 14
+obligations of 12 commits. It passed as its addendum was written, with the one input allowed that the
+obligation's own symbol does not read: burgess's `kg_propose` was asked for a case that only
+`_take_passage` reads. But three more did not fit the obligation they joined, which the addendum did
+not ask. `_summary_lines` "without `nodes`" was asked for a node without a state, and with `nodes`
+omitted there is no node. The limits withhold those four and keep the other ten. No commit outside
+those that showed the fault has tested them.
+
 ## Output-affecting corrections (2026-12-29, an annotation without a value)
 
 In the eleventh field judgment, claim-ledger 9d90546 gave the frozen dataclass `_Turn` a required
