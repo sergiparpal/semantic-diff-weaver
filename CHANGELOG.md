@@ -1,6 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.36.3 - 2026-12-30
+
+Two corrections from the eleventh field judgment, in which the tool said something false of the
+user's own code.
+- **Names that ask:** a call such as `has_commit(log)` or `runs_commit(row)`, which only asks
+  whether something is so, is no longer read as a side effect for the word its name holds.
+- **Required fields:** a dataclass's field without a default is no longer told as an assignment of
+  `None`.
+- **Inputs:** a finding that joins the obligation of another on the same symbol takes along the input
+  it named, where that obligation names none.
+- **Skill evals:** the release's run passed eight of nine cases, for 2.00 USD. The ninth gave a
+  right answer that one grader's pattern missed.
+- **On the 180 development cases:** every finding of 0.36.2 stays, in its category. Seven analyses
+  quote an annotation without a value as it is written, and two of them tell its finding otherwise.
+- **Speed:** on eight commits of this repository, an analysis runs from 0.1% fewer instructions than
+  0.36.2's to 0.3% more.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
 
 - **Categories:** a call whose name asks whether something is so no longer makes a change a
   `side_effect_change`: `has_commit(log)`, `should_enqueue_at_front(job)`, or `runs_commit(row)`
