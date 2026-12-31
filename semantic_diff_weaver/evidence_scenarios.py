@@ -55,6 +55,7 @@ from .models import (
     BehaviorChange,
     Evidence,
     ObligationType,
+    Presentation,
 )
 from .semantic_candidates import (
     METHOD_KINDS,
@@ -313,6 +314,9 @@ class Change:
     held_after: tuple[str, ...] = ()
     # Whether what a changed return gives now is surely `None`, a boolean, or a number.
     plain: bool = False
+    # Whether a changed return is empty: its callable gave nothing but `None` before, and gives
+    # nothing else now, so what it returns tells the two versions apart in no test.
+    nothing: bool = False
     # Whether the values of both sides read alike, and differ in what is redacted.
     redacted_only: bool = False
     # Each parameter whose default changed: its name, and its default before and after, if any.
@@ -510,6 +514,7 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         held_before=before,
         held_after=after,
         plain=metadata.get("returns_plain") is True,
+        nothing=metadata.get("returns_nothing") is True,
         redacted_only=bool(metadata.get("redacted_only")),
         removed_total=(gone := _count(metadata.get("removed_total"), len(removed))),
         added_total=(came := _count(metadata.get("added_total"), len(added))),
@@ -3239,6 +3244,56 @@ def _beside_the_return(
     if not feeding:
         return None
     return min(feeding, key=lambda pair: _GENERAL.index(pair[1].kind))
+
+
+# The kinds of evidence whose scenario asks for the path a test takes through the code.
+_PATH_KINDS = frozenset({"condition_change", "comparison_change", "exception_handler_change"})
+
+
+def without_empty_returns(
+    behaviors: Sequence[BehaviorChange],
+    changes: Mapping[str, Change],
+    contexts: Mapping[str, Context],
+    quoting: Mapping[str, tuple[Scenario, ...]],
+) -> tuple[dict[str, tuple[Scenario, ...]], dict[str, str]]:
+    """`quoting` without the scenarios on an empty return (see `Change.nothing`) where another
+    scenario of the callable asks for a path through its code, and the findings that leaves with
+    none, each with the finding that other scenario is of.
+
+    A callable that only returns `None` gains an early `return`. A test asserting the `None` passes
+    before the change too: what the change does is what the `return` skips, and the scenario on the
+    condition that guards it asks for both its outcomes. The user judged none of 8 such obligations
+    useful. Where nothing asks for a path, the scenario stays, so that no finding goes without one.
+    """
+    asking: dict[tuple[str, str], str] = {}
+    empty: list[tuple[str, tuple[str, str], str | None]] = []
+    for behavior in behaviors:
+        picked = _primary(behavior, changes, contexts.get(behavior.id, NO_CONTEXT).followed)
+        if (
+            picked is None
+            or not quoting[behavior.id]
+            or behavior.presentation is Presentation.REVIEW_QUESTION
+        ):
+            continue
+        evidence, change = picked
+        # The callable the scenario is about, which need not be that of the finding's first
+        # evidence.
+        node = (evidence.path, evidence.symbol or "<module>")
+        if change.kind in _PATH_KINDS:
+            asking.setdefault(node, behavior.id)
+        elif change.nothing:
+            beside = _beside_the_return(behavior, changes, evidence, change)
+            empty.append((behavior.id, node, beside[1].kind if beside is not None else None))
+    result = dict(quoting)
+    joined: dict[str, str] = {}
+    for behavior_id, node, beside_kind in empty:
+        if beside_kind is None:
+            if node in asking:
+                joined[behavior_id] = asking[node]
+        elif beside_kind in _PATH_KINDS or node in asking:
+            # Its last scenario is that of the change beside the return.
+            result[behavior_id] = quoting[behavior_id][-1:]
+    return result, joined
 
 
 def _nested_scenario(behavior: BehaviorChange, nested: Sequence[str], relevance: int) -> Scenario:

@@ -800,6 +800,58 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Output-affecting corrections (2026-12-31, the `None` of an early return)
+
+The entry below left out the callables that return nothing but `None`. One gains an early `return`, and
+its obligation asked that "the returned value, its type included, is asserted exactly". The callable gave
+that `None` before, by running to its end, so the test passes before the change too. What the change does
+is what the `return` skips, and the condition that guards it has an obligation of its own.
+
+**The correction.** A changed return is empty where its callable gave nothing but `None` before the change
+and gives nothing else now (`extract.gives_nothing`): each value its own code returns is `None`, it is no
+generator, and its annotation, if it has one, is `None`. The scenario of an empty return goes where another
+scenario of the callable is on a condition, a comparison, or an exception handler
+(`evidence_scenarios.without_empty_returns`).
+- **A finding with a scenario on the change beside the return** keeps that one alone.
+- **Any other** joins the obligation of the finding that asks for the path, as one whose scenario says
+  little already joins a stronger one, and only where both have the same coverage status.
+- **Where nothing asks for a path,** as for a `return` written at the end of the body, the obligation
+  stays. Every finding keeps an obligation.
+
+No finding, risk, verdict, rule ID, error code, evidence ID, or schema changes.
+
+**Measured,** against a criterion sealed before the rule ran on any commit.
+- **The units** are the 620 commits of the entry below, 608 of them analyzed, whose 47 obligations of this
+  kind were read before the rule was written, and 142 more, 141 of them analyzed. Those were drawn from 23
+  public projects, by the text of their diffs alone, from the commits that add a bare `return` or a
+  `return None`, and none had been read.
+- **Nothing else moves.** 88 obligations go, 38 of them out of sample, and all are of medium-risk findings.
+  Every other keeps its text. One that takes over one that went takes its priority and candidate tests too.
+- **What goes was empty, and what it asked is asked.** A script that shares no code with the rule read each
+  callable at both commits: all 88 give nothing but `None`. Out of sample, all 38 have the guard of each
+  `return` added or removed in the evidence of an obligation that stays, where the criterion asked for 90%.
+  Among the others 48 of 50 do, and in the other two one of three returns ends the body, with no guard.
+- **The user does not miss it.** Of 8 obligations that go, judged blind among 4 that stay, none was found
+  useful: 4 not worth asking, and 4 wrong. Of the 4 that stay, 2 were useful. The criterion allowed 1 of 8.
+- **Cost.** Over five commits of this repository, an analysis runs from 0.1% fewer to 0.2% more
+  instructions.
+
+After the measure, the rule came to take the callable from the evidence its scenario rests on, which need
+not be the finding's first. 245 of the analyses, every one that loses an obligation among them, were run
+again, and none differs.
+
+**What the criterion missed.** It asked that nothing outside the obligations change, and
+`summary.overall_confidence` does: it is the mean of the findings' confidence, each weighed by its number of
+obligations. It moves in 38 of the 749 analyses, by at most 0.031. It is shown as a percentage, and no
+verdict, risk, or gate reads it.
+
+**What it leaves.** The rule asks that some condition of the callable be asked for, and does not read which
+one guards the `return`: an early `return` in a loop, beside an unrelated condition, would go too. The
+measure found none. And the 4 found wrong, and 1 of those that stay, were so for what they say: "now also
+returns `None`" is not true of a callable that already ended without a `return`. Of the 32 obligations out
+of sample that still say `None` is new, 17 are of such callables, some of them generators. Correcting that
+text is another change, and was not measured.
+
 ## Output-affecting corrections (2026-12-31, a boolean has no fields)
 
 The obligation of a changed return ended "The returned value, its type, fields, and shape included, is
@@ -841,7 +893,8 @@ ID, error code, evidence ID, or schema changes.
 the user found none of them worth asking, with either text: the `None` of an early `return` is what the
 callable gave by running to its end, so a test of it passes before the change too. 47 of the 200 are of
 such callables. In 45 the change is one early `return` more, and in 43 of these another obligation of the
-callable asks for a condition or a comparison that changed. Dropping them was not measured.
+callable asks for a condition or a comparison that changed. Dropping them was measured later that day, in
+the entry above.
 
 A callable that lost its last `return` keeps the old text, 7 times of the 573 that keep it, since no
 returned value is left to read. And a builtin that the module redefines, or imports from elsewhere, as

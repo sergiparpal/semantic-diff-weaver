@@ -10,7 +10,7 @@ import re
 import sys
 import warnings
 from collections import Counter, defaultdict, deque
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import TypeGuard
@@ -3144,6 +3144,25 @@ def plain_value(value: ast.expr | None) -> bool:
     return True
 
 
+def gives_nothing(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, returned: Iterable[str], *, inline: bool
+) -> bool:
+    """Whether a callable gives its caller nothing but `None`, by the texts of what it returns.
+
+    One annotated to return anything else is not such a callable, since an override may. Neither is
+    a generator, whose caller gets what it yields: `inline` says whether a `yield` may be in it.
+    """
+    declared = node.returns
+    if declared is not None and not (
+        isinstance(declared, ast.Constant) and declared.value in (None, "None")
+    ):
+        return False
+    return all(text == "None" for text in returned) and not (
+        inline
+        and any(isinstance(item, (ast.Yield, ast.YieldFrom)) for item, _ in _own_code(node.body))
+    )
+
+
 def plain_annotation(annotation: ast.expr | None) -> bool:
     """Whether a return annotation names nothing but `None`, `bool`, `int`, and `float`, alone, in
     a union, or in an `Optional`, quoted or not."""
@@ -3647,6 +3666,7 @@ def snapshot_symbol(
     left_total = 0
     left_parameters: tuple[tuple[str, int], ...] = ()
     plain_returns: frozenset[str] = frozenset()
+    returns_nothing = False
     inputs: tuple[InputHint, ...] = ()
     renaming: dict[str, str] = {}
     without_local_names: str | None = None
@@ -3678,6 +3698,7 @@ def snapshot_symbol(
         exits, exits_total, definitions = walked.exits, walked.total, walked.definitions
         printed, printed_total = walked.printed, walked.printed_total
         left, left_total, left_parameters = walked.left, walked.left_total, walked.left_parameters
+        returns_nothing = gives_nothing(node, (text for text, _ in visitor.returns), inline=inline)
         # A generator has no exits.
         if visitor.returns and walked.total:
             plain_returns = frozenset(
@@ -3756,6 +3777,7 @@ def snapshot_symbol(
         left_parameters=left_parameters,
         dispatches=visitor.dispatches,
         plain_returns=plain_returns,
+        returns_nothing=returns_nothing,
         definitions=definitions,
         docstring_only=not body_without_docstring(body),
         docstring_lines=docstring_span(body),

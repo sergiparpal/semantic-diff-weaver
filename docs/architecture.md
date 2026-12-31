@@ -419,13 +419,19 @@ caller's obligation asserts. Any other private symbol added joins the obligation
 as it is, never of code whose names only read like it, and that of another member of its class only
 where the change adds the class. One removed joins the obligation of the changed call that stopped
 calling it before any other of the code that made it: a handler that code gained says nothing of
-what the symbol did. A finding's first obligation also names the input that tells its changed code
-from a plausible slip, where that code reads something that calls for one: a record's field whose
-truth, being `None`, or type decides a test, as `0` or empty, or missing; the parts of a key a tuple
-of one record's fields makes, as two items that differ in one part only; two reads of the calendar
-clock, as the date changing between them; and the values a module's listing constant gained.
-Extraction records each with its first and last line (`extract.input_hints`), so a part added to
-a key on a line of its own counts, and a changed symbol's finding names those its evidence quotes.
+what the symbol did. A callable that gave nothing but `None` before the change, and gives nothing
+else now, is not asked for the `None` of a changed return where another of its scenarios is on a
+condition, a comparison, or an exception handler (`evidence_scenarios.without_empty_returns`): a
+test of that `None` passes before the change too. The finding keeps its scenario on the change
+beside the return, if it has one, and otherwise joins that other obligation. Extraction marks such a
+callable (`extract.gives_nothing`), and a generator, or one annotated to return anything else, is
+none. A finding's first obligation also names the input that tells its changed code from a plausible
+slip, where that code reads something that calls for one: a record's field whose truth, being
+`None`, or type decides a test, as `0` or empty, or missing; the parts of a key a tuple of one
+record's fields makes, as two items that differ in one part only; two reads of the calendar clock,
+as the date changing between them; and the values a module's listing constant gained. Extraction
+records each with its first and last line (`extract.input_hints`), so a part added to a key on a
+line of its own counts, and a changed symbol's finding names those its evidence quotes.
 A callable that gained optional parameters is asked for two calls: the one that omits them, which the
 code before the change passes too, and the one that passes them
 (`evidence_scenarios.with_passed_parameters`). The second is left out for a parameter that another

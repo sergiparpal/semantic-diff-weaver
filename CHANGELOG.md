@@ -14,6 +14,12 @@
   exactly". It is so where the code settles it, as `not x` or `x in y` does, or the return annotation
   does. The user preferred the new text in 9 of 9. Of 773 obligations of a changed return, 200 read so,
   8 of them of development cases, and nothing else changes.
+- **Obligations:** a callable that gives nothing but `None`, before the change and after it, is no longer
+  asked for the `None` of a changed return where another of its obligations is on a condition, a
+  comparison, or an exception handler. It had gained an early `return`, and a test of that `None` passes
+  before the change too. The finding keeps its other obligation, or joins that one. The user judged none
+  of 8 such obligations useful. In 749 analyses, 88 go, all of medium-risk findings. The summary's
+  confidence, which weighs each finding by its obligations, moves by at most 0.031.
 - **Tests:** the ceiling of ten seconds on ending the analysis of a hostile module once its time is
   spent is a performance test of its own now, the fourth of `tests/security`. With three other
   workers loading the processors, one of its four modules took 10.79 seconds on macOS and failed the

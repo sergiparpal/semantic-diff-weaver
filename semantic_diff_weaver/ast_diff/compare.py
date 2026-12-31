@@ -1193,6 +1193,8 @@ def _append_feature_deltas(
             metadata.update(route_changes(old, new))
             if returns_plain(new, added):
                 metadata["returns_plain"] = True
+            if old.returns_nothing and new.returns_nothing:
+                metadata["returns_nothing"] = True
         if (
             feature in {"comparisons", "conditions"}
             and (now := compares_now(old, new, feature)) is not None

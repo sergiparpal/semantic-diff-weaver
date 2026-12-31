@@ -19,6 +19,7 @@ from .evidence_scenarios import (
     with_inputs_of,
     with_passed_parameters,
     with_unrun_lines,
+    without_empty_returns,
 )
 from .models import (
     OVERFLOW_OBLIGATION_ID,
@@ -211,6 +212,7 @@ def _folded(
     kinds: Mapping[str, str | None],
     contexts: Mapping[str, Context],
     coverage_by_behavior: Mapping[str, CoverageStatus],
+    joined: Mapping[str, str],
 ) -> dict[str, str]:
     """Each weakly anchored behavior another speaks for, to that other one.
 
@@ -225,10 +227,11 @@ def _folded(
     adds the class or removes the symbol. Without one, an assignment joins the symbol's call, whose
     scenario asks at least for the symbol's outcome, and a private symbol any behavior of a related
     symbol. A function that changed only as the functions nested in it did joins the behavior of its
-    category on the first of them. Only behaviors whose coverage status agrees are linked, so the
-    obligation's status and candidates stay true of each, and a review question keeps its own. An
-    anchor that is linked in turn hands the link on; behaviors that would link in a circle keep
-    their own.
+    category on the first of them. And a behavior on nothing but an empty return joins the one
+    `joined` names (see `without_empty_returns`). Only behaviors whose coverage status agrees are
+    linked, so the obligation's status and candidates stay true of each, and a review question keeps
+    its own. An anchor that is linked in turn hands the link on; behaviors that would link in a
+    circle keep their own.
     """
     strong: dict[tuple[str, str], str] = {}
     calls: dict[tuple[str, str], str] = {}
@@ -248,7 +251,11 @@ def _folded(
             strong.setdefault(symbol, behavior.id)
         elif kinds[behavior.id] == "call_change":
             calls.setdefault(symbol, behavior.id)
-    folded: dict[str, str] = {}
+    folded: dict[str, str] = {
+        behavior_id: anchor
+        for behavior_id, anchor in joined.items()
+        if coverage_by_behavior[behavior_id] is coverage_by_behavior[anchor]
+    }
     for behavior in behaviors:
         if behavior.id not in weak or behavior.presentation is Presentation.REVIEW_QUESTION:
             continue
@@ -403,6 +410,7 @@ def generate_obligations(
         or schema_scenarios(behavior, schema_changes or {})
         for behavior in behaviors
     }
+    quoting, joined = without_empty_returns(behaviors, changes or {}, contexts, quoting)
     weak = {
         behavior.id
         for behavior in behaviors
@@ -413,7 +421,7 @@ def generate_obligations(
         behavior.id: primary_kind(behavior, changes or {}, contexts.get(behavior.id))
         for behavior in behaviors
     }
-    folded = _folded(behaviors, quoting, weak, kinds, contexts, coverage_by_behavior)
+    folded = _folded(behaviors, quoting, weak, kinds, contexts, coverage_by_behavior, joined)
     quoting = with_passed_parameters(
         behaviors, changes or {}, contexts, quoting, folded, tested or {}
     )
