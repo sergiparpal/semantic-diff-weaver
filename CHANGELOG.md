@@ -9,6 +9,11 @@
   fewer". So do repeated calls, conditions, comparisons, handlers, raises, loops, `with` blocks, and
   assignments, and the values that are new, or gone, are quoted first. No finding, category, rule ID,
   error code, or schema changes.
+- **Obligations:** a changed return that gives a boolean, a number, or `None` is no longer asked for its
+  "fields, and shape", which such a value has not: "The returned value, its type included, is asserted
+  exactly". It is so where the code settles it, as `not x` or `x in y` does, or the return annotation
+  does. The user preferred the new text in 9 of 9. Of 773 obligations of a changed return, 200 read so,
+  8 of them of development cases, and nothing else changes.
 - **Tests:** the ceiling of ten seconds on ending the analysis of a hostile module once its time is
   spent is a performance test of its own now, the fourth of `tests/security`. With three other
   workers loading the processors, one of its four modules took 10.79 seconds on macOS and failed the

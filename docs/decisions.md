@@ -800,6 +800,53 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Output-affecting corrections (2026-12-31, a boolean has no fields)
+
+The obligation of a changed return ended "The returned value, its type, fields, and shape included, is
+asserted exactly", whatever the symbol returns. The user's note on claim-ledger 9841daa, where `commits`
+gained a second `return False`, says that what changed is behavior, "no de tipo de retorno". Two other
+notes, on `is_uncounted` and `identifier`, do ask that a boolean's type be checked.
+
+**The correction.** Where what a callable returns at the changed place is surely `None`, a boolean, or a
+number, the obligation says "The returned value, its type included, is asserted exactly".
+- **Surely** means that the code alone settles it (`extract.plain_value`): a literal, `not`, `is`, `in`, a
+  call of a builtin such as `len` or `isinstance`, or those joined by `and`, `or`, arithmetic, or a
+  conditional. Or the return annotation names nothing but `None`, `bool`, `int`, and `float`.
+- **Not `a == b` or `a < b`** without such an annotation: an array, a column, or a query defines them.
+- **Not a string:** a handler's JSON has fields, and the user's notes on meal-manager ask for them.
+- **Not a generator,** whose caller gets what it yields.
+- **At the changed place** means each value the change added, whatever the other returns are. Where the
+  change only removed returns, it means each that is left (`compare.returns_plain`).
+
+The title and the rest of the obligation stay. No obligation is added or dropped, and no finding, rule
+ID, error code, evidence ID, or schema changes.
+
+**Measured,** against a criterion sealed before the rule ran on any commit.
+- **The units** are 620 commits. 264 are those that hold a changed return's obligation among 990 saved
+  analyses, of the user's repositories, the development cases, and public projects, and 60 more are a
+  control. The other 296 were not read before: 184 of them were drawn from 30 public projects, from the
+  commits whose diff writes a return of one of these kinds. 12 give no analysis with either version.
+- **Nothing else moves.** 200 of the 773 obligations of a changed return are told otherwise, in 150
+  commits, and only by those words. 8 are of development cases.
+- **What it says is true.** A script that shares no code with the rule read each of the 200 callables at
+  both commits, and agrees on every one. At first it disagreed on 4. Each was its own error, in finding
+  the callable, and it was corrected.
+- **It reads better.** The user judged 12 obligations, shown with both texts in an order drawn for each.
+  In the 9 whose callable returns some value, the new text was preferred 9 times. The criterion asked for
+  5, and for at most 1 the other way.
+- **Cost.** Over five commits of this repository, an analysis runs from 0.1% fewer to 0.1% more
+  instructions.
+
+**What it leaves.** The other 3 obligations judged are of callables that return nothing but `None`, and
+the user found none of them worth asking, with either text: the `None` of an early `return` is what the
+callable gave by running to its end, so a test of it passes before the change too. 47 of the 200 are of
+such callables. In 45 the change is one early `return` more, and in 43 of these another obligation of the
+callable asks for a condition or a comparison that changed. Dropping them was not measured.
+
+A callable that lost its last `return` keeps the old text, 7 times of the 573 that keep it, since no
+returned value is left to read. And a builtin that the module redefines, or imports from elsewhere, as
+numpy's `any`, is taken for Python's.
+
 ## Output-affecting corrections (2026-12-31, a value held before is not new)
 
 In the twelfth field judgment, claim-ledger 9841daa gave `commits` a second `return False`, and its
@@ -845,7 +892,7 @@ are the 740 commits of seven repositories of the user's, the 180 development cas
 obligation of a changed return still asks for "its type, fields, and shape" when all it returns is a
 boolean, which has no fields. The user's note on 9841daa says that what changed there is behavior,
 "no de tipo de retorno". Two other notes do ask that a boolean's type be checked, so at most the
-fields and the shape are beside the point. It was not measured.
+fields and the shape are beside the point. It was measured later that day, in the entry above.
 
 ## Output-affecting corrections (2026-12-30, the call that passes an added parameter)
 

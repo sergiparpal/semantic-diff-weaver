@@ -119,7 +119,10 @@ does not make a changed `count = ...` beside it a state transition. An annotatio
 `b: int`, is kept as its target alone, and an obligation says that it declares the name, not that it
 assigns it anything. A delta lists the values one side holds more times than the other, and marks
 those both sides hold: an obligation says of these that the symbol does it "in one more place", or
-in fewer, and only of the others that it "now also" does it, or "no longer" does. An assignment's
+in fewer, and only of the others that it "now also" does it, or "no longer" does. A changed return's
+marks whether what it now gives is surely `None`, a boolean, or a number, by its code or by the return
+annotation: its obligation then asks for the value and its type, and otherwise for its fields and its
+shape too. An assignment's
 value is shown cut at 250 characters, and one cut there ends with a digest of all of it, so two
 values that differ past the cut still differ. A schema whose
 `description` texts alone changed, a dict literal with
