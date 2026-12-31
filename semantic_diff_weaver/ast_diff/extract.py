@@ -3094,6 +3094,84 @@ def dispatch_table(value: ast.expr | None) -> DispatchTable | None:
     return (_route_text(key), arguments, fallback, awaited, tuple(routes.items()))
 
 
+# Builtins whose call gives a boolean or a number, whatever it is given.
+_PLAIN_CALLS = frozenset(
+    {"all", "any", "bool", "callable", "float", "hasattr", "int", "isinstance", "issubclass", "len"}
+)
+_PLAIN_TYPES = frozenset({"None", "bool", "float", "int"})
+# No quoted union of those types is longer.
+_MAX_PLAIN_ANNOTATION_CHARS = 80
+
+
+def plain_value(value: ast.expr | None) -> bool:
+    """Whether a returned value is surely `None`, a boolean, or a number, which has a type but no
+    fields and no shape, whatever its code reads.
+
+    `a == b` and `a < b` are not: arrays, columns, and queries define them, and give one of their
+    own. Neither is a string, which may hold a document, as a handler's JSON does.
+    """
+    todo = [value]
+    while todo:
+        item = todo.pop()
+        if item is None:
+            continue
+        if isinstance(item, ast.Constant):
+            plain = item.value is None or isinstance(item.value, (bool, int, float))
+        elif isinstance(item, ast.UnaryOp):
+            # `not` gives a boolean whatever it is given, and any other what its operand makes it.
+            plain = True
+            if not isinstance(item.op, ast.Not):
+                todo.append(item.operand)
+        elif isinstance(item, ast.BoolOp):
+            plain = True
+            todo.extend(item.values)
+        elif isinstance(item, ast.IfExp):
+            plain = True
+            todo += (item.body, item.orelse)
+        elif isinstance(item, ast.BinOp):
+            plain = True
+            todo += (item.left, item.right)
+        elif isinstance(item, ast.Compare):
+            plain = all(isinstance(op, (ast.Is, ast.IsNot, ast.In, ast.NotIn)) for op in item.ops)
+        else:
+            plain = (
+                isinstance(item, ast.Call)
+                and isinstance(item.func, ast.Name)
+                and item.func.id in _PLAIN_CALLS
+            )
+        if not plain:
+            return False
+    return True
+
+
+def plain_annotation(annotation: ast.expr | None) -> bool:
+    """Whether a return annotation names nothing but `None`, `bool`, `int`, and `float`, alone, in
+    a union, or in an `Optional`, quoted or not."""
+    if annotation is None:
+        return False
+    todo = [annotation]
+    while todo:
+        item = todo.pop()
+        if isinstance(item, ast.Constant):
+            quoted = item.value
+            plain = quoted is None or (
+                isinstance(quoted, str)
+                and len(quoted) <= _MAX_PLAIN_ANNOTATION_CHARS
+                and all(part.strip() in _PLAIN_TYPES for part in quoted.split("|"))
+            )
+        elif isinstance(item, ast.BinOp):
+            plain = isinstance(item.op, ast.BitOr)
+            todo += (item.left, item.right)
+        elif isinstance(item, ast.Subscript):
+            plain = (_chain(item.value) or "").rpartition(".")[2] == "Optional"
+            todo.append(item.slice)
+        else:
+            plain = isinstance(item, ast.Name) and item.id in _PLAIN_TYPES
+        if not plain:
+            return False
+    return True
+
+
 class FeatureVisitor(ast.NodeVisitor):
     """Collect bounded behavior-bearing syntax while avoiding nested symbol bodies."""
 
@@ -3133,6 +3211,10 @@ class FeatureVisitor(ast.NodeVisitor):
         # Each returned value that calls through a table of callables written in place, by its
         # text, with that table.
         self.dispatches: dict[str, DispatchTable] = {}
+        # The texts of the returned values that are surely `None`, a boolean, or a number, and of
+        # those that need not be: one text may be both, cut or redacted.
+        self.plain: set[str] = set()
+        self.unsure: set[str] = set()
         # Whether a call it visited does something to a file. It visits every call of the code it
         # reads, a lambda's too, so where none does, `file_steps` would find none.
         self.touches_files = False
@@ -3364,6 +3446,7 @@ class FeatureVisitor(ast.NodeVisitor):
             if (table := dispatch_table(node.value)) is not None:
                 self.dispatches[text] = table
         self.returns.append((text, node.lineno))
+        (self.plain if plain_value(node.value) else self.unsure).add(text)
         self._record_statement("return", unparse_redacted(node.value, 120))
         self.generic_visit(node)
 
@@ -3563,6 +3646,7 @@ def snapshot_symbol(
     left: tuple[FunctionWrite, ...] = ()
     left_total = 0
     left_parameters: tuple[tuple[str, int], ...] = ()
+    plain_returns: frozenset[str] = frozenset()
     inputs: tuple[InputHint, ...] = ()
     renaming: dict[str, str] = {}
     without_local_names: str | None = None
@@ -3594,6 +3678,13 @@ def snapshot_symbol(
         exits, exits_total, definitions = walked.exits, walked.total, walked.definitions
         printed, printed_total = walked.printed, walked.printed_total
         left, left_total, left_parameters = walked.left, walked.left_total, walked.left_parameters
+        # A generator has no exits.
+        if visitor.returns and walked.total:
+            plain_returns = frozenset(
+                visitor.plain | visitor.unsure
+                if plain_annotation(node.returns)
+                else visitor.plain - visitor.unsure
+            )
         inputs = hints_of(node.name, visitor.hints, makers)
         # Only a body that binds a name has one to rename, and the dump its fingerprint was made
         # from is where the renaming is applied.
@@ -3664,6 +3755,7 @@ def snapshot_symbol(
         left_total=left_total,
         left_parameters=left_parameters,
         dispatches=visitor.dispatches,
+        plain_returns=plain_returns,
         definitions=definitions,
         docstring_only=not body_without_docstring(body),
         docstring_lines=docstring_span(body),

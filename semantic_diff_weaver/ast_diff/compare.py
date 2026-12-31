@@ -1101,6 +1101,14 @@ def _changed_lines(snapshot: SymbolSnapshot, other: SymbolSnapshot, feature: str
     return lines
 
 
+def returns_plain(new: SymbolSnapshot, added: Sequence[str]) -> bool:
+    """Whether what a callable returns where its return changed is surely `None`, a boolean, or a
+    number: each value the change added is, or, where it only removed some, each it still returns.
+    Its obligation then asks for no fields and no shape, which such a value has not."""
+    values = added or feature_texts(new, "returns")
+    return bool(values) and all(value in new.plain_returns for value in values)
+
+
 def route_changes(old: SymbolSnapshot, new: SymbolSnapshot) -> dict[str, Any]:
     """What a changed return changed in the table of callables written in place that it calls
     through, when the table is all it changed, for its delta's metadata; empty otherwise.
@@ -1183,6 +1191,8 @@ def _append_feature_deltas(
             metadata.update(_declared_values(removed, added))
         if feature == "returns":
             metadata.update(route_changes(old, new))
+            if returns_plain(new, added):
+                metadata["returns_plain"] = True
         if (
             feature in {"comparisons", "conditions"}
             and (now := compares_now(old, new, feature)) is not None

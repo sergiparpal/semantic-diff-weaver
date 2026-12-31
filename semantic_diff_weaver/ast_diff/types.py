@@ -250,6 +250,10 @@ class SymbolSnapshot:
     # Each value its own code returns that calls through a table of callables written in place,
     # by its text in `features["returns"]`, with that table (see `extract.dispatch_table`).
     dispatches: dict[str, DispatchTable] = field(default_factory=dict)
+    # Of the values its own code returns, by their text in `features["returns"]`, those that are
+    # surely `None`, a boolean, or a number (see `extract.plain_value`), all of them where it is
+    # annotated to return one. Empty for a generator, whose caller gets what it yields.
+    plain_returns: frozenset[str] = frozenset()
     # The local variables those exits' values read, at most `MAX_DEFINED_LOCALS`, with their
     # assignments: what a test of the value needs to know a returned name stands for.
     definitions: tuple[LocalDefinition, ...] = ()

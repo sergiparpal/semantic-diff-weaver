@@ -311,6 +311,8 @@ class Change:
     # side still holds: each is held in more places now, or in fewer, and is not new, or gone.
     held_before: tuple[str, ...] = ()
     held_after: tuple[str, ...] = ()
+    # Whether what a changed return gives now is surely `None`, a boolean, or a number.
+    plain: bool = False
     # Whether the values of both sides read alike, and differ in what is redacted.
     redacted_only: bool = False
     # Each parameter whose default changed: its name, and its default before and after, if any.
@@ -507,6 +509,7 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         added=added,
         held_before=before,
         held_after=after,
+        plain=metadata.get("returns_plain") is True,
         redacted_only=bool(metadata.get("redacted_only")),
         removed_total=(gone := _count(metadata.get("removed_total"), len(removed))),
         added_total=(came := _count(metadata.get("added_total"), len(added))),
@@ -2806,7 +2809,10 @@ def _scenarios_of(found: _Finding) -> tuple[Scenario, ...]:
                 f"Assert the consumer-visible contract of what {found.subject} returns",
                 found.changed,
                 f"{found.called} with input that reaches the changed return",
-                "The returned value, its type, fields, and shape included, is asserted exactly",
+                # A boolean, a number, and `None` have no fields and no shape. Their type is still
+                # worth asserting: `1 == True`.
+                f"The returned value, its {'type' if change.plain else 'type, fields, and shape'} "
+                "included, is asserted exactly",
             ),
         )
     if kind == "context_manager_change":
