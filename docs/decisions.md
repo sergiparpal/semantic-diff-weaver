@@ -843,7 +843,9 @@ are the 740 commits of seven repositories of the user's, the 180 development cas
 
 **What it leaves.** Past the two values quoted, "and 5 more" counts values of both kinds. And the
 obligation of a changed return still asks for "its type, fields, and shape" when all it returns is a
-boolean, which the same note calls beside the point.
+boolean, which has no fields. The user's note on 9841daa says that what changed there is behavior,
+"no de tipo de retorno". Two other notes do ask that a boolean's type be checked, so at most the
+fields and the shape are beside the point. It was not measured.
 
 ## Output-affecting corrections (2026-12-30, the call that passes an added parameter)
 
