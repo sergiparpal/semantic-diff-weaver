@@ -470,6 +470,36 @@ def changed_value_metadata(removed: Sequence[str], added: Sequence[str]) -> dict
     }
 
 
+def _on_both_sides(
+    metadata: Mapping[str, Any],
+    removed: Sequence[str],
+    added: Sequence[str],
+    old_values: Iterable[str],
+    new_values: Iterable[str],
+) -> dict[str, list[str]]:
+    """The changed values that `metadata` shows and both sides hold, one of them more times: those
+    added that the old side held already, and those removed that the new side still holds.
+
+    `return False` written in one more branch is no value the function did not return. Two values
+    can read alike once cut or redacted: one that also stands for a value of one side alone is
+    left out, as that value is new, or gone.
+    """
+
+    def held(values: Sequence[str], shown: Sequence[str], other: frozenset[str]) -> list[str]:
+        pairs = list(zip(values, shown, strict=False))  # Only the first few are shown.
+        alone = {text for value, text in pairs if value not in other}
+        return list(
+            dict.fromkeys(text for value, text in pairs if value in other and text not in alone)
+        )
+
+    before = held(added, metadata["added"], frozenset(old_values))
+    after = held(removed, metadata["removed"], frozenset(new_values))
+    return {
+        **({"held_before": before} if before else {}),
+        **({"held_after": after} if after else {}),
+    }
+
+
 def _maybe_drop_return_when_comparison_explained(
     result: list[StructuralDelta], old: SymbolSnapshot, new: SymbolSnapshot
 ) -> list[StructuralDelta]:
@@ -626,6 +656,8 @@ def _append_call_delta(
         is_internal_call(name, own_calls, first_party) for name in changed
     )
     builtins = _internal_builtins(changed, own_calls, first_party) if internal else {}
+    metadata = changed_value_metadata(*_around_difference(removed, added))
+    metadata.update(_on_both_sides(metadata, removed, added, old_names, new_names))
     result.append(
         make_structural_delta(
             path,
@@ -645,7 +677,7 @@ def _append_call_delta(
             # it from a dependency by this alone.
             internal_calls=internal,
             **builtins,
-            **changed_value_metadata(*_around_difference(removed, added)),
+            **metadata,
             **flow,
         )
     )
@@ -1145,6 +1177,7 @@ def _append_feature_deltas(
             "condition_order_change" if feature == "conditions" and not (removed or added) else kind
         )
         metadata = changed_value_metadata(removed, added)
+        metadata.update(_on_both_sides(metadata, removed, added, old_values, new_values))
         if feature == "assignments":
             metadata.update(_assignment_metadata(old, new))
             metadata.update(_declared_values(removed, added))

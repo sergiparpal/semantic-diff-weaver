@@ -307,6 +307,10 @@ class Change:
     added: tuple[str, ...] = ()
     removed_total: int = 0
     added_total: int = 0
+    # Of those added, the ones the old side held already, and of those removed, the ones the new
+    # side still holds: each is held in more places now, or in fewer, and is not new, or gone.
+    held_before: tuple[str, ...] = ()
+    held_after: tuple[str, ...] = ()
     # Whether the values of both sides read alike, and differ in what is redacted.
     redacted_only: bool = False
     # Each parameter whose default changed: its name, and its default before and after, if any.
@@ -415,13 +419,20 @@ class Change:
     def removed_only(self) -> bool:
         return bool(self.removed) and not self.added
 
+    @property
+    def there(self) -> str:
+        """What a scenario adds where it says that the removed values are gone: nothing, or, when
+        its symbol still holds every one the change shows, that they are gone from there alone."""
+        still = self.removed_only and all(value in self.held_after for value in self.removed)
+        return " there" if still else ""
+
 
 # What the obligation of an internal call change says the changed calls are, by whether none, some,
 # or all of them are builtins of Python's: `round(delta.days / 365)` is not the project's code.
 _BUILTINS: dict[str | None, str] = {
-    None: ", its own project's code",
-    "some": ", its own project's code or built into Python",
-    "all": ", built into Python",
+    None: "its own project's code",
+    "some": "its own project's code or built into Python",
+    "all": "built into Python",
 }
 
 
@@ -474,6 +485,7 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         return None
     metadata = delta.metadata
     removed, added = _strings(metadata.get("removed")), _strings(metadata.get("added"))
+    before, after = _strings(metadata.get("held_before")), _strings(metadata.get("held_after"))
     # Whether each comparison the change added tests membership or identity, which no input sits
     # just below or above.
     membership = False
@@ -483,6 +495,8 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         )
         removed = tuple(_without_operators(item) for item in removed)
         added = tuple(_without_operators(item) for item in added)
+        before = tuple(_without_operators(item) for item in before)
+        after = tuple(_without_operators(item) for item in after)
     if delta.kind == "unknown_structure" and not (removed or added):
         # Without the lines that changed there is nothing to quote: the category speaks.
         return None
@@ -491,6 +505,8 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         kind=delta.kind,
         removed=removed,
         added=added,
+        held_before=before,
+        held_after=after,
         redacted_only=bool(metadata.get("redacted_only")),
         removed_total=(gone := _count(metadata.get("removed_total"), len(removed))),
         added_total=(came := _count(metadata.get("added_total"), len(added))),
@@ -1162,6 +1178,53 @@ def _declared_changed(subject: str, change: Change) -> str:
     return f"{subject} now {added} where it {removed}"
 
 
+def _one_sided(change: Change) -> tuple[tuple[str, ...], int, tuple[str, ...]]:
+    """The values a change that only added, or only removed, shows, how many it changed, and those
+    of them both sides hold."""
+    if change.added:
+        return change.added, change.added_total, change.held_before
+    return change.removed, change.removed_total, change.held_after
+
+
+def _tells_places(change: Change) -> bool:
+    """Whether what a change says it did ends with a value it does in more places, or in fewer: one
+    that only added, or only removed, values some of which both sides hold, and that has room to
+    quote one beside those that are new, or gone."""
+    if change.added and change.removed:
+        return False
+    values, _, both = _one_sided(change)
+    alone = {value for value in values if value not in both}
+    return len(alone) < min(len(set(values)), MAX_QUOTED_VALUES)
+
+
+def _more_or_less(subject: str, change: Change) -> str:
+    """What a change that only added, or only removed, did. A value both sides hold is not new, or
+    not gone: `f` that returned `False` before "now returns `False` in one more place". The values
+    that are new, or gone, are quoted first."""
+    verb = _VERBS[change.kind].now
+    named = _raise_values if change.kind == "raise_change" else quotes
+    values, total, both = _one_sided(change)
+    alone = [value for value in values if value not in both]
+    kept = [value for value in values if value in both]
+    said = f"now also {verb}" if change.added else f"no longer {verb}"
+    if not _tells_places(change):
+        return f"{subject} {said} {named([*alone, *kept], total)}"
+    first, held = list(dict.fromkeys(alone)), list(dict.fromkeys(kept))
+    shown = held[: MAX_QUOTED_VALUES - len(first)]
+    unseen = max(0, total - len(values))
+    if len(shown) == 1 and kept.count(shown[0]) == 1 and not unseen:
+        where = "one more place" if change.added else "one place fewer"
+    else:
+        where = "more places" if change.added else "fewer places"
+    places = f"{named(shown, len(shown))} in {where}"
+    if more := unseen + len(held) - len(shown):
+        places += f", with {more} more {'added' if change.added else 'removed'}"
+    if not first:
+        return f"{subject} now {verb} {places}"
+    again = "" if change.added else f"{verb} "
+    return f"{subject} {said} {named(first, len(first))}, and {again}{places}"
+
+
 def _what_changed(subject: str, evidence: Evidence, change: Change) -> str:
     """`subject` now does what the change added, where it did what the change removed."""
     verb = _VERBS[change.kind]
@@ -1205,10 +1268,8 @@ def _what_changed(subject: str, evidence: Evidence, change: Change) -> str:
             return f"{subject} is no longer decorated with {removed}"
     elif change.added and change.removed:
         return f"{subject} now {verb.now} {added} where it {verb.before} {removed}"
-    elif change.added:
-        return f"{subject} now also {verb.now} {added}"
-    elif change.removed:
-        return f"{subject} no longer {verb.now} {removed}"
+    elif change.added or change.removed:
+        return _more_or_less(subject, change)
     # The same values in another order, or a delta that recorded none.
     return f"{subject} changed its {verb.noun}, now {quote(evidence.new)}"
 
@@ -1429,8 +1490,8 @@ def _boundary_scenarios(found: _Finding) -> tuple[Scenario, ...]:
                 exact,
                 f"{found.changed}; inputs sit on each side of that former boundary",
                 f"{found.runs} with each",
-                "Each gets the outcome intended now that nothing tells them apart, which is "
-                "asserted",
+                f"Each gets the outcome intended now that nothing{found.change.there} tells them "
+                "apart, which is asserted",
             ),
         )
     if found.change.boundary_replaced:
@@ -1469,11 +1530,11 @@ def _boundary_scenarios(found: _Finding) -> tuple[Scenario, ...]:
 def _condition_scenario(found: _Finding) -> Scenario:
     gone = found.change.removed_only
     satisfy = "satisfied the removed condition" if gone else "satisfies the condition"
-    outcome = (
-        "Each gets the outcome intended now that the condition is gone, which is asserted"
-        if gone
-        else None
+    intended = (
+        f"Each gets the outcome intended now that the condition is gone{found.change.there}, which "
+        "is asserted"
     )
+    outcome = intended if gone else None
     if found.category is BehaviorCategory.AUTHORIZATION:
         return found.scenario(
             ObligationType.NEGATIVE,
@@ -1510,7 +1571,7 @@ def _condition_scenario(found: _Finding) -> Scenario:
             found.changed,
             f"{found.runs} once with input that made the condition true and once with input "
             "that made it false",
-            "Each gets the outcome intended now that the condition is gone, which is asserted",
+            intended,
         )
     return found.scenario(
         ObligationType.REGRESSION,
@@ -1603,7 +1664,7 @@ def _call_scenario(found: _Finding) -> Scenario:
             f"Assert what {found.subject} does without its former call",
             _what_changed(found.subject, found.evidence, outside),
             observed,
-            "The call no longer happens, and what takes its place is asserted",
+            f"The call no longer happens{outside.there}, and what takes its place is asserted",
         )
     if outside.added and not outside.removed:
         return found.scenario(
@@ -1623,6 +1684,9 @@ def _call_scenario(found: _Finding) -> Scenario:
         )
     # No changed call leaves the process: what the symbol makes of the call is what to check.
     own = _BUILTINS[found.change.builtins] if found.change.internal else ""
+    if own:
+        # Beside "in one more place", a bare "its own project's code" would tell which place.
+        own = f"; what it calls is {own}" if _tells_places(found.change) else f", {own}"
     # A module's top-level code takes no input: it runs as the module is imported.
     module = (found.evidence.symbol or "<module>") == "<module>"
     return found.scenario(
@@ -2347,7 +2411,8 @@ def _error_scenario(found: _Finding) -> Scenario:
     if found.change.removed_only:
         return found.scenario(
             ObligationType.ERROR,
-            f"Verify what propagates now that {found.subject} no longer handles the exception",
+            f"Verify what propagates {'where' if found.change.there else 'now that'} "
+            f"{found.subject} no longer handles the exception",
             found.changed,
             "The code it guarded raises that exception",
             "What happens without the handler, the exception propagating or no longer arising, "
