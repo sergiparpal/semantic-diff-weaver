@@ -254,6 +254,9 @@ class SymbolSnapshot:
     # surely `None`, a boolean, or a number (see `extract.plain_value`), all of them where it is
     # annotated to return one. Empty for a generator, whose caller gets what it yields.
     plain_returns: frozenset[str] = frozenset()
+    # Whether a callable gives its caller nothing but `None`: each value its own code returns is
+    # `None`, it is no generator, and its annotation, if it has one, says so too.
+    returns_nothing: bool = False
     # The local variables those exits' values read, at most `MAX_DEFINED_LOCALS`, with their
     # assignments: what a test of the value needs to know a returned name stands for.
     definitions: tuple[LocalDefinition, ...] = ()
