@@ -800,6 +800,51 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Output-affecting corrections (2026-12-31, a value held before is not new)
+
+In the twelfth field judgment, claim-ledger 9841daa gave `commits` a second `return False`, and its
+obligation said that `commits` "now also returns `False`", which it did already. The user's note on an
+earlier one, e4da52e's "`run` now also returns `2`", said the same: "El código 2 ya existía". A delta
+lists the values that one side holds more times than the other, and the sentence was written as if the
+other side held none. The other way round it was plainly false: burgess's `_record_reads_after_write`
+"no longer returns `None`" and still does, at another place.
+
+**The correction.** `compare._on_both_sides` marks which of the values a delta shows both sides hold.
+Two that read alike once cut or redacted, one of them on one side alone, are not marked. An obligation
+of a change that only added values, or only removed them, then says:
+- of a value both hold, that the symbol "now returns `False` in one more place", or "in one place
+  fewer", and "in more places" or "in fewer places" when there are several, or some are not shown;
+- of the others, that it "now also" returns them, or "no longer" does, as before. They are quoted
+  first: "now also handles `FileNotFoundError`, and `OSError` in one more place".
+
+All that is counted this way says so: returns, calls, comparisons, conditions, raises, handlers, loops,
+`with` blocks, and assignments. Where every removed value is still held, the rest of the obligation says
+that the call, the condition, or the handler is gone "there". A change that replaces one value with
+another names what stood at that place, and reads as it did.
+
+**Measured,** with no criterion set beforehand, since it corrects statements that are false. The units
+are the 740 commits of seven repositories of the user's, the 180 development cases, and 182 commits of
+18 public projects.
+- **Before.** The saved analyses tell which can change: those with a one-sided sentence that quotes a
+  value the other side's display text holds, or whose display text is cut. They are 312. The other 790
+  cannot, and 60 of them, drawn at random, were run as a control.
+- **What moves.** 220 obligations are told otherwise, in 130 analyses: 14 are of development cases, and
+  none of the control. Of the 220, 45 only quote first what is new, or gone. No finding, category,
+  risk, candidate test, or test selection changes, and no obligation is gained or lost.
+- **What it says is true.** A script that shares no code with the correction read each such sentence
+  against the evidence's two display texts. None of the 2,085 values said to be new, or gone, is on the
+  other side, and the 171 said to be in more places, or fewer, are, by that count. Seven more rest on a
+  display text that is cut, and were not checked. All 220 sentences were read, by the author of the fix
+  and not blind.
+- **Time limits.** Five analyses followed the tests' imports to the time limit with one version and not
+  the other, on a loaded machine. Run again on a quieter one, both give the same.
+- **Cost.** Over four commits of this repository, an analysis runs from 0.1% fewer to 0.1% more
+  instructions.
+
+**What it leaves.** Past the two values quoted, "and 5 more" counts values of both kinds. And the
+obligation of a changed return still asks for "its type, fields, and shape" when all it returns is a
+boolean, which the same note calls beside the point.
+
 ## Output-affecting corrections (2026-12-30, the call that passes an added parameter)
 
 A callable that gains an optional parameter had one obligation for it, the call that omits it: "The

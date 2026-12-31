@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Obligations:** a value the symbol held already is no longer told as new, nor one it still holds as
+  gone. A second `return False` read as "`commits` now also returns `False`", and now reads as
+  "`commits` now returns `False` in one more place". One `return None` fewer read as "no longer
+  returns `None`", of a function that still does, and now reads as "now returns `None` in one place
+  fewer". So do repeated calls, conditions, comparisons, handlers, raises, loops, `with` blocks, and
+  assignments, and the values that are new, or gone, are quoted first. No finding, category, rule ID,
+  error code, or schema changes.
 - **Tests:** the ceiling of ten seconds on ending the analysis of a hostile module once its time is
   spent is a performance test of its own now, the fourth of `tests/security`. With three other
   workers loading the processors, one of its four modules took 10.79 seconds on macOS and failed the

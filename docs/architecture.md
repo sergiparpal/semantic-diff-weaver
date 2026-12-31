@@ -117,8 +117,11 @@ method's `self` or `cls`, a state transition. A probe covers exactly the values 
 display text shows, and only those of them the delta changed: an unchanged `order.status = ...`
 does not make a changed `count = ...` beside it a state transition. An annotation without a value,
 `b: int`, is kept as its target alone, and an obligation says that it declares the name, not that it
-assigns it anything. An assignment's value is shown cut at 250 characters, and one cut there ends
-with a digest of all of it, so two values that differ past the cut still differ. A schema whose
+assigns it anything. A delta lists the values one side holds more times than the other, and marks
+those both sides hold: an obligation says of these that the symbol does it "in one more place", or
+in fewer, and only of the others that it "now also" does it, or "no longer" does. An assignment's
+value is shown cut at 250 characters, and one cut there ends with a digest of all of it, so two
+values that differ past the cut still differ. A schema whose
 `description` texts alone changed, a dict literal with
 JSON Schema's `type` or `properties` or a tool's `parameters`, `input_schema`, or `inputSchema`,
 keeps its category, and its obligation asks what an agent given the tool tells the user and calls
