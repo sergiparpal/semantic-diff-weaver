@@ -800,6 +800,56 @@ second server waiting for approval.
 `.claude-plugin/plugin.json` carries the package version and is kept in step with it by
 `tests/contract/test_claude_code_plugin.py`.
 
+## Output-affecting corrections (2027-01-01, a generator ends at its `return`)
+
+The entry below left a text that is not true: "now also returns `None`", said of a callable that already
+ended without a `return`. In a generator such a `return` gives the caller no value at all. black's
+`generate_ignored_nodes` gained one, and its obligation said that it "now returns `None` in one more place"
+and asked that "the returned value, its type, fields, and shape included, is asserted exactly". Calling it
+gives an iterator, whichever `return` the code then reaches.
+
+**The correction.** Where the callable is a generator on both sides, and every returned value that the
+change adds or removes is `None`, the obligation says that it "now ends at one more `return`", or at one
+fewer (`compare._only_ends`). It asks to iterate the generator to its end, and to assert what it yields up
+to there, and nothing after it. Where a `return` is gone, it asks for what it yields past that point.
+- **Not one that its caller does not iterate.** A generator decorated as `contextmanager`,
+  `asynccontextmanager`, or `fixture`, by the last part of the decorator's name, keeps the old text.
+- **Not where a `return` with a value changes too,** since `yield from` gives that value to the code that
+  delegates to the generator.
+
+Only the title, the Given, the When, and the Then of that obligation change. No finding, risk, verdict, rule
+ID, error code, evidence ID, or schema does.
+
+**Measured,** against a criterion sealed before the rule ran on any commit, and an addendum sealed before
+its second version did.
+- **The units** are the 749 analyses of the entry below and 222 more, of commits that had not been read.
+  Those were drawn from 23 public projects, by the text of their diffs alone, as the 142 below were.
+- **Nothing else moves.** 23 texts change, 11 of them out of sample. Every finding, every other text, and
+  the order of the obligations stay. The 180 development cases of the benchmark give the same result.
+- **What it says is true.** A script that shares no code with the rule compiled each callable at both
+  commits, and ran none. All 23 are generators on both sides, and no `return` they gained or lost gives a
+  value.
+- **The user prefers it,** in 3 of 3 pairs judged blind, where the criterion asked for 2.
+- **Cost.** Over five commits of this repository, an analysis runs up to 0.5% more instructions.
+
+After the measure, its tests found a generator whose `return`s only change places, which read "now ends at 0
+fewer `return`s". It keeps the old text now. None of the 971 analyses had one. The 41 where this part or
+the early `return` below changed a text, the 222 out of sample, and the development cases were run again
+with the rule as it is here, and none differs.
+
+**Measured with it, and not adopted.**
+- **The early `return` of any other callable.** "now returns `None` in one more place" is true where the old
+  code could run past its end, and nothing else moved. But the user chose it in 1 of 3 pairs, and neither
+  text in the other 2, where the criterion asked for 2. Those two, `release` of packaging and
+  `assert_stable` of black, give nothing but `None`, and the notes ask for what the `return` skips.
+- **A `return None` that only writes the end,** told as a refactor. In apscheduler 17a353f0, an obligation on
+  an assignment went with it. In packaging 0cd72c3b, it let an older rule drop a returned value that had
+  changed. And it touched 3 callables out of sample, where the criterion asked for 5.
+
+**What it leaves.** "now also returns `None`" is still said of a callable that is no generator and already
+ended without a `return`. And the three names are all it knows of decorators: a generator that another one
+runs for its caller is told as one the caller iterates.
+
 ## Output-affecting corrections (2026-12-31, the `None` of an early return)
 
 The entry below left out the callables that return nothing but `None`. One gains an early `return`, and
@@ -850,7 +900,7 @@ one guards the `return`: an early `return` in a loop, beside an unrelated condit
 measure found none. And the 4 found wrong, and 1 of those that stay, were so for what they say: "now also
 returns `None`" is not true of a callable that already ended without a `return`. Of the 32 obligations out
 of sample that still say `None` is new, 17 are of such callables, some of them generators. Correcting that
-text is another change, and was not measured.
+text was measured next, in the entry above, and holds for the generators alone.
 
 ## Output-affecting corrections (2026-12-31, a boolean has no fields)
 
