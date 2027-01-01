@@ -1,6 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.37.1 - 2027-01-01
+
+Corrections to what an obligation says of a value or a `return` that changed, and to what it asks.
+- **Values held already:** "now also returns `False`", of a function that returned `False` before,
+  now reads "now returns `False` in one more place". So do calls, conditions, and the rest.
+- **Changed returns:** a boolean, a number, or `None` is no longer asked for its "fields, and
+  shape", and the `None` of an early `return` no longer gets an obligation of its own where the
+  condition beside it has one.
+- **Generators:** one that gains a `return` without a value is asked for what it yields up to there,
+  not for a `None` its caller never gets.
+- **Skill evals:** the release's run passed all nine cases, for 2.10 USD.
+- **On the 180 development cases:** 159 analyses are the same as 0.37.0's. In the other 21, 22
+  obligations read differently and one joins another, and no finding changes.
+- **Speed:** on eight commits of this repository, an analysis runs 0.3% to 0.6% more instructions
+  than 0.37.0's.
+- **Schema and goldens:** schema 1.5 and every golden are unchanged.
 
 - **Obligations:** a value the symbol held already is no longer told as new, nor one it still holds as
   gone. A second `return False` read as "`commits` now also returns `False`", and now reads as
