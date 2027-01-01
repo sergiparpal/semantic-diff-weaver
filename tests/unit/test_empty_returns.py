@@ -116,7 +116,10 @@ def _obligations(
 
 
 def _asks_for_the_return(obligations: list[models.TestObligation]) -> bool:
-    return any(item.then.startswith("The returned value") for item in obligations)
+    """What a generator's asks for is what it yields."""
+    return any(
+        item.then.startswith(("The returned value", "What it yields")) for item in obligations
+    )
 
 
 def _function(body: str, returns: str = "", *, keyword: str = "def") -> str:

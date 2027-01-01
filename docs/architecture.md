@@ -122,7 +122,10 @@ those both sides hold: an obligation says of these that the symbol does it "in o
 in fewer, and only of the others that it "now also" does it, or "no longer" does. A changed return's
 marks whether what it now gives is surely `None`, a boolean, or a number, by its code or by the return
 annotation: its obligation then asks for the value and its type, and otherwise for its fields and its
-shape too. An assignment's
+shape too. It also marks where all that changed is a generator's `return`s without a value, unless a
+decorator makes it a context manager or a fixture (`compare._only_ends`): such a `return` gives the
+caller nothing, so the obligation says that the generator ends at one more, or at one fewer, and asks
+for what it yields up to there, or past it. An assignment's
 value is shown cut at 250 characters, and one cut there ends with a digest of all of it, so two
 values that differ past the cut still differ. A schema whose
 `description` texts alone changed, a dict literal with

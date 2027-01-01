@@ -111,10 +111,8 @@ GUARDED = "if x:\n    return {}\nreturn {}"
         # A handler's string holds JSON, whose fields the user's notes ask for.
         pytest.param("return 'a'", "return 'b'", SHAPED, id="string"),
         pytest.param("return x", "return y", SHAPED, id="unknown"),
-        # A generator's caller gets what it yields.
-        pytest.param(
-            "yield x\nyield y", "yield x\nif x:\n    return\nyield y", SHAPED, id="yields"
-        ),
+        # What a generator hands to `yield from`. Its bare `return` is `test_generator_returns`'s.
+        pytest.param("yield x\nreturn x", "yield x\nreturn y", SHAPED, id="yields"),
     ],
 )
 def test_a_changed_return_asks_for_fields_only_where_it_may_have_them(

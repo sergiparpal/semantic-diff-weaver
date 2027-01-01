@@ -317,6 +317,8 @@ class Change:
     # Whether a changed return is empty: its callable gave nothing but `None` before, and gives
     # nothing else now, so what it returns tells the two versions apart in no test.
     nothing: bool = False
+    # Whether each changed return is a generator's that gives no value, and only ends it.
+    ends: bool = False
     # Whether the values of both sides read alike, and differ in what is redacted.
     redacted_only: bool = False
     # Each parameter whose default changed: its name, and its default before and after, if any.
@@ -515,6 +517,7 @@ def describe_change(delta: StructuralDelta) -> Change | None:
         held_after=after,
         plain=metadata.get("returns_plain") is True,
         nothing=metadata.get("returns_nothing") is True,
+        ends=metadata.get("only_ends") is True,
         redacted_only=bool(metadata.get("redacted_only")),
         removed_total=(gone := _count(metadata.get("removed_total"), len(removed))),
         added_total=(came := _count(metadata.get("added_total"), len(added))),
@@ -1235,6 +1238,10 @@ def _more_or_less(subject: str, change: Change) -> str:
 
 def _what_changed(subject: str, evidence: Evidence, change: Change) -> str:
     """`subject` now does what the change added, where it did what the change removed."""
+    if change.ends:
+        many = change.added_total or change.removed_total
+        returns = f"{'one' if many == 1 else many} {'more' if change.added else 'fewer'} `return`"
+        return f"{subject} now ends at {returns}{'' if many == 1 else 's'}"
     verb = _VERBS[change.kind]
     named = _raise_values if change.kind == "raise_change" else quotes
     if (change.removed_total, change.added_total) == (1, 1) and len(change.rekeyed) == 1:
@@ -2808,6 +2815,21 @@ def _scenarios_of(found: _Finding) -> tuple[Scenario, ...]:
     if kind == "return_change":
         if change.routes is not None:
             return (_route_scenario(found, change.routes),)
+        if change.ends:
+            # What its caller gets is what it yields: the `return` gives it nothing.
+            return (
+                found.scenario(
+                    ObligationType.REGRESSION,
+                    f"Assert what {found.subject} yields where it "
+                    f"{'now ends' if change.added else 'no longer ends'}",
+                    found.changed,
+                    f"{found.subject} is iterated to its end with input that "
+                    f"{'reaches the added' if change.added else 'reached the removed'} `return`",
+                    "What it yields up to there, and nothing after it, is asserted"
+                    if change.added
+                    else "What it yields past that point is asserted",
+                ),
+            )
         return (
             found.scenario(
                 ObligationType.REGRESSION,

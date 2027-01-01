@@ -20,6 +20,12 @@
   before the change too. The finding keeps its other obligation, or joins that one. The user judged none
   of 8 such obligations useful. In 749 analyses, 88 go, all of medium-risk findings. The summary's
   confidence, which weighs each finding by its obligations, moves by at most 0.031.
+- **Obligations:** a `return` without a value that a generator gains or loses is no longer told as a
+  returned `None`, which its caller never gets. "`f` now also returns `None`" now reads as "`f` now ends at
+  one more `return`", and the obligation asks for what `f` yields up to there, and nothing after it, or,
+  where it lost one, for what it yields past that point. A generator decorated as a context manager or as
+  a fixture keeps the old text. The user preferred the new one in 3 of 3. In 971 analyses, 23 texts change
+  and nothing else does.
 - **Tests:** the ceiling of ten seconds on ending the analysis of a hostile module once its time is
   spent is a performance test of its own now, the fourth of `tests/security`. With three other
   workers loading the processors, one of its four modules took 10.79 seconds on macOS and failed the

@@ -1195,6 +1195,8 @@ def _append_feature_deltas(
                 metadata["returns_plain"] = True
             if old.returns_nothing and new.returns_nothing:
                 metadata["returns_nothing"] = True
+            if _only_ends(old, new, (*removed, *added)):
+                metadata["only_ends"] = True
         if (
             feature in {"comparisons", "conditions"}
             and (now := compares_now(old, new, feature)) is not None
@@ -1215,6 +1217,24 @@ def _append_feature_deltas(
                 **metadata,
             )
         )
+
+
+# What makes a generator something other than an iterator to its caller: the code after a `with`
+# block or a test runs what follows its `yield`.
+_NOT_ITERATED = frozenset({"contextmanager", "asynccontextmanager", "fixture"})
+
+
+def _only_ends(old: SymbolSnapshot, new: SymbolSnapshot, values: Sequence[str]) -> bool:
+    """Whether the `values` a change adds to or removes from what a generator returns are all
+    `None`, which ends its iteration and gives its caller nothing. There are none where the same
+    values only changed places."""
+    return (
+        bool(values)
+        and old.yields
+        and new.yields
+        and all(value == "None" for value in values)
+        and not any(item.rsplit(".", 1)[-1] in _NOT_ITERATED for item in new.decorators)
+    )
 
 
 def is_reworded(old: SymbolSnapshot, new: SymbolSnapshot) -> bool:

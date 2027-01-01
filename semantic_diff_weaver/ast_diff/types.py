@@ -257,6 +257,8 @@ class SymbolSnapshot:
     # Whether a callable gives its caller nothing but `None`: each value its own code returns is
     # `None`, it is no generator, and its annotation, if it has one, says so too.
     returns_nothing: bool = False
+    # Whether it is a generator, whose `return` gives its caller no value: it ends the iteration.
+    yields: bool = False
     # The local variables those exits' values read, at most `MAX_DEFINED_LOCALS`, with their
     # assignments: what a test of the value needs to know a returned name stands for.
     definitions: tuple[LocalDefinition, ...] = ()
